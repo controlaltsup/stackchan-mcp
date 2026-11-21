@@ -367,10 +367,11 @@ static void playRecording() {
 // SD listing on screen for 10 s. sdSummary() finishes every SD access
 // (under the display lock) before anything is drawn: G35 is SD MISO and
 // LCD D/C at the same time.
-void srShowSdCard() {
+bool srShowSdCard() {
     String text;
     const bool ok = sdSummary(text, 6, 24);
-    showTextOverlay("SD card", text.c_str(), ok ? 10000 : 3000);
+    const bool shown = showTextOverlay("SD card", text.c_str(), ok ? 10000 : 3000);
+    return ok && shown;
 }
 
 static void runCommand(int id) {

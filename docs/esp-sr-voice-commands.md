@@ -104,6 +104,7 @@ deep sleep). No command: LEDs return to the previous colour.
 | stop music | stop music · stop playing · stop |
 | volume | volume up · louder / volume down · quieter |
 | voice message for Claude | send a message · message for claude · leave a message |
+| SD card contents on screen for 10 s (tap closes it) | show sd card · show files · list files |
 
 All head moves go through `servoMove()`/`servoHome()` (yaw −128..128°,
 pitch 10..80°).
@@ -124,7 +125,10 @@ pitch 10..80°).
 - `GET /sr/status`: enabled, wake word, listening, last wake/command, PSRAM
   used by ESP-SR, phrase list, music state.
 - `GET /sd/list?dir=/`, `POST /sd/play {"path":"/music/song.mp3"}` (no path:
-  play all), `POST /sd/stop`.
+  play all), `POST /sd/stop`, `POST /sd/show` (SD listing on screen for
+  10 s; 503 without a card). MCP tools: `stackchan_sd_list`,
+  `stackchan_sd_show` (they say "only in the voice firmware" on the normal
+  build).
 
 ## Sizes (build of 2026-11-21)
 

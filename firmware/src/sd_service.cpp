@@ -59,10 +59,16 @@ struct NameCache {
 };
 static NameCache s_nameCache[4] = {};
 
+// FAT free-space queries can scan the whole FAT on big cards: cache them per
+// mount and refresh only after we wrote something.
+static bool s_spaceValid = false;
+static uint64_t s_spaceTotal = 0, s_spaceUsed = 0;
+
 static void markLost() {
     // A failed open/write usually means the card was pulled out. Never
     // unmount under an open music file (it reads through this mount).
     if (isMusicPlaying()) return;
+    s_spaceValid = false;
     s_mounted = false;
     SD.end();
     for (auto& c : s_nameCache) c = {};  // another card may come back
@@ -103,6 +109,7 @@ bool sdWriteFile2(const String& path, const uint8_t* a, size_t aLen, const uint8
     }
     const bool ok = (aLen == 0 || f.write(a, aLen) == aLen) && (bLen == 0 || f.write(b, bLen) == bLen);
     f.close();
+    s_spaceValid = false;  // free space changed
     return ok;
 }
 
@@ -138,24 +145,41 @@ bool sdExists(const String& path) {
     return lock.ok && SD.exists(path);
 }
 
-// Appends s cut to maxChars UTF-8 characters (with "~" when cut).
-static void appendLine(String& out, const String& s, size_t maxChars) {
-    size_t chars = 0, i = 0;
+// Appends s as one line of at most maxCols screen columns (ASCII and
+// Latin = 1 column, 3/4-byte UTF-8 = 2 columns, i.e. full-width glyphs),
+// ending in "~" when cut. Never splits a UTF-8 character.
+static void appendLine(String& out, const String& s, size_t maxCols) {
+    auto charLen = [](uint8_t c) -> size_t { return c < 0x80 ? 1 : (c >> 5) == 6 ? 2 : (c >> 4) == 14 ? 3 : 4; };
+    size_t cols = 0, i = 0;
     while (i < s.length()) {
-        const uint8_t c = (uint8_t)s[i];
-        const size_t len = c < 0x80 ? 1 : (c >> 5) == 6 ? 2 : (c >> 4) == 14 ? 3 : 4;
-        if (chars + 1 > maxChars || i + len > s.length()) break;
+        const size_t len = charLen((uint8_t)s[i]);
+        const size_t w = len >= 3 ? 2 : 1;
+        if (cols + w > maxCols || i + len > s.length()) break;
         i += len;
-        ++chars;
+        cols += w;
+    }
+    if (i < s.length()) {
+        // Cut: drop whole characters until the "~" fits.
+        while (i > 0 && cols + 1 > maxCols) {
+            size_t j = i - 1;
+            while (j > 0 && ((uint8_t)s[j] & 0xC0) == 0x80) --j;
+            cols -= (i - j) >= 3 ? 2 : 1;
+            i = j;
+        }
     }
     if (out.length()) out += "\n";
     out += s.substring(0, i);
-    if (i < s.length() && out.length()) out[out.length() - 1] = '~';
+    if (i < s.length()) out += "~";
 }
 
 static bool hasExt(const char* name, const char* ext) {
     const size_t n = strlen(name), e = strlen(ext);
     return n > e && strcasecmp(name + n - e, ext) == 0;
+}
+
+static const char* baseName(const String& path) {
+    const int slash = path.lastIndexOf('/');
+    return path.c_str() + (slash >= 0 ? slash + 1 : 0);
 }
 
 bool sdSummary(String& out, size_t maxLines, size_t maxLineChars) {
@@ -164,10 +188,12 @@ bool sdSummary(String& out, size_t maxLines, size_t maxLineChars) {
         out = "No SD card";
         return false;
     }
-    String dirs[16];
-    String files[16];
-    size_t nd = 0, nf = 0;
-    uint64_t total = 0, used = 0;
+    static constexpr size_t MAX_ENTRIES = 16;
+    static constexpr int MAX_COUNT = 99;  // per folder, shown as "99+"
+    String dirs[MAX_ENTRIES];
+    String files[MAX_ENTRIES];
+    size_t nd = 0, nf = 0, totalEntries = 0;
+    // 1) Root listing (names only, no per-entry open) under one short lock.
     {
         BusLock lock;
         if (!lock.ok) {
@@ -180,43 +206,63 @@ bool sdSummary(String& out, size_t maxLines, size_t maxLineChars) {
             out = "No SD card";
             return false;
         }
-        for (File f = root.openNextFile(); f; f = root.openNextFile()) {
-            const char* name = f.name();
-            if (name[0] == '.' || strncmp(name, "System Volume", 13) == 0) {
-                f.close();
-                continue;
+        bool isDir = false;
+        for (String path = root.getNextFileName(&isDir); path.length(); path = root.getNextFileName(&isDir)) {
+            const char* name = baseName(path);
+            if (name[0] == '.' || strncmp(name, "System Volume", 13) == 0) continue;
+            if (isDir) {
+                ++totalEntries;
+                if (nd < MAX_ENTRIES) dirs[nd++] = String(name);
+            } else if (hasExt(name, ".mp3") || hasExt(name, ".wav") || hasExt(name, ".jpg")) {
+                ++totalEntries;
+                if (nf < MAX_ENTRIES) files[nf++] = String(name);
             }
-            if (f.isDirectory() && nd < 16) {
-                // Count the files in this folder (one level, capped).
-                int count = 0;
-                for (File g = f.openNextFile(); g && count < 999; g = f.openNextFile()) {
-                    if (!g.isDirectory()) ++count;
-                    g.close();
-                }
-                dirs[nd++] = String("/") + name + " (" + count + ")";
-            } else if (!f.isDirectory() && nf < 16 &&
-                       (hasExt(name, ".mp3") || hasExt(name, ".wav") || hasExt(name, ".jpg"))) {
-                files[nf++] = String(name);
-            }
-            f.close();
         }
         root.close();
-        total = SD.totalBytes();
-        used = SD.usedBytes();
     }
-    // Text only from here on (lock released).
-    size_t lines = 0;
+    // 2) File counts, one folder per lock so the face (and music) get the bus
+    //    in between; capped at 99 per folder.
+    for (size_t i = 0; i < nd; ++i) {
+        int count = 0;
+        BusLock lock;
+        if (lock.ok) {
+            File d = SD.open(String("/") + dirs[i]);
+            if (d && d.isDirectory()) {
+                bool isDir = false;
+                for (String p = d.getNextFileName(&isDir); p.length() && count <= MAX_COUNT;
+                     p = d.getNextFileName(&isDir)) {
+                    if (!isDir) ++count;
+                }
+            }
+            if (d) d.close();
+        }
+        dirs[i] = String("/") + dirs[i] + " (" + (count > MAX_COUNT ? String(MAX_COUNT) + "+" : String(count)) + ")";
+    }
+    // 3) Space (cached per mount).
+    if (!s_spaceValid) {
+        BusLock lock;
+        if (lock.ok) {
+            s_spaceTotal = SD.totalBytes();
+            s_spaceUsed = SD.usedBytes();
+            s_spaceValid = s_spaceTotal > 0;
+        }
+    }
+    if (!s_spaceValid) {  // card pulled during the listing
+        markLost();
+        out = "No SD card";
+        return false;
+    }
+    // Text only from here on (no SD access).
     const size_t bodyLines = maxLines > 1 ? maxLines - 1 : 1;  // last line: space
-    for (size_t i = 0; i < nd && lines < bodyLines; ++i, ++lines) appendLine(out, dirs[i], maxLineChars);
-    for (size_t i = 0; i < nf && lines < bodyLines; ++i, ++lines) appendLine(out, files[i], maxLineChars);
-    if (nd + nf > lines) {
-        // Replace the last listed line with a "+N more" note.
-        if (lines == bodyLines && out.lastIndexOf('\n') > 0) out = out.substring(0, out.lastIndexOf('\n'));
-        appendLine(out, String("+") + (nd + nf - lines + 1) + " more", maxLineChars);
-    }
-    if (lines == 0) appendLine(out, "(empty)", maxLineChars);
+    const size_t shownMax = totalEntries > bodyLines ? bodyLines - 1 : bodyLines;  // room for "+N more"
+    size_t lines = 0;
+    for (size_t i = 0; i < nd && lines < shownMax; ++i, ++lines) appendLine(out, dirs[i], maxLineChars);
+    for (size_t i = 0; i < nf && lines < shownMax; ++i, ++lines) appendLine(out, files[i], maxLineChars);
+    if (totalEntries > lines) appendLine(out, String("+") + (totalEntries - lines) + " more", maxLineChars);
+    if (totalEntries == 0) appendLine(out, "(no folders or media files)", maxLineChars);
     char space[48];
-    snprintf(space, sizeof(space), "%.1f / %.1f GB free", (double)(total - used) / 1e9, (double)total / 1e9);
+    snprintf(space, sizeof(space), "%.1f / %.1f GB free", (double)(s_spaceTotal - s_spaceUsed) / 1e9,
+             (double)s_spaceTotal / 1e9);
     appendLine(out, String(space), maxLineChars);
     return true;
 }

@@ -22,5 +22,6 @@ void updateSrService();
 void getSrStatus(JsonDocument& doc);
 // Show the SD card contents on screen for 10 s (voice "show sd card",
 // POST /sd/show). A tap on the head closes it.
-void srShowSdCard();
+// False if there is no card or the screen was busy.
+bool srShowSdCard();
 #endif

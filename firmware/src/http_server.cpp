@@ -934,7 +934,12 @@ static void handleSdPlay() {
 }
 
 static void handleSdShow() {
-    srShowSdCard();
+    if (!srShowSdCard()) {
+        server.send(503, "application/json",
+                    sdAvailable() ? "{\"success\":false,\"error\":\"screen busy\"}"
+                                  : "{\"success\":false,\"error\":\"no SD card\"}");
+        return;
+    }
     server.send(200, "application/json", "{\"success\":true}");
 }
 

@@ -178,6 +178,24 @@ recording.
 - Document any cooldown exception in the commit or PR with the advisory or
   operational reason and the verification performed.
 
+## Firmware Release Rule
+
+Before telling the user that any firmware is ready to flash, have TWO
+independent reviewer subagents review EACH firmware that changed (the normal
+build `firmware/` env `m5stack-cores3`, and the voice-command build
+`firmware/sr`):
+
+- one focused on correctness / build / memory (API misuse, drivers, tasks
+  and stacks, PSRAM, partitions, locking, buffer ownership, servo caps);
+- one that assumes a runtime bug exists and hunts for it on the real robot
+  (boot order, no SD card, camera sessions, audio/TTS, touch, deep sleep,
+  watchdog, heap).
+
+Reviewers must not see each other's output. Fix every real finding, rebuild
+both firmwares (`cd firmware && pio run -e m5stack-cores3` and
+`pio run -d firmware/sr`), then report the findings, the fixes, what was
+consciously left, the build sizes, and only then "ready to flash".
+
 ## Troubleshooting Documentation
 
 - Record non-trivial debugging sessions under `docs/`.

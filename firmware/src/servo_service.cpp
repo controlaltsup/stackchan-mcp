@@ -25,6 +25,8 @@ static_assert(PITCH_MIN_DEG >= 10.0f, "tilt must stay 5 deg inside the 5-85 doc 
 static_assert(YAW_MAX_DEG <= 128.0f && YAW_MIN_DEG >= -128.0f,
               "yaw must stay inside the StackChan-BSP limits");
 
+// Boot homing speed on the BSP 0..1000 scale (spring stiffness; 0 = slowest).
+static constexpr int BOOT_HOME_SPEED_BSP = 100;
 static bool servoReady = false;
 static bool lastCommandOk = false;
 static int lastYawAngle = 0;
@@ -97,12 +99,28 @@ static void cancelGesture() {
 bool initServo() {
     // M5StackChan.begin() performs the official hardware initialization,
     // including servo VM_EN power control through the IO expander.
-    M5StackChan.Motion.setAutoAngleSyncEnabled(false);
     M5StackChan.Motion.setAutoTorqueReleaseEnabled(true);
-    M5StackChan.Motion.move(HOME_YAW_BSP, HOME_PITCH_BSP, 500);
-    noteCommand(HOME_YAW_BSP, HOME_PITCH_BSP, 500);
+    // Gentle boot homing. The BSP drives each servo through a software spring
+    // animation (50 Hz); "speed" 0..1000 only sets the spring stiffness
+    // (0 = slowest, never "max" as on raw SCS servos). 100 glides home in
+    // ~1.5 s in the background without blocking setup().
+    // Read where the head really is (0.1 degree units; works with torque off,
+    // a failed read comes back clamped to the servo limit).
+    const int yaw0 = M5StackChan.Motion.getCurrentYawAngle();
+    const int pitch0 = M5StackChan.Motion.getCurrentPitchAngle();
+    const int pitchStart = constrain(pitch0, (int)(PITCH_MIN_DEG * 10.0f), (int)(PITCH_MAX_DEG * 10.0f));
+    const int yawStart = constrain(yaw0, (int)(YAW_MIN_DEG * 10.0f), (int)(YAW_MAX_DEG * 10.0f));
+    // Let this first move start its animation from the measured angle (not a
+    // stale value), so there is no jump; the target is always home, inside
+    // 10..80 degrees, and every point of the glide lies between the current
+    // pose and home.
+    M5StackChan.Motion.setAutoAngleSyncEnabled(true);
+    M5StackChan.Motion.move(HOME_YAW_BSP, HOME_PITCH_BSP, BOOT_HOME_SPEED_BSP);
+    M5StackChan.Motion.setAutoAngleSyncEnabled(false);
+    noteCommand(HOME_YAW_BSP, HOME_PITCH_BSP, BOOT_HOME_SPEED_BSP);
     servoReady = true;
-    Serial.println("[SERVO] Ready via StackChan-BSP Motion");
+    Serial.printf("[SERVO] Ready via StackChan-BSP Motion; gliding home from yaw=%d pitch=%d (start clamp %d,%d) speed=%d\n",
+                  yaw0, pitch0, yawStart, pitchStart, BOOT_HOME_SPEED_BSP);
     return true;
 }
 

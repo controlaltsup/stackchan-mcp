@@ -31,3 +31,9 @@ bool showCameraPreview(const uint8_t* jpegData, size_t jpegLen,
 // Temporarily show a short message (title + body, UTF-8) over the face, then
 // redraw the face. Uses the same gate as the camera preview.
 bool showTextOverlay(const char* title, const char* body, uint32_t durationMs = 2500);
+
+// The SD card shares the LCD's SPI bus (SCK 36, MOSI 37, MISO 35 = LCD D/C).
+// Hold this lock around every SD access so the face task never draws at the
+// same time. False if the display stayed busy for timeoutMs.
+bool lockDisplayBus(uint32_t timeoutMs);
+void unlockDisplayBus();

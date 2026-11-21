@@ -11,6 +11,7 @@
 #include <WiFi.h>
 #include <WebServer.h>
 #include <Preferences.h>
+#include "face_service.h"
 
 static const char* PORTAL_AP_SSID     = "StackChan-Setup";
 static const char* PORTAL_AP_PASSWORD = "";   // empty = open network
@@ -177,8 +178,13 @@ void runWifiPortal() {
     Serial.printf("[PORTAL] AP up: SSID=%s  IP=%s\n",
                   PORTAL_AP_SSID, WiFi.softAPIP().toString().c_str());
 
-    // Draw screen first, then scan (scan takes a few seconds)
-    drawPortalScreen();
+    // Draw screen first, then scan (scan takes a few seconds).
+    // The portal only ends with a restart: keep the display lock for good so
+    // the face task (if running) neither overdraws the portal nor races it
+    // on the SPI bus. Without a face task the lock is a no-op.
+    if (lockDisplayBus(2000)) {
+        drawPortalScreen();
+    }
 
     // Scan for nearby networks
     int n = WiFi.scanNetworks();

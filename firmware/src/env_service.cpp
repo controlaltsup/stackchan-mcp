@@ -63,9 +63,11 @@ static uint32_t s_dbgRawP = 0, s_dbgRawT = 0;
 // ── I2C probe ────────────────────────────────────────────────────────────────
 // Returns true when a device ACKs at the given address.
 static bool i2cProbe(uint8_t addr) {
-    bool ok = M5.Ex_I2C.start(addr, false, I2C_FREQ);
-    M5.Ex_I2C.stop();
-    return ok;
+    // M5's start() only queues the address; the ACK/NACK is reported by
+    // stop() (I2C_Class::scanID() is start() && stop()).
+    const bool started = M5.Ex_I2C.start(addr, false, I2C_FREQ);
+    const bool acked = M5.Ex_I2C.stop();
+    return started && acked;
 }
 
 // ── SHT31 helpers ────────────────────────────────────────────────────────────

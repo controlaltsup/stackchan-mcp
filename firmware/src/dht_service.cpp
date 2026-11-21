@@ -49,22 +49,18 @@ static bool tryPin(int pin, float& t, float& h) {
 static bool searchSensor(float& t, float& h) {
     // STACKCHAN_AM2302_PIN (default: red port, yellow wire) first, then the
     // other free ports.
-    int candidates[GROVE_PORT_COUNT + 1];
+    int candidates[2 * GROVE_PORT_COUNT + 1];
     int n = 0;
     candidates[n++] = STACKCHAN_AM2302_PIN;
     for (int p = 0; p < GROVE_PORT_COUNT; ++p) {
-        const int pin = grovePortSignalPin((GrovePort)p);
-        if (pin != STACKCHAN_AM2302_PIN) candidates[n++] = pin;
+        const int pins[2] = { grovePortSignalPin((GrovePort)p), grovePortOtherPin((GrovePort)p) };
+        for (int pin : pins) {
+            if (pin != STACKCHAN_AM2302_PIN) candidates[n++] = pin;
+        }
     }
     for (int i = 0; i < n; ++i) {
         // Never drive a pin that belongs to a port carrying I2C units.
-        bool i2cPin = false;
-        for (int p = 0; p < GROVE_PORT_COUNT; ++p) {
-            if (isGrovePortI2C((GrovePort)p) && grovePortSignalPin((GrovePort)p) == candidates[i]) {
-                i2cPin = true;
-            }
-        }
-        if (i2cPin) continue;
+        if (isGrovePortI2C(grovePortForSignalPin(candidates[i]))) continue;
         if (tryPin(candidates[i], t, h)) {
             s_pin = candidates[i];
             markGrovePortGpio(grovePortForSignalPin(s_pin));

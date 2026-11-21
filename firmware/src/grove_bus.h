@@ -4,9 +4,9 @@
 
 // The three Grove ports of the Stack-chan (pins from M5Unified's tables for
 // CoreS3 / StackChan; yellow wire = signal 1, white wire = signal 2):
-//   A red   : SCL/yellow G1,  SDA/white G2   (I2C)
-//   B black : yellow G9,      white G8
-//   C blue  : yellow G17,     white G18
+//   A red   : yellow G2 (SDA),  white G1 (SCL)
+//   B black : yellow G9 (SDA),  white G8 (SCL)
+//   C blue  : yellow G17 (SDA), white G18 (SCL)
 // I2C units can sit on any of them. They all share M5.Ex_I2C (the only free
 // I2C peripheral), which is re-pinned to the right port before each use.
 enum GrovePort : int8_t { GROVE_NONE = -1, GROVE_A = 0, GROVE_B = 1, GROVE_C = 2 };
@@ -31,6 +31,8 @@ GrovePort grovePortForSignalPin(int pin);  // GROVE_NONE if not a Grove pin
 uint32_t groveI2cFreq();
 // Signal (yellow) pin of a port, for single-wire sensors like the AM2302.
 int grovePortSignalPin(GrovePort port);
+// Other (white) pin of a port.
+int grovePortOtherPin(GrovePort port);
 const char* grovePortName(GrovePort port);
 
 #endif

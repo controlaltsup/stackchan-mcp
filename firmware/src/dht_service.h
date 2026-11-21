@@ -8,9 +8,10 @@
 // pull DATA up to their VCC; ESP32-S3 pins are 3.3 V only. Power the sensor
 // from 3.3 V or use a module without a pull-up to VCC (the library already
 // enables the ESP32 internal pull-up).
-// It is searched on the yellow wire of each Grove port with no I2C unit:
-// STACKCHAN_AM2302_PIN first (default GPIO 1, red port), then G9 (black) and
-// G17 (blue). Override the first pin in firmware/src/config.h if needed.
+// It is searched on STACKCHAN_AM2302_PIN first (default GPIO 1, red port
+// white wire), then on both wires of every Grove port with no I2C unit
+// (A: G2/G1, B: G9/G8, C: G17/G18). Override the first pin in
+// firmware/src/config.h if needed.
 #ifndef STACKCHAN_AM2302_ENABLED
 #define STACKCHAN_AM2302_ENABLED 1
 #endif

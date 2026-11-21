@@ -4,9 +4,9 @@
 
 struct GrovePins { int sda; int scl; };
 static const GrovePins PINS[GROVE_PORT_COUNT] = {
-    { 2, 1 },    // A
-    { 8, 9 },    // B
-    { 18, 17 },  // C
+    { 2, 1 },    // A: SDA G2,  SCL G1
+    { 9, 8 },    // B: SDA G9,  SCL G8
+    { 17, 18 },  // C: SDA G17, SCL G18
 };
 static GrovePort s_current = GROVE_NONE;
 static bool s_isI2C[GROVE_PORT_COUNT] = { false, false, false };
@@ -63,7 +63,7 @@ bool isGrovePortGpio(GrovePort port) {
 
 GrovePort grovePortForSignalPin(int pin) {
     for (int p = 0; p < GROVE_PORT_COUNT; ++p) {
-        if (PINS[p].scl == pin) return (GrovePort)p;
+        if (PINS[p].sda == pin || PINS[p].scl == pin) return (GrovePort)p;
     }
     return GROVE_NONE;
 }
@@ -78,7 +78,11 @@ void groveBusInvalidate() {
 }
 
 int grovePortSignalPin(GrovePort port) {
-    return port == GROVE_NONE ? -1 : PINS[port].scl;  // yellow wire
+    return port == GROVE_NONE ? -1 : PINS[port].sda;  // yellow wire
+}
+
+int grovePortOtherPin(GrovePort port) {
+    return port == GROVE_NONE ? -1 : PINS[port].scl;  // white wire
 }
 
 const char* grovePortName(GrovePort port) {

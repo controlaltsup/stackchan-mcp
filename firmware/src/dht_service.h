@@ -8,7 +8,7 @@
 // pull DATA up to their VCC; ESP32-S3 pins are 3.3 V only. Power the sensor
 // from 3.3 V or use a module without a pull-up to VCC (the library already
 // enables the ESP32 internal pull-up).
-// It is searched on STACKCHAN_AM2302_PIN first (default GPIO 1, red port
+// It is searched on STACKCHAN_AM2302_PIN first (default GPIO 1, red port A
 // white wire), then on both wires of every Grove port with no I2C unit
 // (A: G2/G1, B: G9/G8, C: G17/G18). Override the first pin in
 // firmware/src/config.h if needed.
@@ -25,5 +25,7 @@ bool isDhtAvailable();
 bool readDht(float& temperature, float& humidity);
 // GPIO where the AM2302 was found, -1 while not found.
 int dhtPin();
+// Last good reading without touching the sensor. False if none yet.
+bool dhtLastReading(float& temperature, float& humidity, uint32_t& ageMs);
 
 #endif

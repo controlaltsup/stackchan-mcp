@@ -23,6 +23,7 @@
 #include "firmware_command.h"
 #include "booth_mode.h"
 #include "grove_bus.h"
+#include "status_service.h"
 
 static WebServer httpServer(80);
 
@@ -848,25 +849,36 @@ static void handleLed() {
 }
 
 // ────────────────────────────────────────────
-// GET /grove/diag
-// → Grove ports B/C: idle levels, drive test, I2C scan (both pin orders), 5 V
+// GET  /status                → HTML status page (polls /status.json every 2 s)
+// GET  /status.json           → cached values only (no sensor reads / scans)
+// POST /status/rescan-grove   → fresh Grove B/C diagnostic (409 during camera)
+// GET  /grove/diag            → 301 to /status (its data is part of /status)
 // ────────────────────────────────────────────
-static void handleGroveDiag() {
+static void handleStatusPage() {
+    httpServer.send_P(200, "text/html; charset=utf-8", STATUS_PAGE_HTML);
+}
+
+static void handleStatusJson() {
+    JsonDocument doc;
+    doc["success"] = true;
+    buildStatusJson(doc);
+    String body;
+    serializeJson(doc, body);
+    server.send(200, "application/json", body);
+}
+
+static void handleGroveRescan() {
     if (isCameraSessionActive()) {
         server.send(409, "application/json", "{\"success\":false,\"error\":\"camera session active\"}");
         return;
     }
-    JsonDocument doc;
-    doc["success"] = true;
-    groveDiag(doc);
-    JsonObject am = doc["am2302"].to<JsonObject>();
-    am["search_enabled"] = isDhtAvailable();
-    am["found"] = dhtPin() >= 0;
-    am["pin"] = dhtPin();
-    am["port"] = grovePortName(grovePortForSignalPin(dhtPin()));
-    String body;
-    serializeJson(doc, body);
-    server.send(200, "application/json", body);
+    logGroveDiag();
+    server.send(200, "application/json", "{\"success\":true}");
+}
+
+static void handleGroveDiagRedirect() {
+    httpServer.sendHeader("Location", "/status");
+    httpServer.send(301, "text/plain", "Moved to /status");
 }
 
 // ────────────────────────────────────────────
@@ -999,7 +1011,10 @@ void initHttpServer() {
     httpServer.on("/env/debug",    HTTP_GET,  handleEnvDebug);
     httpServer.on("/led",          HTTP_POST, handleLed);
     httpServer.on("/units/events", HTTP_GET,  handleUnitEvents);
-    httpServer.on("/grove/diag",   HTTP_GET,  handleGroveDiag);
+    httpServer.on("/grove/diag",   HTTP_GET,  handleGroveDiagRedirect);
+    httpServer.on("/status",       HTTP_GET,  handleStatusPage);
+    httpServer.on("/status.json",  HTTP_GET,  handleStatusJson);
+    httpServer.on("/status/rescan-grove", HTTP_POST, handleGroveRescan);
     httpServer.begin();
     Serial.println("[HTTP] Server started on port 80");
 }
@@ -1028,7 +1043,7 @@ void executeFirmwareCommand(FirmwareCommand& command) {
         {"POST", "/face", handleFace},
         {"POST", "/led", handleLed},
         {"GET", "/units/events", handleUnitEvents},
-        {"GET", "/grove/diag", handleGroveDiag},
+        {"GET", "/status.json", handleStatusJson},
         {"POST", "/move", handleMove},
         {"POST", "/home", handleHome},
         {"POST", "/nod", handleNod},

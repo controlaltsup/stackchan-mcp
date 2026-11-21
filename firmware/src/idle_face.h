@@ -25,6 +25,8 @@ void noteActivity(uint32_t busyMs = 0);
 // no idle moves. Only a face change from voice (mic), touch, playback or a
 // host command wakes it; gestures, cards and shakes do not.
 bool isDeepSleep();
+// For the status page: time since the last noteActivity().
+uint32_t msSinceActivity();
 // Call from loop().
 void updateIdleFace();
 

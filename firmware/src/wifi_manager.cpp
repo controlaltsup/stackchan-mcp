@@ -49,8 +49,10 @@ static bool tryConnect(const char* ssid, const char* password) {
         M5.Display.setCursor(10, 90);
         M5.Display.printf("WiFi OK!\n\n  %s\n\n  %s", ssid, WiFi.localIP().toString().c_str());
         delay(3000);
+        M5.Display.fillScreen(TFT_BLACK);  // clear the toast, then 1 s of black
         unlockDisplayBus();
     }
+    endBootSplash(1000);  // the face starts 1 s after the toast is gone
     return true;
 }
 

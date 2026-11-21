@@ -25,6 +25,9 @@ String envDebugJson();
 
 // Returns true if at least one sensor was detected during initEnvService().
 bool isEnvAvailable();
+// Last successful readEnv() values (no bus access). False if none yet.
+bool envLastReading(float& temperature, float& humidity, float& pressure, uint32_t& ageMs);
+const char* envPortName();
 // Looks for an ENV unit on the free Grove ports if none was found yet.
 bool rescanEnvService();
 

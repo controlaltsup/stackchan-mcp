@@ -16,6 +16,7 @@ static uint32_t s_nextWanderMs = 0;
 static bool s_deepSleep = false;
 
 bool isDeepSleep() { return s_deepSleep; }
+uint32_t msSinceActivity() { return s_lastActivityMs ? millis() - s_lastActivityMs : millis(); }
 
 static void wakeFromDeepSleep() {
     if (!s_deepSleep) return;

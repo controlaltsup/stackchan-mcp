@@ -36,6 +36,14 @@ bool isDhtAvailable() {
     return s_dhtReady;
 }
 
+bool dhtLastReading(float& temperature, float& humidity, uint32_t& ageMs) {
+    if (s_lastGoodMs == 0) return false;
+    temperature = s_lastTemp;
+    humidity = s_lastHum;
+    ageMs = millis() - s_lastGoodMs;
+    return true;
+}
+
 int dhtPin() {
 #if STACKCHAN_AM2302_ENABLED
     return s_pin;
@@ -70,7 +78,7 @@ static bool tryPin(int pin, float& t, float& h) {
 }
 
 static bool searchSensor(float& t, float& h) {
-    // STACKCHAN_AM2302_PIN (default: red port, yellow wire) first, then the
+    // STACKCHAN_AM2302_PIN (default GPIO 1: red port A, white wire) first, then the
     // other free ports.
     int candidates[2 * GROVE_PORT_COUNT + 1];
     int n = 0;

@@ -1,0 +1,256 @@
+#include "status_service.h"
+#include <M5Unified.h>
+#include <M5StackChan.h>
+#include <WiFi.h>
+#include <math.h>
+#include <string.h>
+#include "camera_service.h"
+#include "dht_service.h"
+#include "env_service.h"
+#include "face_service.h"
+#include "grove_bus.h"
+#include "idle_face.h"
+#include "led_service.h"
+#include "mic_service.h"
+#include "playback_service.h"
+#include "servo_service.h"
+#include "unit_service.h"
+#if STACKCHAN_SR_ENABLED
+#include "music_player.h"
+#include "sr_service.h"
+#endif
+
+static constexpr uint32_t CACHE_PERIOD_MS = 1000;
+static uint32_t s_lastUpdateMs = 0;
+
+static ServoStatus s_servo;
+static bool s_powerValid = false;
+static int s_batMv = 0, s_batLevel = -1, s_vbusMv = 0;
+static int s_charging = -1;  // -1 unknown, 0 no, 1 yes
+static bool s_imuValid = false;
+static float s_ax = 0, s_ay = 0, s_az = 0, s_gx = 0, s_gy = 0, s_gz = 0;
+
+void updateStatusCache() {
+    const uint32_t now = millis();
+    if (s_lastUpdateMs && now - s_lastUpdateMs < CACHE_PERIOD_MS) return;
+    s_lastUpdateMs = now;
+    s_servo = getServoStatus();  // servo bus (UART), not I2C
+    if (isCameraSessionActive()) return;  // the camera owns the internal I2C pins
+    s_batMv = M5.Power.getBatteryVoltage();
+    s_batLevel = M5.Power.getBatteryLevel();
+    s_vbusMv = M5.Power.getVBUSVoltage();
+    const auto ch = M5.Power.isCharging();
+    s_charging = ch == m5::Power_Class::is_charging ? 1 : (ch == m5::Power_Class::is_discharging ? 0 : -1);
+    s_powerValid = true;
+    // motion_service calls M5.Imu.update(); these only copy the last sample.
+    s_imuValid = M5.Imu.isEnabled() && M5.Imu.getAccel(&s_ax, &s_ay, &s_az);
+    if (s_imuValid) M5.Imu.getGyro(&s_gx, &s_gy, &s_gz);
+}
+
+static void setNum(JsonObject o, const char* key, float v, int decimals = 1) {
+    if (isnan(v)) {
+        o[key] = nullptr;
+        return;
+    }
+    const float k = decimals == 0 ? 1.0f : (decimals == 1 ? 10.0f : 100.0f);
+    o[key] = roundf(v * k) / k;
+}
+
+static void hexColor(char* out, const uint8_t c[3]) {
+    snprintf(out, 8, "#%02X%02X%02X", c[0], c[1], c[2]);
+}
+
+void buildStatusJson(JsonDocument& doc) {
+    const uint32_t now = millis();
+    JsonObject fw = doc["firmware"].to<JsonObject>();
+    fw["built"] = __DATE__ " " __TIME__;
+#if STACKCHAN_SR_ENABLED
+    fw["variant"] = "voice commands (ESP-SR, arduino-esp32 3.x)";
+#else
+    fw["variant"] = "standard (arduino-esp32 2.0.x)";
+#endif
+    fw["uptime_s"] = now / 1000;
+    fw["heap_free"] = ESP.getFreeHeap();
+    fw["psram_free"] = ESP.getFreePsram();
+
+    JsonObject wifi = doc["wifi"].to<JsonObject>();
+    wifi["connected"] = WiFi.isConnected();
+    wifi["ssid"] = WiFi.SSID();
+    wifi["rssi"] = WiFi.RSSI();
+    wifi["ip"] = WiFi.localIP().toString();
+
+    JsonObject face = doc["face"].to<JsonObject>();
+    face["name"] = getCurrentFaceName();
+    const char* face_name = getCurrentFaceName();
+    face["state"] = isDeepSleep() ? "deep sleep" : (strcmp(face_name, "sleepy") == 0 ? "sleepy" : "awake");
+    face["s_since_activity"] = msSinceActivity() / 1000;
+    face["overlay"] = isFaceOverlayActive();
+
+    JsonObject servo = doc["servo"].to<JsonObject>();
+    servo["ready"] = s_servo.ready;
+    if (s_servo.ready) {
+        servo["yaw_deg"] = s_servo.yaw.position / 10.0f;
+        servo["pitch_deg"] = s_servo.pitch.position / 10.0f;
+        servo["yaw_moving"] = s_servo.yaw.moving == 1;
+        servo["pitch_moving"] = s_servo.pitch.moving == 1;
+    }
+    servo["target_yaw_deg"] = s_servo.lastYawRaw / 10.0f;
+    servo["target_pitch_deg"] = s_servo.lastPitchRaw / 10.0f;
+    servo["gesture"] = s_servo.gestureName;
+    if (s_servo.lastCommandMs) servo["last_command_age_s"] = (now - s_servo.lastCommandMs) / 1000;
+    servo["yaw_limits"] = "-128..128";
+    servo["pitch_limits"] = "10..80";
+
+    JsonObject imu = doc["imu"].to<JsonObject>();
+    imu["valid"] = s_imuValid;
+    if (s_imuValid) {
+        setNum(imu, "ax", s_ax, 2);
+        setNum(imu, "ay", s_ay, 2);
+        setNum(imu, "az", s_az, 2);
+        setNum(imu, "gx", s_gx, 1);
+        setNum(imu, "gy", s_gy, 1);
+        setNum(imu, "gz", s_gz, 1);
+    }
+
+    JsonObject power = doc["power"].to<JsonObject>();
+    power["valid"] = s_powerValid;
+    if (s_powerValid) {
+        power["battery_mv"] = s_batMv;
+        power["battery_pct"] = s_batLevel;
+        power["vbus_mv"] = s_vbusMv;
+        power["charging"] = s_charging < 0 ? "unknown" : (s_charging ? "yes" : "no");
+    }
+
+    JsonObject led = doc["led"].to<JsonObject>();
+    uint8_t rgb[3], fx[3];
+    bool uniform = true, fxActive = false;
+    getLedState(rgb, uniform, fxActive, fx);
+    char hex[8];
+    hexColor(hex, rgb);
+    led["color"] = hex;
+    led["uniform"] = uniform;
+    if (fxActive) {
+        hexColor(hex, fx);
+        led["effect"] = hex;
+    }
+
+    JsonObject audio = doc["audio"].to<JsonObject>();
+    audio["mic"] = getMicStateName();
+    audio["playing"] = isPlaybackActive();
+#if STACKCHAN_SR_ENABLED
+    {
+        JsonDocument sr;
+        getSrStatus(sr);
+        sr.remove("commands");
+        doc["voice"] = sr;
+        const MusicStatus m = getMusicStatus();
+        audio["music"] = m.playing ? m.path : String("off");
+    }
+#endif
+
+    JsonObject sensors = doc["sensors"].to<JsonObject>();
+    JsonObject env = sensors["env3"].to<JsonObject>();
+    env["present"] = isEnvAvailable();
+    env["port"] = envPortName();
+    float t, h, p;
+    uint32_t age;
+    if (envLastReading(t, h, p, age)) {
+        setNum(env, "temperature", t);
+        setNum(env, "humidity", h);
+        setNum(env, "pressure", p);
+        env["age_s"] = age / 1000;
+    }
+    JsonObject am = sensors["am2302"].to<JsonObject>();
+    am["search_enabled"] = isDhtAvailable();
+    am["found"] = dhtPin() >= 0;
+    am["pin"] = dhtPin();
+    am["port"] = grovePortName(grovePortForSignalPin(dhtPin()));
+    if (dhtLastReading(t, h, age)) {
+        setNum(am, "temperature", t);
+        setNum(am, "humidity", h);
+        am["age_s"] = age / 1000;
+    }
+
+    // Last gesture / card from the unit event inbox.
+    static UnitEvent events[16];
+    const size_t n = getUnitEvents(0, events, 16);
+    const UnitEvent* lastGesture = nullptr;
+    const UnitEvent* lastCard = nullptr;
+    for (size_t i = 0; i < n; ++i) {
+        if (strcmp(events[i].type, "gesture") == 0) lastGesture = &events[i];
+        if (strcmp(events[i].type, "card") == 0) lastCard = &events[i];
+    }
+    JsonObject g = sensors["gesture"].to<JsonObject>();
+    g["present"] = isGestureUnitPresent();
+    g["port"] = gestureUnitPortName();
+    if (lastGesture) {
+        g["last"] = lastGesture->value;
+        g["age_s"] = (now - lastGesture->ms) / 1000;
+    }
+    JsonObject card = sensors["cards"].to<JsonObject>();
+    card["nfc_present"] = isNfcReaderPresent();
+    card["rfid2_present"] = isRfidUnitPresent();
+    card["rfid2_port"] = rfidUnitPortName();
+    if (lastCard) {
+        card["last_uid"] = lastCard->value;
+        if (lastCard->text[0]) card["last_text"] = lastCard->text;
+        card["age_s"] = (now - lastCard->ms) / 1000;
+    }
+
+    groveDiagCached(doc["grove"].to<JsonObject>());
+}
+
+const char STATUS_PAGE_HTML[] PROGMEM = R"HTML(<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stack-chan status</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--fg:#1d2228;--mute:#6a7380;--line:#e3e6ea;--ok:#1f8a4c;--bad:#c0392b;--acc:#2f6fdf}
+@media (prefers-color-scheme:dark){:root{--bg:#121417;--card:#1c1f24;--fg:#e7e9ec;--mute:#9aa3ae;--line:#2c3138;--ok:#3cc47a;--bad:#ef6b5b;--acc:#7aa7ff}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;padding:14px 16px}
+h1{font-size:18px;margin:0}#st{color:var(--mute);font-size:12px}
+main{display:grid;gap:12px;padding:0 16px 24px;grid-template-columns:repeat(auto-fill,minmax(280px,1fr))}
+section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+h2{font-size:13px;margin:0 0 8px;color:var(--mute);text-transform:uppercase;letter-spacing:.04em}
+table{width:100%;border-collapse:collapse}td{padding:3px 0;vertical-align:top}td:first-child{color:var(--mute);width:42%;padding-right:8px}
+td:last-child{word-break:break-word}.ok{color:var(--ok)}.bad{color:var(--bad)}
+.sw{display:inline-block;width:12px;height:12px;border-radius:3px;border:1px solid var(--line);vertical-align:-1px;margin-right:6px}
+button{background:var(--acc);color:#fff;border:0;border-radius:8px;padding:7px 12px;font:inherit;cursor:pointer}button:disabled{opacity:.5}
+code{font-size:12px}
+</style></head><body>
+<header><h1>Stack-chan</h1><span id="st">loading…</span><button id="rs">Rescan Grove</button></header>
+<main id="m"></main>
+<script>
+const $=s=>document.querySelector(s);
+const esc=v=>String(v??'—').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const yn=v=>v?'<span class="ok">yes</span>':'<span class="bad">no</span>';
+const dur=s=>s==null?'—':s<60?s+' s':s<3600?Math.floor(s/60)+' min '+s%60+' s':Math.floor(s/3600)+' h '+Math.floor(s%3600/60)+' min';
+const sw=c=>c?`<span class="sw" style="background:${esc(c)}"></span>${esc(c)}`:'—';
+function card(t,rows){return `<section><h2>${t}</h2><table>${rows.filter(Boolean).map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</table></section>`}
+function render(d){
+ const f=d.firmware,w=d.wifi,fa=d.face,s=d.servo,i=d.imu,p=d.power,l=d.led,a=d.audio,se=d.sensors,g=d.grove||{};
+ let h='';
+ h+=card('Firmware',[['Variant',esc(f.variant)],['Built',esc(f.built)],['Uptime',dur(f.uptime_s)],['Heap free',(f.heap_free/1024).toFixed(0)+' KB'],['PSRAM free',(f.psram_free/1048576).toFixed(2)+' MB']]);
+ h+=card('Wi-Fi',[['Connected',yn(w.connected)],['SSID',esc(w.ssid)],['RSSI',esc(w.rssi)+' dBm'],['IP',esc(w.ip)]]);
+ h+=card('Face',[['Face',esc(fa.name)],['State',esc(fa.state)],['Since activity',dur(fa.s_since_activity)],['Overlay',yn(fa.overlay)]]);
+ h+=card('Servos',[['Ready',yn(s.ready)],['Yaw',s.ready?esc(s.yaw_deg)+'°'+(s.yaw_moving?' (moving)':''):'—'],['Pitch',s.ready?esc(s.pitch_deg)+'°'+(s.pitch_moving?' (moving)':''):'—'],['Last target',esc(s.target_yaw_deg)+'° / '+esc(s.target_pitch_deg)+'°'],['Gesture',esc(s.gesture)],['Last command',dur(s.last_command_age_s)+' ago'],['Limits','yaw '+esc(s.yaw_limits)+'°, pitch '+esc(s.pitch_limits)+'°']]);
+ h+=card('Power',p.valid?[['Battery',esc(p.battery_mv)+' mV ('+esc(p.battery_pct)+' %)'],['Charging',esc(p.charging)],['VBUS',esc(p.vbus_mv)+' mV']]:[['Status','not read yet']]);
+ h+=card('IMU',i.valid?[['Accel (g)',[i.ax,i.ay,i.az].map(esc).join(' / ')],['Gyro (°/s)',[i.gx,i.gy,i.gz].map(esc).join(' / ')]]:[['Status','unavailable']]);
+ h+=card('LEDs & audio',[['LED colour',sw(l.color)+(l.uniform?'':' (per-LED)')],['Glow',l.effect?sw(l.effect):'none'],['Mic',esc(a.mic)],['Playing',yn(a.playing)],a.music!==undefined?['Music',esc(a.music)]:null]);
+ if(d.voice){const v=d.voice;h+=card('Voice commands',[['Enabled',yn(v.enabled)],['Wake word',esc(v.wake_word)],['Listening',yn(v.listening_for_command)],['Last wake',v.last_wake_age_ms!=null?dur(Math.floor(v.last_wake_age_ms/1000))+' ago':'—'],['Last command',v.last_command?esc(v.last_command)+' ('+dur(Math.floor(v.last_command_age_ms/1000))+' ago)':'—'],['Wakes / commands',esc(v.wake_count)+' / '+esc(v.command_count)]]);}
+ const e=se.env3,m=se.am2302,ge=se.gesture,c=se.cards;
+ h+=card('ENV III',[['Present',yn(e.present)],['Port',esc(e.port)],['Temperature',e.temperature!=null?esc(e.temperature)+' °C':'—'],['Humidity',e.humidity!=null?esc(e.humidity)+' %':'—'],['Pressure',e.pressure!=null?esc(e.pressure)+' hPa':'—'],['Read',e.age_s!=null?dur(e.age_s)+' ago':'—']]);
+ h+=card('AM2302',[['Found',yn(m.found)+(m.found?' — GPIO '+esc(m.pin)+', port '+esc(m.port):'')],['Search',m.search_enabled?'on':'off'],['Temperature',m.temperature!=null?esc(m.temperature)+' °C':'—'],['Humidity',m.humidity!=null?esc(m.humidity)+' %':'—'],['Read',m.age_s!=null?dur(m.age_s)+' ago':'—']]);
+ h+=card('Gesture & cards',[['Gesture unit',yn(ge.present)+(ge.present?' — port '+esc(ge.port):'')],['Last gesture',ge.last?esc(ge.last)+' ('+dur(ge.age_s)+' ago)':'—'],['Built-in NFC',yn(c.nfc_present)],['Unit RFID2',yn(c.rfid2_present)+(c.rfid2_present?' — port '+esc(c.rfid2_port):'')],['Last card',c.last_uid?'<code>'+esc(c.last_uid)+'</code>'+(c.last_text?' “'+esc(c.last_text)+'”':'')+' ('+dur(c.age_s)+' ago)':'—']]);
+ const gr=[['5 V out',yn(g.ext_5v_output)],['VBUS / battery',esc(g.vbus_mv)+' / '+esc(g.battery_mv)+' mV'],['Scanned',g.age_ms!=null?dur(Math.floor(g.age_ms/1000))+' ago':'—']];
+ (g.ports||[]).forEach(o=>{const ack=a=>a&&a.length?a.map(x=>'0x'+x.toString(16).padStart(2,'0')).join(' '):'none';
+  gr.push([esc(o.port),o.skipped?esc(o.skipped):`yellow G${o.yellow_sda_pin}=${o.idle_yellow} white G${o.white_scl_pin}=${o.idle_white}<br>I2C: ${ack(o.acks)}<br>swapped: ${ack(o.acks_swapped)}`]);});
+ h+=card('Grove B / C',gr);
+ $('#m').innerHTML=h;
+}
+let busy=false;
+async function tick(){if(busy)return;busy=true;try{const r=await fetch('/status.json',{cache:'no-store'});render(await r.json());$('#st').textContent='updated '+new Date().toLocaleTimeString();}catch(e){$('#st').textContent='offline: '+e.message}busy=false}
+$('#rs').onclick=async()=>{const b=$('#rs');b.disabled=true;try{const r=await fetch('/status/rescan-grove',{method:'POST'});if(!r.ok)$('#st').textContent='rescan refused ('+r.status+')';await tick();}finally{b.disabled=false}};
+tick();setInterval(tick,2000);
+</script></body></html>)HTML";

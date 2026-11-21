@@ -223,7 +223,14 @@ static void switchToFace(WhaleFace face) {
 
 void initFace() {
     // SPIFFS is used by other services (http_server, etc.) — mount it here.
+#if STACKCHAN_SR_ENABLED
+    // partitions_sr.csv has two data/spiffs partitions; the ESP-SR "model"
+    // one comes first. Mount ours by label so format-on-fail can never hit
+    // (and erase) the speech models.
+    if (!SPIFFS.begin(true, "/spiffs", 10, "spiffs")) {
+#else
     if (!SPIFFS.begin(true)) {
+#endif
         Serial.println("[FACE] SPIFFS mount failed!");
     } else {
         Serial.println("[FACE] SPIFFS mounted");

@@ -36,6 +36,7 @@ deploy/macos/*.plist
 .pioenvs/
 .piolibdeps/
 firmware/.pio/
+firmware/sr/.pio/
 firmware/.vscode/
 compile_commands.json
 firmware/compile_commands.json

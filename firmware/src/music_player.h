@@ -22,7 +22,11 @@ struct MusicStatus {
 // path empty: play all .mp3 files (root, then /music) in order.
 bool musicPlay(const String& path = String());
 bool musicNext();
-void musicStop();
+void musicStop();  // loop() task only
+// From any task: stop the music before using the speaker. On the loop task
+// it stops right away; from another task it asks loop() and waits up to
+// waitMs. True when the music is off.
+bool musicYieldSpeaker(uint32_t waitMs = 500);
 void musicVolumeStep(int dir);  // +1 louder, -1 quieter
 bool isMusicPlaying();
 MusicStatus getMusicStatus();

@@ -908,7 +908,9 @@ static void handleSdPlay() {
         path = String(req["path"] | "");
     }
     if (path.length() && !path.startsWith("/")) path = "/" + path;
-    if (path.length() && (path.indexOf("..") >= 0 || !path.endsWith(".mp3"))) {
+    String lower = path;
+    lower.toLowerCase();
+    if (path.length() && (path.indexOf("..") >= 0 || !lower.endsWith(".mp3"))) {
         server.send(400, "application/json", "{\"success\":false,\"error\":\"path must be an .mp3 file\"}");
         return;
     }

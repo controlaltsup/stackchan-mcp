@@ -50,10 +50,19 @@ bool sdAvailable() {
     return s_mounted;
 }
 
+// Next free number per folder, so a full folder is scanned once per mount
+// instead of on every photo (each SD.exists holds the display bus).
+struct NameCache {
+    const char* dir;
+    int next;
+};
+static NameCache s_nameCache[4] = {};
+
 static void markLost() {
     // A failed open/write usually means the card was pulled out.
     s_mounted = false;
     SD.end();
+    for (auto& c : s_nameCache) c = {};  // another card may come back
 }
 
 String sdNextName(const char* dir, const char* prefix, const char* ext) {
@@ -64,10 +73,18 @@ String sdNextName(const char* dir, const char* prefix, const char* ext) {
         markLost();
         return String();
     }
-    for (int i = 1; i <= 9999; ++i) {
+    NameCache* cache = nullptr;
+    for (auto& c : s_nameCache) {
+        if (c.dir == dir || (c.dir && strcmp(c.dir, dir) == 0)) { cache = &c; break; }
+        if (!c.dir) { c.dir = dir; c.next = 1; cache = &c; break; }
+    }
+    for (int i = cache ? cache->next : 1; i <= 9999; ++i) {
         char path[64];
         snprintf(path, sizeof(path), "%s/%s%04d%s", dir, prefix, i, ext);
-        if (!SD.exists(path)) return String(path);
+        if (!SD.exists(path)) {
+            if (cache) cache->next = i + 1;  // the caller writes this name now
+            return String(path);
+        }
     }
     return String();
 }
@@ -173,10 +190,16 @@ bool sdOpenRead(const String& path, File& file) {
     return (bool)file;
 }
 
-size_t sdRead(File& file, uint8_t* buf, size_t len) {
+int sdRead(File& file, uint8_t* buf, size_t len) {
     BusLock lock;
-    if (!lock.ok || !file) return 0;
-    return file.read(buf, len);
+    if (!lock.ok) return -1;
+    if (!file) return 0;
+    return (int)file.read(buf, len);
+}
+
+bool sdSeek(File& file, uint32_t pos) {
+    BusLock lock;
+    return lock.ok && file && file.seek(pos);
 }
 
 void sdClose(File& file) {

@@ -29,6 +29,8 @@ size_t sdFindMp3(String* out, size_t maxCount);
 
 // Streaming reads (music): open/read/close with the lock held per call.
 bool sdOpenRead(const String& path, File& file);
-size_t sdRead(File& file, uint8_t* buf, size_t len);
+// Bytes read, 0 at end of file, -1 if the display bus stayed busy (retry).
+int sdRead(File& file, uint8_t* buf, size_t len);
+bool sdSeek(File& file, uint32_t pos);
 void sdClose(File& file);
 #endif

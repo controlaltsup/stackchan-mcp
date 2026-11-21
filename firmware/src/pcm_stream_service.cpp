@@ -205,7 +205,7 @@ static bool startUdpI2s() {
         return true;
     }
 #if STACKCHAN_SR_ENABLED
-    if (isMusicPlaying()) musicStop();  // streamed voice wins over SD music
+    musicYieldSpeaker();  // streamed voice wins over SD music
 #endif
     if (M5.Speaker.isRunning()) {
         M5.Speaker.end();
@@ -267,7 +267,7 @@ static bool startUdpI2s() {
         return true;
     }
 #if STACKCHAN_SR_ENABLED
-    if (isMusicPlaying()) musicStop();  // streamed voice wins over SD music
+    musicYieldSpeaker();  // streamed voice wins over SD music
 #endif
     if (M5.Speaker.isRunning()) {
         M5.Speaker.end();
@@ -884,6 +884,9 @@ static void handleStreamClient(WiFiClient client) {
         s_clientConnected = false;
         return;
     }
+#if STACKCHAN_SR_ENABLED
+    musicYieldSpeaker();  // voice/camera win over SD music (it also holds M5.Speaker)
+#endif
     if (
         s_active || s_udpActive || isPlaybackActive() || isCameraSessionActive()
         || M5.Speaker.isPlaying()
@@ -953,6 +956,9 @@ UdpPcmSessionResult beginUdpPcmSession() {
         }
         memset(s_udpRing, 0, sizeof(UdpFrameSlot) * PCM_UDP_RING_FRAMES);
     }
+#if STACKCHAN_SR_ENABLED
+    musicYieldSpeaker();  // voice/camera win over SD music (it also holds M5.Speaker)
+#endif
     if (
         s_active || s_playing || s_udpActive || s_udpPlaying || isPlaybackActive()
         || isCameraSessionActive() || M5.Speaker.isPlaying()

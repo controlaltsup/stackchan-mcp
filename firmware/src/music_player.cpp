@@ -4,6 +4,7 @@
 #include <M5Unified.h>
 #include <mp3dec.h>  // libhelix (chmorgan__esp-libhelix-mp3, bundled with arduino-esp32 3.x)
 #include "audio_gate.h"
+#include "camera_service.h"
 #include "config_loader.h"
 #include "face_service.h"
 #include "idle_face.h"
@@ -21,7 +22,9 @@ static constexpr int VOLUME_STEP = 32;
 
 static HMP3Decoder s_decoder = nullptr;
 static File s_file;
-static bool s_playing = false;
+static volatile bool s_playing = false;
+static volatile bool s_stopRequested = false;
+static TaskHandle_t s_loopTask = nullptr;
 static bool s_singleFile = false;
 static String s_files[MAX_FILES];
 static size_t s_fileCount = 0;
@@ -69,11 +72,23 @@ static bool openIndex(int index) {
     s_index = index;
     s_phase = 0.0f;
     s_prev = 0;
+    // Skip an ID3v2 tag (cover art can be hundreds of KB) with one seek.
+    uint8_t h[10];
+    if (sdRead(s_file, h, sizeof(h)) == (int)sizeof(h) && h[0] == 'I' && h[1] == 'D' && h[2] == '3') {
+        uint32_t size = ((uint32_t)(h[6] & 0x7F) << 21) | ((uint32_t)(h[7] & 0x7F) << 14) |
+                        ((uint32_t)(h[8] & 0x7F) << 7) | (uint32_t)(h[9] & 0x7F);
+        size += 10 + ((h[5] & 0x10) ? 10 : 0);  // header (+ footer)
+        if (!sdSeek(s_file, size)) sdSeek(s_file, 0);
+    } else {
+        sdSeek(s_file, 0);
+    }
     Serial.printf("[MUSIC] Playing %d/%u: %s\n", index + 1, (unsigned)s_fileCount, s_files[index].c_str());
     const String name = s_files[index].substring(s_files[index].lastIndexOf('/') + 1);
     showTextOverlay("Music", name.c_str(), 1500);
     return true;
 }
+
+static bool s_busyRetry = false;  // SD read refused (display bus busy)
 
 static void refill() {
     if (s_eof) return;
@@ -82,25 +97,44 @@ static void refill() {
         s_inLen -= s_inPos;
         s_inPos = 0;
     }
-    const size_t got = sdRead(s_file, s_in + s_inLen, IN_BUF_SIZE - s_inLen);
+    const int got = sdRead(s_file, s_in + s_inLen, IN_BUF_SIZE - s_inLen);
+    if (got < 0) {  // display bus busy: not the end of the file, retry next tick
+        s_busyRetry = true;
+        return;
+    }
     if (got == 0) s_eof = true;
-    s_inLen += got;
+    s_inLen += (size_t)got;
 }
 
-// Decodes one MP3 frame into s_pcm. Returns mono-ready sample count per
-// channel (0 at end of file), sets channels and rate.
+// Decodes one MP3 frame into s_pcm. Returns samples per channel, 0 at end of
+// file, -1 to try again on the next loop() tick (bus busy, or a long run of
+// non-audio data still being skipped).
 static int decodeFrame(int& channels, int& rate) {
-    for (int attempts = 0; attempts < 8; ++attempts) {
-        if (s_inLen - s_inPos < MAINBUF_SIZE) refill();
-        if (s_inLen - s_inPos == 0) return 0;
+    for (int reads = 0; reads < 32;) {
+        if (s_inLen - s_inPos < MAINBUF_SIZE && !s_eof) {
+            refill();
+            ++reads;
+            if (s_busyRetry) {
+                s_busyRetry = false;
+                if (s_inLen - s_inPos < MAINBUF_SIZE) return -1;
+            }
+        }
+        if (s_inLen == s_inPos) return s_eof ? 0 : -1;
         const int sync = MP3FindSyncWord(s_in + s_inPos, s_inLen - s_inPos);
         if (sync < 0) {
-            s_inPos = s_inLen;  // no frame start in this block (e.g. ID3 tag)
+            // No frame start here; keep the last bytes in case a sync word
+            // straddles the block boundary.
+            const size_t keep = (s_inLen - s_inPos) < 3 ? (s_inLen - s_inPos) : 3;
+            s_inPos = s_inLen - keep;
             if (s_eof) return 0;
             continue;
         }
         s_inPos += sync;
-        if (s_inLen - s_inPos < MAINBUF_SIZE && !s_eof) refill();
+        if (s_inLen - s_inPos < MAINBUF_SIZE && !s_eof) {
+            refill();
+            ++reads;
+            s_busyRetry = false;  // decode what we have; MP3Decode reports underflow
+        }
         unsigned char* p = s_in + s_inPos;
         int left = (int)(s_inLen - s_inPos);
         const int err = MP3Decode(s_decoder, &p, &left, s_pcm, 0);
@@ -114,11 +148,15 @@ static int decodeFrame(int& channels, int& rate) {
         }
         if (err == ERR_MP3_INDATA_UNDERFLOW || err == ERR_MP3_MAINDATA_UNDERFLOW) {
             if (s_eof && err == ERR_MP3_INDATA_UNDERFLOW) return 0;
+            if (err == ERR_MP3_INDATA_UNDERFLOW && s_inPos < s_inLen) {
+                // Need more input for this frame: force a refill next pass.
+                if (s_inLen - s_inPos >= MAINBUF_SIZE) s_inPos += 1;
+            }
             continue;
         }
-        s_inPos += 1;  // bad frame: resync after it
+        s_inPos += 1;  // bad frame (or false sync inside cover art): resync after it
     }
-    return 0;
+    return -1;  // still skipping; continue on the next tick (keeps loop() responsive)
 }
 
 // Current decoded frame (s_frameLen/s_framePos above); kept across chunks so
@@ -126,13 +164,21 @@ static int decodeFrame(int& channels, int& rate) {
 static int s_frameCh = 1;
 static int s_frameRate = OUT_RATE;
 
+static bool s_retryLater = false;
+
 // Fills one output chunk. Returns samples written (< CHUNK_SAMPLES at EOF).
 static size_t fillChunk(int16_t* out) {
     size_t n = 0;
     while (n < CHUNK_SAMPLES) {
         if (s_framePos >= s_frameLen) {
             s_framePos = 0;
-            s_frameLen = decodeFrame(s_frameCh, s_frameRate);
+            const int got = decodeFrame(s_frameCh, s_frameRate);
+            if (got < 0) {  // try again next tick, not the end of the file
+                s_frameLen = 0;
+                s_retryLater = true;
+                break;
+            }
+            s_frameLen = got;
             if (s_frameLen <= 0 || s_frameRate <= 0) {
                 s_frameLen = 0;
                 break;
@@ -160,7 +206,7 @@ static size_t fillChunk(int16_t* out) {
 }
 
 static bool takeSpeaker() {
-    if (isPlaybackActive() || isPcmStreamActive()) {
+    if (isPlaybackActive() || isPcmStreamActive() || isCameraSessionActive()) {
         Serial.println("[MUSIC] Speaker busy (voice playback)");
         return false;
     }
@@ -200,6 +246,8 @@ bool musicPlay(const String& path) {
         closeFile();
         return false;
     }
+    s_loopTask = xTaskGetCurrentTaskHandle();  // musicStop() must run here
+    s_stopRequested = false;
     s_playing = true;
     s_chunkIndex = 0;
     noteActivity(1000);
@@ -259,7 +307,26 @@ MusicStatus getMusicStatus() {
     return st;
 }
 
+bool musicYieldSpeaker(uint32_t waitMs) {
+    if (!s_playing) return true;
+    if (xTaskGetCurrentTaskHandle() == s_loopTask) {
+        musicStop();
+        return true;
+    }
+    // Other tasks (the PCM stream task) only ask; loop() stops the music so
+    // the decoder state is never touched from two tasks at once.
+    s_stopRequested = true;
+    const uint32_t start = millis();
+    while (s_playing && millis() - start < waitMs) vTaskDelay(pdMS_TO_TICKS(10));
+    return !s_playing;
+}
+
 void updateMusic() {
+    if (s_stopRequested) {
+        s_stopRequested = false;
+        musicStop();
+        return;
+    }
     if (!s_playing) return;
     // Someone else took the speaker (voice playback stops us first, but be
     // safe if the I2S port was released some other way).
@@ -271,11 +338,13 @@ void updateMusic() {
     // Keep two chunks queued; the third buffer is the one being filled.
     while (s_playing && M5.Speaker.isPlaying(MUSIC_CHANNEL) < 2) {
         int16_t* chunk = s_chunks[s_chunkIndex];
+        s_retryLater = false;
         const size_t n = fillChunk(chunk);
         if (n > 0) {
             M5.Speaker.playRaw(chunk, n, OUT_RATE, false, 1, MUSIC_CHANNEL, false);
             s_chunkIndex = (s_chunkIndex + 1) % CHUNK_COUNT;
         }
+        if (s_retryLater) break;  // SD busy or still skipping data: next tick
         if (n < CHUNK_SAMPLES) {
             // End of this file.
             if (!s_singleFile && s_index + 1 < (int)s_fileCount && openIndex(s_index + 1)) continue;

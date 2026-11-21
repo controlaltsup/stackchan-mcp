@@ -222,7 +222,7 @@ static void releaseCurrentPlaybackBuffer() {
 static bool prepareSpeakerPlayback() {
 #if STACKCHAN_SR_ENABLED
     // Voice from Claude (and other PCM/WAV) always wins over SD music.
-    if (isMusicPlaying()) musicStop();
+    musicYieldSpeaker();
 #endif
     if (M5.Mic.isRunning()) {
         M5.Mic.end();
@@ -465,6 +465,9 @@ PcmPlaybackResult startPcmPlayback(uint8_t* pcmData, size_t pcmSize, const Strin
         Serial.printf("[PCM] Invalid size: %u\n", (unsigned)pcmSize);
         return PCM_PLAYBACK_INVALID;
     }
+#if STACKCHAN_SR_ENABLED
+    musicYieldSpeaker();  // voice/camera win over SD music (it also holds M5.Speaker)
+#endif
     if (
         s_isPlaying || isPcmStreamActive() || isCameraSessionActive()
         || M5.Speaker.isPlaying()
@@ -584,6 +587,9 @@ PcmPlaybackResult stagePcmPlayback(uint8_t* pcmData, size_t pcmSize, const Strin
         Serial.printf("[PCM] Invalid staged size: %u\n", (unsigned)pcmSize);
         return PCM_PLAYBACK_INVALID;
     }
+#if STACKCHAN_SR_ENABLED
+    musicYieldSpeaker();  // voice/camera win over SD music (it also holds M5.Speaker)
+#endif
     if (s_isPlaying || isPcmStreamActive() || isCameraSessionActive() || M5.Speaker.isPlaying() || s_downloadInFlight ||
         !s_audioQueue.empty() || !s_pcmQueue.empty() || (s_stagedPcmSize && s_stagedPcmOrigin != origin)) {
         Serial.printf("[PCM] Busy; refusing staged segment session=%s\n", sessionId.c_str());

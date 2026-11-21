@@ -133,8 +133,6 @@ static uint32_t s_commandCount = 0;
 static int s_lastCommand = -1;
 static uint32_t s_lastCommandMs = 0;
 
-// User LED colour (lights commands), restored after the wake indication.
-static uint8_t s_ledR = 0, s_ledG = 0, s_ledB = 0;
 
 // 5 s recorder fed from the same mic frames.
 static int16_t* s_rec = nullptr;
@@ -218,20 +216,16 @@ void srFeedMic(const int16_t* samples, size_t count) {
 }
 
 // ── LEDs ────────────────────────────────────────────────────────────────────
-static void setLeds(uint8_t r, uint8_t g, uint8_t b) {
+// Lights commands set the base colour (same as /led). Wake and recording
+// indications are temporary glows that fade back to whatever base colour
+// /led or a lights command set, so they never overwrite it.
+static void setUserLeds(uint8_t r, uint8_t g, uint8_t b) {
     const char* error = nullptr;
     setLedColor(-1, r, g, b, &error);
 }
 
-static void setUserLeds(uint8_t r, uint8_t g, uint8_t b) {
-    s_ledR = r;
-    s_ledG = g;
-    s_ledB = b;
-    setLeds(r, g, b);
-}
-
 static void restoreLeds() {
-    setLeds(s_ledR, s_ledG, s_ledB);
+    endLedFlash();
 }
 
 // ── Actions ─────────────────────────────────────────────────────────────────
@@ -280,7 +274,7 @@ static void startRecording() {
     if (!s_rec) return;
     s_recPos = 0;
     s_recActive = true;
-    setLeds(40, 0, 0);
+    startLedFlash(40, 0, 0, 6000, 200);  // dim red while recording
     showTextOverlay("Recording", "5 seconds...", 1500);
     Serial.println("[SR] Recording 5 s");
 }
@@ -288,6 +282,10 @@ static void startRecording() {
 static void finishRecording() {
     s_recActive = false;
     restoreLeds();
+    if (s_recPos < SR_SAMPLE_RATE / 5) {  // < 0.2 s: keep the previous recording
+        showTextOverlay("Record", "Too short, not saved", 1500);
+        return;
+    }
     if (!s_lastRec) s_lastRec = (int16_t*)ps_malloc(REC_SAMPLES * sizeof(int16_t));
     if (s_lastRec) {
         memcpy(s_lastRec, s_rec, s_recPos * sizeof(int16_t));
@@ -391,7 +389,7 @@ void updateSrService() {
                 s_windowOpen = true;
                 s_windowStartMs = now;
                 noteActivity(COMMAND_WINDOW_MS);  // thinking face, wakes deep sleep
-                setLeds(0, 0, 40);                // soft blue
+                startLedFlash(0, 0, 40, WINDOW_FAILSAFE_MS, 300);  // soft blue
                 Serial.println("[SR] Wake word");
                 break;
             case SrEventKind::TIMEOUT:
@@ -413,9 +411,14 @@ void updateSrService() {
                 break;
         }
     }
-    if (s_windowOpen && millis() - s_windowStartMs > WINDOW_FAILSAFE_MS) {
+    // The MultiNet timeout counts audio, not time: if the mic stopped (voice
+    // playback, music) the window would stay in command mode and later run a
+    // command without a wake word. Close it on our side too.
+    if (s_windowOpen && (!M5.Mic.isRunning() || millis() - s_windowStartMs > WINDOW_FAILSAFE_MS)) {
         s_windowOpen = false;
+        sr_set_mode(SR_MODE_WAKEWORD);
         restoreLeds();
+        Serial.println("[SR] Command window closed (mic stopped or failsafe)");
     }
 }
 

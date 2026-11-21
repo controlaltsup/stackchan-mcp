@@ -136,6 +136,41 @@ pitch 10..80°).
   `psram_used_kb`. Models are read from the model partition; expect on
   the order of 1–3 MB of the 8 MB PSRAM for AFE + WakeNet + MultiNet.
 
+## Review (2026-11-21, two independent reviewers)
+
+Fixed after review:
+- Mic frames fed to ESP-SR were from the buffer still being recorded
+  (off-by-one in the 3-buffer ring); now the complete buffer (call k-2).
+- Voice from Claude (PCM/staged/TCP/UDP) and the camera were refused while
+  music played (`M5.Speaker.isPlaying()` busy checks ran before the music
+  hooks). They now stop the music first; from the PCM stream task this is
+  a request that `loop()` executes (`musicYieldSpeaker`), so the decoder is
+  never touched from two tasks.
+- A command window interrupted by playback stayed in MultiNet command mode
+  (its timeout counts audio, not time) and could later run a command
+  without a wake word. The window is closed on our side
+  (`sr_set_mode(SR_MODE_WAKEWORD)`) when the mic stops or after 8 s.
+- Wake/recording LED indications are temporary glows that fade back to
+  the /led colour instead of overwriting it.
+- An interrupted recording (< 0.2 s) no longer replaces the last good one.
+- A busy display lock during an SD read is no longer taken as end of file;
+  ID3v2 tags (cover art) are skipped with one seek; the resync search keeps
+  bytes across block boundaries and yields to `loop()` instead of giving up.
+- `sdNextName` caches the next free number per folder.
+- `/sd/play` accepts `.MP3`; music does not start during a camera session.
+
+Consciously left:
+- GPIO35 is SD MISO and LCD D/C. Following M5Stack's CoreS3 SD example;
+  if the screen shows garbage after the first SD access, that is the place
+  to look (re-assert the D/C pin after `SD.begin`). Needs a device check.
+- `sr_set_mode()` from `loop()` (failsafe) races mildly with the SR detect
+  task; MultiNet state is not `clean()`ed between windows (HAL limitation).
+- The ESP-SR detect task runs on core 1 (fixed in `esp32-hal-sr.c`) next to
+  `loop()` and the face task: some face-animation jitter is expected.
+- `pio run -d firmware/sr -t upload` rewrites the 3.3 MB model image every
+  time (a few extra seconds).
+- 44.1 kHz → 24 kHz MP3 resampling is linear (no low-pass filter).
+
 ## Known limitations
 
 - Not tested on the device yet (built only).

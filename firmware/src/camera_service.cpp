@@ -1,4 +1,7 @@
 #include "camera_service.h"
+#if STACKCHAN_SR_ENABLED
+#include "music_player.h"
+#endif
 #include "grove_bus.h"
 #include "pcm_stream_service.h"
 #include "playback_service.h"
@@ -137,6 +140,9 @@ static bool releaseCameraBus() {
 }
 
 static bool audioPlaybackOwnsRuntime() {
+#if STACKCHAN_SR_ENABLED
+    musicYieldSpeaker();  // voice/camera win over SD music (it also holds M5.Speaker)
+#endif
     return isPlaybackActive() || isPcmStreamActive() || M5.Speaker.isPlaying();
 }
 

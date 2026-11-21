@@ -360,8 +360,9 @@ void updateMicrophone() {
     }
 #if STACKCHAN_SR_ENABLED
     capture_ring_index = (capture_ring_index + 1) % MIC_FRAME_BUFS;
-    // (index + 1) % 3 after the advance == the buffer queued two calls ago.
-    memcpy(capture_frame, capture_ring[(capture_ring_index + 1) % MIC_FRAME_BUFS], sizeof(capture_frame));
+    // record(k) returned once the slot of call k-2 was free, so buffer k-2 is
+    // complete (k-1 is still recording). After the advance, index == k-2.
+    memcpy(capture_frame, capture_ring[capture_ring_index], sizeof(capture_frame));
     srFeedMic(capture_frame, MIC_FRAME_SAMPLES);
 #endif
     size_t got = MIC_FRAME_SAMPLES;

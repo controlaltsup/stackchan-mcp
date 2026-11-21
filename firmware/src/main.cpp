@@ -67,6 +67,7 @@ void setup() {
     // Grove ports A (red), B (black), C (blue): look for I2C units on each
     // (ENV III, Unit Gesture, Unit RFID2, also behind a Unit Hub). Ports with
     // no I2C unit stay free for an AM2302 (single-wire), found on first use.
+    logGroveDiag();  // ports B/C: pin levels, drive test, I2C scan
     const bool envFound = initEnvService();
     initUnitService();
     releaseUnusedGroveBus();

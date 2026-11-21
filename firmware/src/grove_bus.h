@@ -1,6 +1,7 @@
 #ifndef GROVE_BUS_H
 #define GROVE_BUS_H
 #include <Arduino.h>
+#include <ArduinoJson.h>
 
 // The three Grove ports of the Stack-chan (pins from M5Unified's tables for
 // CoreS3 / StackChan; yellow wire = signal 1, white wire = signal 2):
@@ -34,5 +35,10 @@ int grovePortSignalPin(GrovePort port);
 // Other (white) pin of a port.
 int grovePortOtherPin(GrovePort port);
 const char* grovePortName(GrovePort port);
+// Diagnostic for ports B and C (pin idle levels, pin drive/readback, I2C scan
+// with both pin orders, 5 V / VBUS). Takes ~100 ms; call only from loop() or
+// setup(), never while the camera is active. GET /grove/diag and once at boot.
+void groveDiag(JsonDocument& doc);
+void logGroveDiag();
 
 #endif

@@ -57,6 +57,8 @@ static bool probe(uint8_t addr) {
     return ok;
 }
 
+static GrovePort s_probePort = GROVE_NONE;  // port being probed (for logs)
+
 // ── Unit Gesture: PAJ7620U2 ─────────────────────────────────────────────────
 // Init table from Seeed's Gesture_PAJ7620 library (MIT), via grove.py.
 static constexpr uint8_t PAJ_ADDR = 0x73;
@@ -121,7 +123,13 @@ static bool initGesture() {
     pajWrite(0xEF, 0x00);
     uint8_t id0 = 0;
     if (!pajRead(0x00, id0) || id0 != 0x20) {
-        Serial.printf("[UNIT] 0x73 answered but is not a PAJ7620 (id=0x%02X)\n", id0);
+        // Logged once per port; rescans retry every 10 s.
+        static bool logged[GROVE_PORT_COUNT] = { false, false, false };
+        if (s_probePort != GROVE_NONE && !logged[s_probePort]) {
+            logged[s_probePort] = true;
+            Serial.printf("[UNIT] 0x73 on port %s answered but is not a PAJ7620 (id=0x%02X)\n",
+                          grovePortName(s_probePort), id0);
+        }
         return false;
     }
     for (const auto& rv : PAJ_INIT) {
@@ -495,6 +503,7 @@ static GrovePort findOnGrovePorts(bool (*init)()) {
     for (int p = 0; p < GROVE_PORT_COUNT; ++p) {
         if (isGrovePortGpio((GrovePort)p)) continue;  // AM2302 lives there
         if (!selectGrovePort((GrovePort)p)) continue;
+        s_probePort = (GrovePort)p;
         if (init()) {
             markGrovePortI2C((GrovePort)p);
             return (GrovePort)p;

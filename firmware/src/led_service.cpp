@@ -4,6 +4,21 @@
 
 static constexpr int LED_COUNT = 12;
 
+// Colours last set through setLedColor() (/led, voice commands): the pet
+// glow fades back to these.
+static uint8_t s_base[LED_COUNT][3] = {};
+static bool s_baseUniform = true;
+
+// Temporary glow (petting, cards, gestures): one colour for s_fxHoldMs,
+// then a fade back to the base colours. A newer glow replaces an older one.
+static constexpr uint32_t FX_STEP_MS = 30;
+static bool s_fxActive = false;
+static uint8_t s_fx[3] = {};
+static uint32_t s_fxHoldMs = 0;
+static uint32_t s_fxFadeMs = 1;
+static uint32_t s_fxStartMs = 0;
+static uint32_t s_fxLastStepMs = 0;
+
 bool setLedColor(int index, uint8_t r, uint8_t g, uint8_t b, const char** error) {
     // The camera owns the internal I2C bus during a burst session; the IO
     // expander that drives the LEDs lives on that same bus.
@@ -15,11 +30,78 @@ bool setLedColor(int index, uint8_t r, uint8_t g, uint8_t b, const char** error)
         if (error) *error = "index must be -1 (all) or 0-11";
         return false;
     }
+    s_fxActive = false;  // a new colour wins over any glow
     if (index < 0) {
+        for (auto& c : s_base) {
+            c[0] = r;
+            c[1] = g;
+            c[2] = b;
+        }
+        s_baseUniform = true;
         M5StackChan.showRgbColor(r, g, b);
     } else {
+        s_base[index][0] = r;
+        s_base[index][1] = g;
+        s_base[index][2] = b;
+        s_baseUniform = false;
         M5StackChan.setRgbColor(static_cast<uint8_t>(index), r, g, b);
         M5StackChan.refreshRgb();
     }
     return true;
+}
+
+void startLedFlash(uint8_t r, uint8_t g, uint8_t b, uint32_t holdMs, uint32_t fadeMs) {
+    if (isCameraSessionActive()) return;
+    const uint32_t now = millis();
+    // The same colour already showing just restarts its hold (no I2C write;
+    // the IO expander shares the internal bus).
+    const bool sameShowing = s_fxActive && now - s_fxStartMs < s_fxHoldMs &&
+                             s_fx[0] == r && s_fx[1] == g && s_fx[2] == b;
+    s_fx[0] = r;
+    s_fx[1] = g;
+    s_fx[2] = b;
+    s_fxHoldMs = holdMs;
+    s_fxFadeMs = fadeMs ? fadeMs : 1;
+    s_fxActive = true;
+    s_fxStartMs = now;
+    s_fxLastStepMs = now;
+    if (!sameShowing) M5StackChan.showRgbColor(r, g, b);
+}
+
+void startLedPetEffect() {
+    startLedFlash(255, 64, 160, 2000, 1500);  // pink, 2 s + 1.5 s fade
+}
+
+void startLedEventFlash() {
+    startLedFlash(0, 80, 255, 1000, 300);  // blue, 1 s + 0.3 s fade
+}
+
+static uint8_t mix(uint8_t from, uint8_t to, uint32_t k, uint32_t n) {
+    return (uint8_t)((from * (n - k) + to * k) / n);
+}
+
+void updateLedEffect() {
+    if (!s_fxActive) return;
+    if (isCameraSessionActive()) {  // leave the bus alone; skip the rest
+        s_fxActive = false;
+        return;
+    }
+    const uint32_t now = millis();
+    const uint32_t elapsed = now - s_fxStartMs;
+    if (elapsed < s_fxHoldMs) return;  // the colour was written once at start
+    if (now - s_fxLastStepMs < FX_STEP_MS) return;
+    s_fxLastStepMs = now;
+    const uint32_t n = s_fxFadeMs;
+    const uint32_t k = elapsed - s_fxHoldMs >= n ? n : elapsed - s_fxHoldMs;
+    if (s_baseUniform) {
+        M5StackChan.showRgbColor(mix(s_fx[0], s_base[0][0], k, n), mix(s_fx[1], s_base[0][1], k, n),
+                                 mix(s_fx[2], s_base[0][2], k, n));
+    } else {
+        for (int i = 0; i < LED_COUNT; ++i) {
+            M5StackChan.setRgbColor(i, mix(s_fx[0], s_base[i][0], k, n), mix(s_fx[1], s_base[i][1], k, n),
+                                    mix(s_fx[2], s_base[i][2], k, n));
+        }
+        M5StackChan.refreshRgb();
+    }
+    if (k >= n) s_fxActive = false;  // back on the base colours
 }

@@ -13,6 +13,7 @@
 #include "touch_gesture.h"
 #include "booth_mode.h"
 #include "idle_face.h"
+#include "led_service.h"
 
 namespace {
 
@@ -55,6 +56,7 @@ bool audioIsBusy() {
 void startPetting(uint32_t nowMs, bool notifyHost = true, bool shakeHead = true) {
     if (notifyHost) ++status.petCount;
     noteActivity();  // petting wakes the robot and resets the idle timer
+    startLedPetEffect();  // pink glow, also while audio is busy
     if (audioIsBusy()) {
         ++status.suppressedPetCount;
         Serial.println("[TOUCH] Petting detected; animation suppressed while audio is busy");

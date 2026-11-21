@@ -6,7 +6,7 @@ import subprocess
 import time
 from contextlib import suppress
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import requests
 
@@ -370,6 +370,23 @@ class StackchanClient:
             f"{self.base_url}/units/events?since={int(since)}",
             timeout=self.config.http_status_timeout,
         ).json()
+
+    def sd_list(self, directory: str = "/"):
+        """GET /sd/list (voice-command firmware only); returns the raw response."""
+        return self.request(
+            "get",
+            f"{self.base_url}/sd/list?dir={quote(directory, safe='/')}",
+            timeout=self.config.http_status_timeout,
+        )
+
+    def sd_show(self):
+        """POST /sd/show (voice-command firmware only); returns the raw response."""
+        return self.request(
+            "post",
+            f"{self.base_url}/sd/show",
+            json_body={},
+            timeout=self.config.http_command_timeout,
+        )
 
     def read_env(self) -> dict:
         return self.request(

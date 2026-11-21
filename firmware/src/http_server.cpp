@@ -868,6 +868,10 @@ static void handleStatusJson() {
 }
 
 static void handleGroveRescan() {
+    if (isPlaybackActive() || isPcmStreamActive() || strcmp(getMicStateName(), "idle") != 0) {
+        server.send(409, "application/json", "{\"success\":false,\"error\":\"audio busy; try again\"}");
+        return;
+    }
     if (isCameraSessionActive()) {
         server.send(409, "application/json", "{\"success\":false,\"error\":\"camera session active\"}");
         return;

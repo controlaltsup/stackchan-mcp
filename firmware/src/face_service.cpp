@@ -100,6 +100,10 @@ static void releaseDisplay() {
     }
 }
 
+void dismissOverlay() {
+    if (camera_preview_active.load()) camera_preview_until_ms.store(millis());
+}
+
 bool isFaceOverlayActive() {
     return camera_preview_active.load();
 }
@@ -236,12 +240,20 @@ static void faceTask(void* param) {
                 continue;
             }
 
-            int frameResult = gif.playFrame(true, nullptr);
+            // Draw the frame without sleeping inside playFrame(), then wait for
+            // the frame delay with the display lock released. playFrame(true)
+            // slept while holding the lock, so other lock users (SD card on
+            // the same SPI bus, Wi-Fi screens) almost never got it.
+            int frameDelayMs = 0;
+            const uint32_t frameStart = millis();
+            int frameResult = gif.playFrame(false, &frameDelayMs);
             if (frameResult == 0) {
                 // End of animation — reset to loop.
                 gif.reset();
             }
             releaseDisplay();
+            const int32_t remaining = frameDelayMs - (int32_t)(millis() - frameStart);
+            vTaskDelay(pdMS_TO_TICKS(remaining > 10 ? remaining : 10));
         } else {
             vTaskDelay(pdMS_TO_TICKS(50));
         }
@@ -378,13 +390,19 @@ bool showTextOverlay(const char* title, const char* body, uint32_t durationMs) {
     if (display_mutex == nullptr || bootSplashHolding()) {
         return false;
     }
+    // Setting the flag first makes the face task let go of the display.
+    const bool wasActive = camera_preview_active.load();
     camera_preview_until_ms.store(millis() + durationMs);
     camera_preview_active.store(true);
     if (!takeDisplay(pdMS_TO_TICKS(1000))) {
-        camera_preview_active.store(false);
-        gif_changed = true;
+        // Do not end a preview/overlay that was already on screen.
+        if (!wasActive) {
+            camera_preview_active.store(false);
+            gif_changed = true;
+        }
         return false;
     }
+    camera_preview_until_ms.store(millis() + durationMs);  // full time after the wait
     drawOverlay(title, body);
     M5.Display.setFont(&fonts::Font0);
     releaseDisplay();

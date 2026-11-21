@@ -79,10 +79,7 @@ void setup() {
     // Always look for an AM2302 on the free Grove ports (it can sit next to an
     // ENV III); search once now so the boot log shows where it is.
     initDhtService();
-    {
-        float t = NAN, h = NAN;
-        readDht(t, h);
-    }
+    dhtSearchAtBoot();
     (void)envFound;
 #else
     if (!envFound) {
@@ -132,6 +129,7 @@ void loop() {
     updateMotionService();
     updateLedEffect();
     updateEnvOverlay();
+    updateDhtService();
     updateStatusCache();
 
     updatePlayback();

@@ -694,6 +694,51 @@ def register_tools(mcp, client: Any, config: StackchanConfig, image_cls):
             return f"❌ Error: {exc}"
 
     @mcp.tool()
+    def stackchan_sd_list(directory: str = "/") -> str:
+        """List the files on Stack-chan's microSD card (folder or root). Only the
+        voice-command firmware has SD support; the normal firmware answers that it is
+        not available."""
+        audit_tool_call("stackchan_sd_list", directory=directory)
+        try:
+            resp = client.sd_list(directory)
+            if resp.status_code == 404:
+                return "⚠️ SD card listing is only available in the voice-command firmware (firmware/sr)"
+            data = resp.json()
+            if not data.get("success"):
+                return f"❌ {data.get('error', 'SD listing failed')}"
+            files = data.get("files", [])
+            if not files:
+                return f"📂 {data.get('dir', directory)}: (empty)"
+            lines = [f"📂 {data.get('dir', directory)}"]
+            for entry in files:
+                if entry.get("dir"):
+                    lines.append(f"  📁 {entry.get('name')}/")
+                else:
+                    lines.append(f"  📄 {entry.get('name')} ({int(entry.get('size', 0)) // 1024} KB)")
+            return "\n".join(lines)
+        except requests.RequestException as exc:
+            return format_device_request_error(exc)
+        except Exception as exc:
+            return f"❌ Error: {exc}"
+
+    @mcp.tool()
+    def stackchan_sd_show() -> str:
+        """Show the SD card contents on Stack-chan's screen for 10 seconds (folders with
+        file counts, root files, free space). A tap on the head closes it. Only in the
+        voice-command firmware."""
+        audit_tool_call("stackchan_sd_show")
+        try:
+            resp = client.sd_show()
+            if resp.status_code == 404:
+                return "⚠️ Showing the SD card is only available in the voice-command firmware (firmware/sr)"
+            data = resp.json()
+            return "📺 SD card list shown on screen (10 s)" if data.get("success") else f"❌ {data.get('error', 'failed')}"
+        except requests.RequestException as exc:
+            return format_device_request_error(exc)
+        except Exception as exc:
+            return f"❌ Error: {exc}"
+
+    @mcp.tool()
     def stackchan_sense() -> str:
         """Read environmental sensor data from the robot: temperature, humidity, and barometric
         pressure (pressure only with an ENV III unit; an AM2302 gives temperature and humidity,

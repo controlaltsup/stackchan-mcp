@@ -15,9 +15,11 @@ void startLedPetEffect();
 // Card read / gesture: all LEDs blue for 1 s, then a 0.3 s fade back.
 void startLedEventFlash();
 // Generic glow; a newer one replaces an older one.
-void startLedFlash(uint8_t r, uint8_t g, uint8_t b, uint32_t holdMs, uint32_t fadeMs);
+// Returns an id for endLedFlash() (0 if skipped during a camera session).
+uint32_t startLedFlash(uint8_t r, uint8_t g, uint8_t b, uint32_t holdMs, uint32_t fadeMs);
 // End the current glow early (it fades back to the base colour now).
-void endLedFlash();
+// id 0: whatever glow is showing; otherwise only that glow (if it still is).
+void endLedFlash(uint32_t id = 0);
 // Call from loop() (steps the fade every ~30 ms).
 void updateLedEffect();
 // Status page: base colour (LED 0 when not uniform) and the running glow.

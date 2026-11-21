@@ -1,6 +1,11 @@
 #include "dht_service.h"
 #include <DHT.h>
 #include "grove_bus.h"
+#include <string.h>
+#include "camera_service.h"
+#include "mic_service.h"
+#include "pcm_stream_service.h"
+#include "playback_service.h"
 
 static bool s_dhtReady = false;
 static float s_lastTemp = NAN;
@@ -18,7 +23,7 @@ static uint32_t s_lastSearchMs = 0;
 static constexpr uint32_t DHT_STALE_MS = 30000;
 // A full search blocks for ~0.3 s per candidate pin; with an ENV III also
 // answering /env, do not repeat it on every request.
-static constexpr uint32_t DHT_SEARCH_INTERVAL_MS = 30000;
+static constexpr uint32_t DHT_SEARCH_INTERVAL_MS = 60000;
 
 bool initDhtService() {
 #if STACKCHAN_AM2302_ENABLED
@@ -53,6 +58,8 @@ int dhtPin() {
 }
 
 #if STACKCHAN_AM2302_ENABLED
+static bool s_bootSearch = false;  // the 2.1 s retry is only allowed at boot
+
 static bool tryPin(int pin, float& t, float& h) {
     // The pin may be routed to the Grove I2C bus right now; drop that first.
     groveBusInvalidate();
@@ -66,7 +73,8 @@ static bool tryPin(int pin, float& t, float& h) {
     s_dht->begin();
     h = s_dht->readHumidity(true);
     t = s_dht->readTemperature(false, false);  // reuse the read above (AM2302 needs ~2 s between reads)
-    if ((isnan(t) || isnan(h)) && pulledUp) {
+    // Port A has pull-ups on the board, so "idle HIGH" says nothing there.
+    if ((isnan(t) || isnan(h)) && pulledUp && s_bootSearch && grovePortForSignalPin(pin) != GROVE_A) {
         // The first read after power-up or a pin change often fails.
         delay(2100);
         h = s_dht->readHumidity(true);
@@ -121,9 +129,12 @@ bool readDht(float& temperature, float& humidity) {
     const uint32_t now = millis();
     float h = NAN, t = NAN;
     if (s_pin < 0) {
-        if (s_lastSearchMs != 0 && now - s_lastSearchMs < DHT_SEARCH_INTERVAL_MS) return false;
-        s_lastSearchMs = now;
-        if (!searchSensor(t, h)) return false;
+        // Never search here: readDht() is called from HTTP handlers and the
+        // overlay. The search runs at boot and from updateDhtService().
+        return false;
+    } else if (isCameraSessionActive()) {
+        // G2 (port A) is the camera clock; leave every Grove pin alone and
+        // serve the last good reading.
     } else {
         // The library caches results for 2 s, so frequent polling is cheap.
         h = s_dht->readHumidity();
@@ -142,5 +153,45 @@ bool readDht(float& temperature, float& humidity) {
     return false;
 #else
     return false;
+#endif
+}
+
+bool dhtSearchAtBoot() {
+#if STACKCHAN_AM2302_ENABLED
+    if (!s_dhtReady || s_pin >= 0) return s_pin >= 0;
+    float t = NAN, h = NAN;
+    s_bootSearch = true;
+    const bool found = searchSensor(t, h);
+    s_bootSearch = false;
+    s_lastSearchMs = millis();
+    if (found) {
+        s_lastTemp = t;
+        s_lastHum = h;
+        s_lastGoodMs = millis();
+    }
+    return found;
+#else
+    return false;
+#endif
+}
+
+void updateDhtService() {
+#if STACKCHAN_AM2302_ENABLED
+    if (!s_dhtReady || s_pin >= 0) return;
+    const uint32_t now = millis();
+    if (now - s_lastSearchMs < DHT_SEARCH_INTERVAL_MS) return;
+    // Quick search (no retries, a few ms per pin), only when nothing that
+    // shares these pins or needs a responsive loop() is running.
+    if (isCameraSessionActive() || isPlaybackActive() || isPcmStreamActive() ||
+        strcmp(getMicStateName(), "idle") != 0) {
+        return;
+    }
+    s_lastSearchMs = now;
+    float t = NAN, h = NAN;
+    if (searchSensor(t, h)) {
+        s_lastTemp = t;
+        s_lastHum = h;
+        s_lastGoodMs = now;
+    }
 #endif
 }

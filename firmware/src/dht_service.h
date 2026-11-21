@@ -23,6 +23,11 @@ bool initDhtService();
 bool isDhtAvailable();
 // Returns false if the read failed (NAN in both values).
 bool readDht(float& temperature, float& humidity);
+// Full search with one 2.1 s retry on pulled-up pins (not port A); boot only.
+bool dhtSearchAtBoot();
+// Call from loop(): while not found, a quick search every 60 s when no
+// camera session, audio or recording is running.
+void updateDhtService();
 // GPIO where the AM2302 was found, -1 while not found.
 int dhtPin();
 // Last good reading without touching the sensor. False if none yet.

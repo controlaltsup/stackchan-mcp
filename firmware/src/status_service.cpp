@@ -23,6 +23,7 @@
 
 static constexpr uint32_t CACHE_PERIOD_MS = 1000;
 static uint32_t s_lastUpdateMs = 0;
+static uint32_t s_lastRequestMs = 0;  // only refresh while someone watches
 
 static ServoStatus s_servo;
 static bool s_powerValid = false;
@@ -34,6 +35,8 @@ static float s_ax = 0, s_ay = 0, s_az = 0, s_gx = 0, s_gy = 0, s_gz = 0;
 void updateStatusCache() {
     const uint32_t now = millis();
     if (s_lastUpdateMs && now - s_lastUpdateMs < CACHE_PERIOD_MS) return;
+    // Servo UART and power reads only while /status.json is being polled.
+    if (s_lastUpdateMs && (s_lastRequestMs == 0 || now - s_lastRequestMs > 5000)) return;
     s_lastUpdateMs = now;
     s_servo = getServoStatus();  // servo bus (UART), not I2C
     if (isCameraSessionActive()) return;  // the camera owns the internal I2C pins
@@ -63,6 +66,7 @@ static void hexColor(char* out, const uint8_t c[3]) {
 
 void buildStatusJson(JsonDocument& doc) {
     const uint32_t now = millis();
+    s_lastRequestMs = now;
     JsonObject fw = doc["firmware"].to<JsonObject>();
     fw["version"] = FW_VERSION;
     fw["built"] = __DATE__ " " __TIME__;

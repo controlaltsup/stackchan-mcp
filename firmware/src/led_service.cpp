@@ -50,8 +50,10 @@ bool setLedColor(int index, uint8_t r, uint8_t g, uint8_t b, const char** error)
     return true;
 }
 
-void startLedFlash(uint8_t r, uint8_t g, uint8_t b, uint32_t holdMs, uint32_t fadeMs) {
-    if (isCameraSessionActive()) return;
+static uint32_t s_fxId = 0;  // identifies the glow currently showing
+
+uint32_t startLedFlash(uint8_t r, uint8_t g, uint8_t b, uint32_t holdMs, uint32_t fadeMs) {
+    if (isCameraSessionActive()) return 0;
     const uint32_t now = millis();
     // The same colour already showing just restarts its hold (no I2C write;
     // the IO expander shares the internal bus).
@@ -66,10 +68,12 @@ void startLedFlash(uint8_t r, uint8_t g, uint8_t b, uint32_t holdMs, uint32_t fa
     s_fxStartMs = now;
     s_fxLastStepMs = now;
     if (!sameShowing) M5StackChan.showRgbColor(r, g, b);
+    if (++s_fxId == 0) s_fxId = 1;
+    return s_fxId;
 }
 
-void endLedFlash() {
-    if (!s_fxActive) return;
+void endLedFlash(uint32_t id) {
+    if (!s_fxActive || (id != 0 && id != s_fxId)) return;  // another glow took over
     const uint32_t now = millis();
     if (now - s_fxStartMs < s_fxHoldMs) {
         s_fxStartMs = now - s_fxHoldMs;  // skip the rest of the hold: fade now
@@ -100,10 +104,10 @@ static uint8_t mix(uint8_t from, uint8_t to, uint32_t k, uint32_t n) {
 
 void updateLedEffect() {
     if (!s_fxActive) return;
-    if (isCameraSessionActive()) {  // leave the bus alone; skip the rest
-        s_fxActive = false;
-        return;
-    }
+    // The camera owns the internal bus: pause the glow (keep it active) so
+    // it fades back to the base colour after the session instead of
+    // leaving the LEDs stuck on the glow colour.
+    if (isCameraSessionActive()) return;
     const uint32_t now = millis();
     const uint32_t elapsed = now - s_fxStartMs;
     if (elapsed < s_fxHoldMs) return;  // the colour was written once at start

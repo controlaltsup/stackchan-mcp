@@ -22,6 +22,13 @@ bool sdWriteFile2(const String& path, const uint8_t* a, size_t aLen, const uint8
 uint8_t* sdReadFile(const String& path, size_t* outLen, size_t maxLen);
 bool sdExists(const String& path);
 
+// Short screen summary of the card: folders with their file counts first,
+// then root .mp3/.wav/.jpg files, then free/total space. Lines are cut to
+// maxLineChars UTF-8 characters, at most maxLines lines. All SD access is
+// done (under the display lock) before this returns; nothing is drawn.
+// False (and "No SD card") without a card.
+bool sdSummary(String& out, size_t maxLines, size_t maxLineChars);
+
 // Lists files of dir (non-recursive) into arr: {name, size, dir}.
 bool sdList(const String& dir, JsonArray arr);
 // Paths of the .mp3 files in the root and in /music, sorted (max maxCount).

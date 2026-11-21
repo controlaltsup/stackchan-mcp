@@ -10,6 +10,14 @@
 // file in RAM). While music plays the microphone is off, so voice commands
 // cannot be heard: stop it with a tap on the head sensor or over HTTP.
 // Any voice playback from Claude (PCM/WAV/stream) stops the music first.
+// True while SD music still owns the speaker (always false in the normal
+// build). Used in the voice/camera busy checks after musicYieldSpeaker().
+#if STACKCHAN_SR_ENABLED
+#define SR_MUSIC_BUSY() isMusicPlaying()
+#else
+#define SR_MUSIC_BUSY() false
+#endif
+
 #if STACKCHAN_SR_ENABLED
 struct MusicStatus {
     bool playing = false;

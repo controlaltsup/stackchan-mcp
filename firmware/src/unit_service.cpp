@@ -7,6 +7,7 @@
 #include "env_service.h"
 #include "mic_service.h"
 #include "playback_service.h"
+#include "pcm_stream_service.h"
 #include "face_service.h"
 #include "led_service.h"
 #include <M5UnitUnified.h>
@@ -597,7 +598,8 @@ void updateUnitService() {
         s_lastRfidPollMs = now;
         if (selectGrovePort(s_rfidPort)) pollRfid();
     }
-    if (s_nfcPresent && now - s_lastNfcPollMs >= 300) {
+    // Skip NFC polls while audio plays (a first NDEF read can take >100 ms).
+    if (s_nfcPresent && now - s_lastNfcPollMs >= 300 && !isPlaybackActive() && !isPcmStreamActive()) {
         s_lastNfcPollMs = now;
         pollNfc();
     }

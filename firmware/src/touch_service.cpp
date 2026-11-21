@@ -164,6 +164,12 @@ void updateTouchService() {
             recordEvent("music_stop", nowMs);
             return;
         }
+        // A tap closes an on-screen list/message early (e.g. the SD listing).
+        if (isFaceOverlayActive()) {
+            dismissOverlay();
+            recordEvent("overlay_closed", nowMs);
+            return;
+        }
 #endif
         // A tap on the head sensor: happy face for a moment (no head shake).
         recordEvent(isBoothMode() ? "booth_feedback" : "tap", nowMs);

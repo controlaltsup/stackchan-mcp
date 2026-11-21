@@ -18,9 +18,7 @@
 #include "config_loader.h"
 #include "face_service.h"
 #include "playback_service.h"
-#if STACKCHAN_SR_ENABLED
-#include "music_player.h"
-#endif
+#include "music_player.h"  // SR_MUSIC_BUSY() (false in the normal build)
 
 #define PCM_STREAM_PORT              9090
 #define PCM_UDP_PORT                 9091
@@ -885,11 +883,11 @@ static void handleStreamClient(WiFiClient client) {
         return;
     }
 #if STACKCHAN_SR_ENABLED
-    musicYieldSpeaker();  // voice/camera win over SD music (it also holds M5.Speaker)
+    musicYieldSpeaker(2000);  // voice/camera win over SD music; still playing -> busy
 #endif
     if (
         s_active || s_udpActive || isPlaybackActive() || isCameraSessionActive()
-        || M5.Speaker.isPlaying()
+        || M5.Speaker.isPlaying() || SR_MUSIC_BUSY()
     ) {
         client.print("ERR BUSY\n");
         client.stop();
@@ -957,11 +955,11 @@ UdpPcmSessionResult beginUdpPcmSession() {
         memset(s_udpRing, 0, sizeof(UdpFrameSlot) * PCM_UDP_RING_FRAMES);
     }
 #if STACKCHAN_SR_ENABLED
-    musicYieldSpeaker();  // voice/camera win over SD music (it also holds M5.Speaker)
+    musicYieldSpeaker(2000);  // voice/camera win over SD music; still playing -> busy
 #endif
     if (
         s_active || s_playing || s_udpActive || s_udpPlaying || isPlaybackActive()
-        || isCameraSessionActive() || M5.Speaker.isPlaying()
+        || isCameraSessionActive() || M5.Speaker.isPlaying() || SR_MUSIC_BUSY()
     ) {
         result.error = "busy";
         return result;

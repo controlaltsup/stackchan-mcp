@@ -42,6 +42,9 @@ void showBootBanner(const char* title, const char* body, const char* footer, uin
 // screen until the restart).
 void endBootSplash(uint32_t delayMs);
 
+// End the current overlay/preview now (the face comes back).
+void dismissOverlay();
+
 // True while a camera preview or text overlay is on screen.
 bool isFaceOverlayActive();
 

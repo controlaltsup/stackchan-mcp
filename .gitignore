@@ -55,3 +55,4 @@ stackchan_audio/
 stackchan_otel.jsonl
 voice_inbox.jsonl
 relink.sh
+firmware/src/fw_version_gen.h

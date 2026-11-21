@@ -106,21 +106,30 @@ bool initServo() {
     // ~1.5 s in the background without blocking setup().
     // Read where the head really is (0.1 degree units; works with torque off,
     // a failed read comes back clamped to the servo limit).
-    const int yaw0 = M5StackChan.Motion.getCurrentYawAngle();
-    const int pitch0 = M5StackChan.Motion.getCurrentPitchAngle();
-    const int pitchStart = constrain(pitch0, (int)(PITCH_MIN_DEG * 10.0f), (int)(PITCH_MAX_DEG * 10.0f));
-    const int yawStart = constrain(yaw0, (int)(YAW_MIN_DEG * 10.0f), (int)(YAW_MAX_DEG * 10.0f));
-    // Let this first move start its animation from the measured angle (not a
-    // stale value), so there is no jump; the target is always home, inside
-    // 10..80 degrees, and every point of the glide lies between the current
-    // pose and home.
-    M5StackChan.Motion.setAutoAngleSyncEnabled(true);
+    // A failed UART read comes back as exactly the BSP limit (yaw +/-1280,
+    // pitch 0 or 900), which would make the glide start at 0 degrees tilt.
+    auto plausible = [](int yaw, int pitch) {
+        return yaw > -1280 && yaw < 1280 && pitch > 0 && pitch < 900;
+    };
+    int yaw0 = M5StackChan.Motion.getCurrentYawAngle();
+    int pitch0 = M5StackChan.Motion.getCurrentPitchAngle();
+    for (int retry = 0; retry < 2 && !plausible(yaw0, pitch0); ++retry) {
+        delay(20);
+        yaw0 = M5StackChan.Motion.getCurrentYawAngle();
+        pitch0 = M5StackChan.Motion.getCurrentPitchAngle();
+    }
+    const bool readOk = plausible(yaw0, pitch0);
+    // With a good reading, let this first move start its animation from the
+    // measured angle (no jump). The target is always home (inside 10..80
+    // degrees), so the glide stays between the current pose and home.
+    // Without one, keep the start the BSP took at init and just move home.
+    M5StackChan.Motion.setAutoAngleSyncEnabled(readOk);
     M5StackChan.Motion.move(HOME_YAW_BSP, HOME_PITCH_BSP, BOOT_HOME_SPEED_BSP);
     M5StackChan.Motion.setAutoAngleSyncEnabled(false);
     noteCommand(HOME_YAW_BSP, HOME_PITCH_BSP, BOOT_HOME_SPEED_BSP);
     servoReady = true;
-    Serial.printf("[SERVO] Ready via StackChan-BSP Motion; gliding home from yaw=%d pitch=%d (start clamp %d,%d) speed=%d\n",
-                  yaw0, pitch0, yawStart, pitchStart, BOOT_HOME_SPEED_BSP);
+    Serial.printf("[SERVO] Ready via StackChan-BSP Motion; gliding home from yaw=%d pitch=%d (%s) speed=%d\n",
+                  yaw0, pitch0, readOk ? "measured" : "read failed, init start", BOOT_HOME_SPEED_BSP);
     return true;
 }
 

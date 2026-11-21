@@ -933,6 +933,11 @@ static void handleSdPlay() {
     server.send(200, "application/json", body);
 }
 
+static void handleSdShow() {
+    srShowSdCard();
+    server.send(200, "application/json", "{\"success\":true}");
+}
+
 static void handleSdStop() {
     noteActivity(0);
     musicStop();
@@ -960,6 +965,10 @@ static void handleStatusJson() {
 }
 
 static void handleGroveRescan() {
+    if (isPlaybackActive() || isPcmStreamActive() || strcmp(getMicStateName(), "idle") != 0) {
+        server.send(409, "application/json", "{\"success\":false,\"error\":\"audio busy; try again\"}");
+        return;
+    }
     if (isCameraSessionActive()) {
         server.send(409, "application/json", "{\"success\":false,\"error\":\"camera session active\"}");
         return;
@@ -1112,6 +1121,7 @@ void initHttpServer() {
     httpServer.on("/sd/list",      HTTP_GET,  handleSdList);
     httpServer.on("/sd/play",      HTTP_POST, handleSdPlay);
     httpServer.on("/sd/stop",      HTTP_POST, handleSdStop);
+    httpServer.on("/sd/show",      HTTP_POST, handleSdShow);
 #endif
     httpServer.begin();
     Serial.println("[HTTP] Server started on port 80");
@@ -1147,6 +1157,7 @@ void executeFirmwareCommand(FirmwareCommand& command) {
         {"GET", "/sd/list", handleSdList},
         {"POST", "/sd/play", handleSdPlay},
         {"POST", "/sd/stop", handleSdStop},
+        {"POST", "/sd/show", handleSdShow},
 #endif
         {"POST", "/move", handleMove},
         {"POST", "/home", handleHome},

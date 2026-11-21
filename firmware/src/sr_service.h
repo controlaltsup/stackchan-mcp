@@ -20,4 +20,7 @@ void srFeedMic(const int16_t* samples, size_t count);
 // Call from loop(): runs recognized commands and the 5 s recorder.
 void updateSrService();
 void getSrStatus(JsonDocument& doc);
+// Show the SD card contents on screen for 10 s (voice "show sd card",
+// POST /sd/show). A tap on the head closes it.
+void srShowSdCard();
 #endif

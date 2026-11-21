@@ -8,9 +8,7 @@
 #include "wav_parser.h"
 #include "audio_gate.h"
 #include "camera_service.h"
-#if STACKCHAN_SR_ENABLED
-#include "music_player.h"
-#endif
+#include "music_player.h"  // SR_MUSIC_BUSY() (false in the normal build)
 #include "pcm_stream_service.h"
 #include "outbound_service.h"
 
@@ -466,11 +464,11 @@ PcmPlaybackResult startPcmPlayback(uint8_t* pcmData, size_t pcmSize, const Strin
         return PCM_PLAYBACK_INVALID;
     }
 #if STACKCHAN_SR_ENABLED
-    musicYieldSpeaker();  // voice/camera win over SD music (it also holds M5.Speaker)
+    musicYieldSpeaker(2000);  // voice/camera win over SD music; still playing -> busy
 #endif
     if (
         s_isPlaying || isPcmStreamActive() || isCameraSessionActive()
-        || M5.Speaker.isPlaying()
+        || M5.Speaker.isPlaying() || SR_MUSIC_BUSY()
     ) {
         if (s_playbackState.currentIsPcm && sessionId == s_playbackState.pcmSessionId &&
             origin == s_playbackState.pcmOrigin && generation == s_playbackState.pcmGeneration &&
@@ -588,9 +586,10 @@ PcmPlaybackResult stagePcmPlayback(uint8_t* pcmData, size_t pcmSize, const Strin
         return PCM_PLAYBACK_INVALID;
     }
 #if STACKCHAN_SR_ENABLED
-    musicYieldSpeaker();  // voice/camera win over SD music (it also holds M5.Speaker)
+    musicYieldSpeaker(2000);  // voice/camera win over SD music; still playing -> busy
 #endif
-    if (s_isPlaying || isPcmStreamActive() || isCameraSessionActive() || M5.Speaker.isPlaying() || s_downloadInFlight ||
+    if (s_isPlaying || isPcmStreamActive() || isCameraSessionActive() || M5.Speaker.isPlaying() || SR_MUSIC_BUSY() ||
+        s_downloadInFlight ||
         !s_audioQueue.empty() || !s_pcmQueue.empty() || (s_stagedPcmSize && s_stagedPcmOrigin != origin)) {
         Serial.printf("[PCM] Busy; refusing staged segment session=%s\n", sessionId.c_str());
         return PCM_PLAYBACK_BUSY;

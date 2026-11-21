@@ -270,7 +270,6 @@ void musicStop() {
         closeFile();
         return;
     }
-    s_playing = false;
     M5.Speaker.stop(MUSIC_CHANNEL);
     closeFile();
     // Hand the I2S port back so the microphone (and voice commands) resume.
@@ -278,6 +277,9 @@ void musicStop() {
         if (M5.Speaker.isRunning()) M5.Speaker.end();
         audioGateLeave("music-stop");
     }
+    // Cleared last: musicYieldSpeaker() waiters continue only once the
+    // speaker is really free.
+    s_playing = false;
     requestMicResume();
     Serial.println("[MUSIC] Stopped");
 }
@@ -341,7 +343,16 @@ void updateMusic() {
         s_retryLater = false;
         const size_t n = fillChunk(chunk);
         if (n > 0) {
-            M5.Speaker.playRaw(chunk, n, OUT_RATE, false, 1, MUSIC_CHANNEL, false);
+            // Another audio user (voice stream) may own the I2S port now:
+            // never let playRaw() restart the speaker behind its back.
+            if (!audioGateEnter("music-fill", 0)) break;
+            const bool running = M5.Speaker.isRunning();
+            if (running) M5.Speaker.playRaw(chunk, n, OUT_RATE, false, 1, MUSIC_CHANNEL, false);
+            audioGateLeave("music-fill");
+            if (!running) {
+                musicStop();
+                break;
+            }
             s_chunkIndex = (s_chunkIndex + 1) % CHUNK_COUNT;
         }
         if (s_retryLater) break;  // SD busy or still skipping data: next tick

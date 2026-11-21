@@ -75,6 +75,7 @@ static int16_t capture_frame[MIC_FRAME_SAMPLES];
 static constexpr int MIC_FRAME_BUFS = 3;
 static int16_t capture_ring[MIC_FRAME_BUFS][MIC_FRAME_SAMPLES];
 static int capture_ring_index = 0;
+static int capture_ring_skip = 0;  // frames to drop after a mic (re)start
 #endif
 static bool capture_stop_pending = false;
 static size_t  pre_buf_write = 0;
@@ -235,6 +236,13 @@ bool initMicrophone() {
     if (isBoothMode() || capture_stop_pending) return false;
     Serial.println("[MIC] Initializing microphone...");
 
+#if STACKCHAN_SR_ENABLED
+    // After a restart the ring holds abandoned/old buffers: start clean and
+    // drop the first two frames instead of feeding stale audio to ESP-SR.
+    memset(capture_ring, 0, sizeof(capture_ring));
+    capture_ring_index = 0;
+    capture_ring_skip = 2;
+#endif
     // プリトリガーバッファをリセット（初回 & 再開時共通）
     memset(pre_trigger_buf, 0, sizeof(pre_trigger_buf));
     pre_buf_write = 0;
@@ -362,6 +370,10 @@ void updateMicrophone() {
     capture_ring_index = (capture_ring_index + 1) % MIC_FRAME_BUFS;
     // record(k) returned once the slot of call k-2 was free, so buffer k-2 is
     // complete (k-1 is still recording). After the advance, index == k-2.
+    if (capture_ring_skip > 0) {
+        --capture_ring_skip;
+        return;  // stale frame right after a (re)start
+    }
     memcpy(capture_frame, capture_ring[capture_ring_index], sizeof(capture_frame));
     srFeedMic(capture_frame, MIC_FRAME_SAMPLES);
 #endif

@@ -3,6 +3,7 @@
 #if STACKCHAN_SR_ENABLED
 #include <M5Unified.h>
 #include <freertos/stream_buffer.h>
+#include <esp_partition.h>
 #include "esp32-hal-sr.h"
 #include "camera_service.h"
 #include "config_loader.h"
@@ -41,6 +42,7 @@ enum SrCommand : int {
     CMD_VOLUME_UP,
     CMD_VOLUME_DOWN,
     CMD_MESSAGE,
+    CMD_SHOW_SD,
     CMD_COUNT
 };
 
@@ -91,6 +93,9 @@ static const sr_cmd_t SR_COMMANDS[] = {
     { CMD_MESSAGE, "send a message" },
     { CMD_MESSAGE, "message for claude" },
     { CMD_MESSAGE, "leave a message" },
+    { CMD_SHOW_SD, "show sd card" },
+    { CMD_SHOW_SD, "show files" },
+    { CMD_SHOW_SD, "list files" },
 };
 static constexpr size_t SR_COMMAND_COUNT = sizeof(SR_COMMANDS) / sizeof(SR_COMMANDS[0]);
 
@@ -106,7 +111,7 @@ static const char* commandName(int id) {
 static constexpr uint32_t SR_SAMPLE_RATE = 16000;     // ESP-SR needs 16 kHz mono s16
 static constexpr size_t SR_STREAM_BYTES = SR_SAMPLE_RATE * 2;  // 1 s of audio
 static constexpr uint32_t COMMAND_WINDOW_MS = 6000;   // MultiNet timeout is 5760 ms
-static constexpr uint32_t WINDOW_FAILSAFE_MS = 8000;  // LEDs off even without a TIMEOUT event
+static constexpr uint32_t WINDOW_FAILSAFE_MS = 15000;  // last resort without a TIMEOUT event
 static constexpr size_t REC_SAMPLES = SR_SAMPLE_RATE * 5;  // "record a sound": 5 s
 
 enum class SrEventKind : uint8_t { WAKE, TIMEOUT, COMMAND };
@@ -183,6 +188,16 @@ static void srEvent(void* arg, sr_event_t event, int commandId, int phraseId) {
 }
 
 bool initSrService() {
+    // Without models (model partition never flashed) sr_start() would crash
+    // in a boot loop before Wi-Fi: check the partition holds data first.
+    const esp_partition_t* model =
+        esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "model");
+    uint32_t head[4] = {0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF};
+    if (!model || esp_partition_read(model, 0, head, sizeof(head)) != ESP_OK ||
+        (head[0] == 0xFFFFFFFF && head[1] == 0xFFFFFFFF && head[2] == 0xFFFFFFFF && head[3] == 0xFFFFFFFF)) {
+        Serial.println("[SR] No speech models in the \"model\" partition (flash with pio run -d firmware/sr -t upload); voice commands off");
+        return false;
+    }
     s_streamStorage = (uint8_t*)ps_malloc(SR_STREAM_BYTES + 1);
     s_events = xQueueCreate(8, sizeof(SrQueued));
     if (!s_streamStorage || !s_events) {
@@ -224,8 +239,12 @@ static void setUserLeds(uint8_t r, uint8_t g, uint8_t b) {
     setLedColor(-1, r, g, b, &error);
 }
 
+static uint32_t s_wakeGlow = 0;  // our glows, so we only end our own
+static uint32_t s_recGlow = 0;
+
 static void restoreLeds() {
-    endLedFlash();
+    if (s_wakeGlow) endLedFlash(s_wakeGlow);
+    s_wakeGlow = 0;
 }
 
 // ── Actions ─────────────────────────────────────────────────────────────────
@@ -274,14 +293,15 @@ static void startRecording() {
     if (!s_rec) return;
     s_recPos = 0;
     s_recActive = true;
-    startLedFlash(40, 0, 0, 6000, 200);  // dim red while recording
+    s_recGlow = startLedFlash(40, 0, 0, 6000, 200);  // dim red while recording
     showTextOverlay("Recording", "5 seconds...", 1500);
     Serial.println("[SR] Recording 5 s");
 }
 
 static void finishRecording() {
     s_recActive = false;
-    restoreLeds();
+    if (s_recGlow) endLedFlash(s_recGlow);
+    s_recGlow = 0;
     if (s_recPos < SR_SAMPLE_RATE / 5) {  // < 0.2 s: keep the previous recording
         showTextOverlay("Record", "Too short, not saved", 1500);
         return;
@@ -344,6 +364,15 @@ static void playRecording() {
     }
 }
 
+// SD listing on screen for 10 s. sdSummary() finishes every SD access
+// (under the display lock) before anything is drawn: G35 is SD MISO and
+// LCD D/C at the same time.
+void srShowSdCard() {
+    String text;
+    const bool ok = sdSummary(text, 6, 24);
+    showTextOverlay("SD card", text.c_str(), ok ? 10000 : 3000);
+}
+
 static void runCommand(int id) {
     switch (id) {
         case CMD_TAKE_PHOTO: takePhoto(); break;
@@ -368,6 +397,7 @@ static void runCommand(int id) {
         case CMD_STOP: musicStop(); break;
         case CMD_VOLUME_UP: musicVolumeStep(+1); break;
         case CMD_VOLUME_DOWN: musicVolumeStep(-1); break;
+        case CMD_SHOW_SD: srShowSdCard(); break;
         case CMD_MESSAGE:
             if (!requestTouchRecording()) showTextOverlay("Message", "Microphone busy", 1500);
             break;
@@ -389,7 +419,7 @@ void updateSrService() {
                 s_windowOpen = true;
                 s_windowStartMs = now;
                 noteActivity(COMMAND_WINDOW_MS);  // thinking face, wakes deep sleep
-                startLedFlash(0, 0, 40, WINDOW_FAILSAFE_MS, 300);  // soft blue
+                if (!s_recActive) s_wakeGlow = startLedFlash(0, 0, 40, WINDOW_FAILSAFE_MS, 300);  // soft blue
                 Serial.println("[SR] Wake word");
                 break;
             case SrEventKind::TIMEOUT:
@@ -413,12 +443,20 @@ void updateSrService() {
     }
     // The MultiNet timeout counts audio, not time: if the mic stopped (voice
     // playback, music) the window would stay in command mode and later run a
-    // command without a wake word. Close it on our side too.
-    if (s_windowOpen && (!M5.Mic.isRunning() || millis() - s_windowStartMs > WINDOW_FAILSAFE_MS)) {
+    // command without a wake word. Feed silence instead, so MultiNet times
+    // out the normal way (TIMEOUT event, its state reset by the library).
+    if (s_windowOpen && !M5.Mic.isRunning() && s_stream) {
+        static const int16_t silence[512] = {};
+        for (int i = 0; i < 16 && xStreamBufferSpacesAvailable(s_stream) >= sizeof(silence); ++i) {
+            xStreamBufferSend(s_stream, silence, sizeof(silence), 0);
+        }
+    }
+    // Last resort if no TIMEOUT arrives at all.
+    if (s_windowOpen && millis() - s_windowStartMs > WINDOW_FAILSAFE_MS) {
         s_windowOpen = false;
         sr_set_mode(SR_MODE_WAKEWORD);
         restoreLeds();
-        Serial.println("[SR] Command window closed (mic stopped or failsafe)");
+        Serial.println("[SR] Command window closed by failsafe");
     }
 }
 

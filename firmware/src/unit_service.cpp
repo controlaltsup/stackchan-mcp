@@ -52,9 +52,11 @@ uint32_t getLastUnitEventSeq() {
 }
 
 static bool probe(uint8_t addr) {
-    bool ok = M5.Ex_I2C.start(addr, false, UNIT_I2C_FREQ);
-    M5.Ex_I2C.stop();
-    return ok;
+    // M5's start() only queues the address; the ACK/NACK is reported by
+    // stop() (I2C_Class::scanID() is start() && stop()).
+    const bool started = M5.Ex_I2C.start(addr, false, UNIT_I2C_FREQ);
+    const bool acked = M5.Ex_I2C.stop();
+    return started && acked;
 }
 
 static GrovePort s_probePort = GROVE_NONE;  // port being probed (for logs)
@@ -244,6 +246,10 @@ static int rcTransceive(const uint8_t* send, size_t sendLen, uint8_t* back, size
 
 static bool initRfid() {
     if (!probe(RFID_ADDR)) return false;
+    // Something else may sit at 0x28; only take it if the version register
+    // looks like an MFRC522 / WS1850S (0x00 / 0xFF = no chip).
+    const uint8_t version = rcRead(REG_VERSION);
+    if (version == 0x00 || version == 0xFF) return false;
     rcWrite(REG_COMMAND, CMD_SOFT_RESET);
     delay(50);
     rcWrite(REG_T_MODE, 0x80);           // timer starts automatically
@@ -415,12 +421,16 @@ static bool s_nfcPresent = false;
 static char s_nfcLastUid[24] = "";
 static uint8_t s_nfcMissedPolls = 0;
 static uint32_t s_lastNfcPollMs = 0;
-static constexpr uint32_t NFC_FIELD_GUARD_MS = 5;  // card power-up after field on
-static constexpr uint32_t NFC_SLOW_POLL_MS = 20;
+static constexpr uint32_t NFC_SLOW_POLL_MS = 60;
+// Log every WUPA/SELECT result for the first polls after boot (debug), then
+// only when something answers.
+static constexpr uint32_t NFC_DEBUG_POLLS = 20;
+static uint32_t s_nfcPollCount = 0;
 
 static bool initNfc() {
     if (!s_nfcUnits.add(s_nfcUnit, M5.In_I2C) || !s_nfcUnits.begin()) return false;
-    s_nfcUnit.disableField();  // only on during a poll
+    // The library turns the RF field on in begin() (NFC-A mode) and leaves
+    // it on; we keep it that way (switching it per poll found no cards).
     return true;
 }
 
@@ -454,26 +464,38 @@ static void readNfcNdefText(m5::nfc::a::PICC& picc, char* out, size_t outLen) {
 
 static void pollNfc() {
     const uint32_t start = millis();
+    ++s_nfcPollCount;
     s_nfcUnits.update();
     bool found = false;
     char uid[24] = "";
     char text[48] = "";
-    if (s_nfcUnit.enableField()) {
-        delay(NFC_FIELD_GUARD_MS);
-        // WUPA also wakes a card that the previous poll left in HALT.
-        uint16_t atqa = 0;
-        m5::nfc::a::PICC picc{};
-        if (s_nfcA.wakeup(atqa) && s_nfcA.select(picc) && picc.size > 0 && picc.size <= 7) {
-            found = true;
-            size_t pos = 0;
-            for (uint8_t i = 0; i < picc.size && pos + 3 < sizeof(uid); ++i) {
-                pos += snprintf(uid + pos, sizeof(uid) - pos, "%s%02X", i ? ":" : "", picc.uid[i]);
-            }
-            // Same card still on the reader: skip the slow NDEF reads.
-            if (strcmp(uid, s_nfcLastUid) != 0) readNfcNdefText(picc, text, sizeof(text));
-            s_nfcA.deactivate();
+    m5::nfc::a::PICC picc{};
+    // WUPA also wakes a card that the previous poll left in HALT. A card
+    // left ACTIVE may ignore the first WUPA, so retry once if one was seen.
+    uint16_t atqa = 0;
+    bool woke = s_nfcA.wakeup(atqa);
+    if (!woke && s_nfcLastUid[0]) woke = s_nfcA.wakeup(atqa);
+    bool selected = woke && s_nfcA.select(picc);
+    const char* path = "wupa";
+    if (!selected && s_nfcPollCount % 3 == 0) {
+        // Second path, as in the library's Detect example (REQA loop).
+        selected = s_nfcA.detect(picc, 30);
+        path = "detect";
+    }
+    const bool debug = s_nfcPollCount <= NFC_DEBUG_POLLS;
+    if (debug || woke || selected) {
+        Serial.printf("[NFC] poll %lu: wupa=%d atqa=%04X %s=%d uid_len=%u sak=%02X\n",
+                      (unsigned long)s_nfcPollCount, woke, atqa, path, selected, picc.size, picc.sak);
+    }
+    if (selected && picc.size > 0 && picc.size <= 7) {
+        found = true;
+        size_t pos = 0;
+        for (uint8_t i = 0; i < picc.size && pos + 3 < sizeof(uid); ++i) {
+            pos += snprintf(uid + pos, sizeof(uid) - pos, "%s%02X", i ? ":" : "", picc.uid[i]);
         }
-        s_nfcUnit.disableField();
+        // Same card still on the reader: skip the slow NDEF reads.
+        if (strcmp(uid, s_nfcLastUid) != 0) readNfcNdefText(picc, text, sizeof(text));
+        s_nfcA.deactivate();
     }
     if (found) {
         s_nfcMissedPolls = 0;

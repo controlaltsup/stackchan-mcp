@@ -48,11 +48,24 @@ int dhtPin() {
 static bool tryPin(int pin, float& t, float& h) {
     // The pin may be routed to the Grove I2C bus right now; drop that first.
     groveBusInvalidate();
+    // A connected AM2302 module pulls its data line up; a free pin floats or
+    // reads LOW. Only such a pin gets a second try below.
+    pinMode(pin, INPUT);
+    delayMicroseconds(100);
+    const bool pulledUp = digitalRead(pin) == HIGH;
     delete s_dht;
     s_dht = new DHT(pin, DHT22);
     s_dht->begin();
     h = s_dht->readHumidity(true);
     t = s_dht->readTemperature(false, false);  // reuse the read above (AM2302 needs ~2 s between reads)
+    if ((isnan(t) || isnan(h)) && pulledUp) {
+        // The first read after power-up or a pin change often fails.
+        delay(2100);
+        h = s_dht->readHumidity(true);
+        t = s_dht->readTemperature(false, false);
+    }
+    Serial.printf("[DHT] GPIO %d: idle %s, %s\n", pin, pulledUp ? "HIGH" : "LOW",
+                  (!isnan(t) && !isnan(h)) ? "AM2302 answered" : "no answer");
     return !isnan(t) && !isnan(h);
 }
 

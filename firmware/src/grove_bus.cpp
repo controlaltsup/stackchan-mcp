@@ -104,9 +104,10 @@ static void scanPort(int sda, int scl, JsonArray acks) {
     gpio_pullup_en((gpio_num_t)sda);
     gpio_pullup_en((gpio_num_t)scl);
     for (uint8_t addr = 0x08; addr <= 0x77; ++addr) {
-        const bool ack = M5.Ex_I2C.start(addr, false, 50000);
-        M5.Ex_I2C.stop();
-        if (ack) acks.add(addr);
+        // The ACK is reported by stop(), not start() (see I2C_Class::scanID).
+        const bool started = M5.Ex_I2C.start(addr, false, 50000);
+        const bool acked = M5.Ex_I2C.stop();
+        if (started && acked) acks.add(addr);
     }
     M5.Ex_I2C.release();
     pinMode(sda, INPUT);

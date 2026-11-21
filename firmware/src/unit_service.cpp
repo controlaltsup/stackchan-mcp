@@ -8,6 +8,7 @@
 #include "mic_service.h"
 #include "playback_service.h"
 #include "face_service.h"
+#include "led_service.h"
 #include <M5UnitUnified.h>
 #include <M5UnitUnifiedNFC.h>
 
@@ -32,6 +33,7 @@ static void pushEvent(const char* type, const char* value, const char* text = ""
     s_eventHead = (s_eventHead + 1) % EVENT_CAPACITY;
     if (s_eventCount < EVENT_CAPACITY) ++s_eventCount;
     Serial.printf("[UNIT] %s: %s\n", type, value);
+    startLedEventFlash();  // card or gesture: short blue glow
     // Wakes the robot (and shows "thinking" briefly), except from deep sleep,
     // which only voice or touch end.
     if (!isDeepSleep()) noteActivity(1500);

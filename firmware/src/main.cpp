@@ -22,6 +22,8 @@
 #include "grove_bus.h"
 #include "motion_service.h"
 #include "camera_service.h"
+#include "env_overlay.h"
+#include "led_service.h"
 #include "outbound_service.h"
 #include "booth_mode.h"
 #if STACKCHAN_SR_ENABLED
@@ -125,6 +127,8 @@ void loop() {
     updateIdleFace();
     updateUnitService();
     updateMotionService();
+    updateLedEffect();
+    updateEnvOverlay();
 
     updatePlayback();
     updateMicrophone();

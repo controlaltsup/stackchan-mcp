@@ -8,4 +8,15 @@
 // or the index is out of range.
 bool setLedColor(int index, uint8_t r, uint8_t g, uint8_t b, const char** error);
 
+// Petting glow: all LEDs pink for 2 s, then a 1.5 s fade back to the colour
+// last set with setLedColor() (off if none). A new setLedColor() ends it;
+// petting again restarts it. Skipped during a camera session.
+void startLedPetEffect();
+// Card read / gesture: all LEDs blue for 1 s, then a 0.3 s fade back.
+void startLedEventFlash();
+// Generic glow; a newer one replaces an older one.
+void startLedFlash(uint8_t r, uint8_t g, uint8_t b, uint32_t holdMs, uint32_t fadeMs);
+// Call from loop() (steps the fade every ~30 ms).
+void updateLedEffect();
+
 #endif

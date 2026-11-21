@@ -80,6 +80,10 @@ static void releaseDisplay() {
     }
 }
 
+bool isFaceOverlayActive() {
+    return camera_preview_active.load();
+}
+
 bool lockDisplayBus(uint32_t timeoutMs) {
     if (!takeDisplay(pdMS_TO_TICKS(timeoutMs))) return false;
     M5.Display.waitDMA();  // the LCD transfer must be over before SPI is reused

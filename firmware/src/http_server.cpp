@@ -23,6 +23,11 @@
 #include "firmware_command.h"
 #include "booth_mode.h"
 #include "grove_bus.h"
+#if STACKCHAN_SR_ENABLED
+#include "sr_service.h"
+#include "sd_service.h"
+#include "music_player.h"
+#endif
 
 static WebServer httpServer(80);
 
@@ -847,6 +852,91 @@ static void handleLed() {
     server.send(200, "application/json", "{\"success\":true}");
 }
 
+#if STACKCHAN_SR_ENABLED
+// ────────────────────────────────────────────
+// Voice-command build only (firmware/sr):
+// GET  /sr/status        → wake word, last command, counters, phrase list
+// GET  /sd/list?dir=/    → files on the SD card
+// POST /sd/play {"path"} → play an .mp3 (no path: all of / and /music)
+// POST /sd/stop          → stop the music
+// ────────────────────────────────────────────
+static void handleSrStatus() {
+    JsonDocument doc;
+    doc["success"] = true;
+    getSrStatus(doc);
+    const MusicStatus music = getMusicStatus();
+    JsonObject m = doc["music"].to<JsonObject>();
+    m["playing"] = music.playing;
+    if (music.playing) m["path"] = music.path;
+    m["volume"] = music.volume;
+    String body;
+    serializeJson(doc, body);
+    server.send(200, "application/json", body);
+}
+
+static void handleSdList() {
+    noteActivity(0);
+    String dir = server.hasArg("dir") ? server.arg("dir") : String("/");
+    if (!dir.startsWith("/")) dir = "/" + dir;
+    JsonDocument doc;
+    JsonArray files = doc["files"].to<JsonArray>();
+    if (!sdAvailable()) {
+        server.send(503, "application/json", "{\"success\":false,\"error\":\"no SD card\"}");
+        return;
+    }
+    if (!sdList(dir, files)) {
+        server.send(404, "application/json", "{\"success\":false,\"error\":\"directory not found\"}");
+        return;
+    }
+    doc["success"] = true;
+    doc["dir"] = dir;
+    String body;
+    serializeJson(doc, body);
+    server.send(200, "application/json", body);
+}
+
+static void handleSdPlay() {
+    noteActivity(0);
+    String path;
+    if (server.hasArg("plain") && !server.arg("plain").isEmpty()) {
+        JsonDocument req;
+        if (deserializeJson(req, server.arg("plain")) != DeserializationError::Ok) {
+            server.send(400, "application/json", "{\"success\":false,\"error\":\"json parse error\"}");
+            return;
+        }
+        path = String(req["path"] | "");
+    }
+    if (path.length() && !path.startsWith("/")) path = "/" + path;
+    if (path.length() && (path.indexOf("..") >= 0 || !path.endsWith(".mp3"))) {
+        server.send(400, "application/json", "{\"success\":false,\"error\":\"path must be an .mp3 file\"}");
+        return;
+    }
+    if (path.length() && !sdExists(path)) {
+        server.send(404, "application/json", "{\"success\":false,\"error\":\"file not found or no SD card\"}");
+        return;
+    }
+    if (!musicPlay(path)) {
+        server.send(409, "application/json",
+                    "{\"success\":false,\"error\":\"cannot play (no MP3 files, no SD card or speaker busy)\"}");
+        return;
+    }
+    const MusicStatus st = getMusicStatus();
+    JsonDocument doc;
+    doc["success"] = true;
+    doc["path"] = st.path;
+    doc["playlist_size"] = st.count;
+    String body;
+    serializeJson(doc, body);
+    server.send(200, "application/json", body);
+}
+
+static void handleSdStop() {
+    noteActivity(0);
+    musicStop();
+    server.send(200, "application/json", "{\"success\":true}");
+}
+#endif
+
 // ────────────────────────────────────────────
 // GET /grove/diag
 // → Grove ports B/C: idle levels, drive test, I2C scan (both pin orders), 5 V
@@ -1000,6 +1090,12 @@ void initHttpServer() {
     httpServer.on("/led",          HTTP_POST, handleLed);
     httpServer.on("/units/events", HTTP_GET,  handleUnitEvents);
     httpServer.on("/grove/diag",   HTTP_GET,  handleGroveDiag);
+#if STACKCHAN_SR_ENABLED
+    httpServer.on("/sr/status",    HTTP_GET,  handleSrStatus);
+    httpServer.on("/sd/list",      HTTP_GET,  handleSdList);
+    httpServer.on("/sd/play",      HTTP_POST, handleSdPlay);
+    httpServer.on("/sd/stop",      HTTP_POST, handleSdStop);
+#endif
     httpServer.begin();
     Serial.println("[HTTP] Server started on port 80");
 }
@@ -1029,6 +1125,12 @@ void executeFirmwareCommand(FirmwareCommand& command) {
         {"POST", "/led", handleLed},
         {"GET", "/units/events", handleUnitEvents},
         {"GET", "/grove/diag", handleGroveDiag},
+#if STACKCHAN_SR_ENABLED
+        {"GET", "/sr/status", handleSrStatus},
+        {"GET", "/sd/list", handleSdList},
+        {"POST", "/sd/play", handleSdPlay},
+        {"POST", "/sd/stop", handleSdStop},
+#endif
         {"POST", "/move", handleMove},
         {"POST", "/home", handleHome},
         {"POST", "/nod", handleNod},

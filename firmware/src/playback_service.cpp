@@ -8,6 +8,9 @@
 #include "wav_parser.h"
 #include "audio_gate.h"
 #include "camera_service.h"
+#if STACKCHAN_SR_ENABLED
+#include "music_player.h"
+#endif
 #include "pcm_stream_service.h"
 #include "outbound_service.h"
 
@@ -217,6 +220,10 @@ static void releaseCurrentPlaybackBuffer() {
 }
 
 static bool prepareSpeakerPlayback() {
+#if STACKCHAN_SR_ENABLED
+    // Voice from Claude (and other PCM/WAV) always wins over SD music.
+    if (isMusicPlaying()) musicStop();
+#endif
     if (M5.Mic.isRunning()) {
         M5.Mic.end();
         vTaskDelay(pdMS_TO_TICKS(200));

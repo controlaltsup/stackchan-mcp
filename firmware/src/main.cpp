@@ -24,6 +24,10 @@
 #include "camera_service.h"
 #include "outbound_service.h"
 #include "booth_mode.h"
+#if STACKCHAN_SR_ENABLED
+#include "sr_service.h"
+#include "music_player.h"
+#endif
 
 void setup() {
     Serial.begin(115200);
@@ -86,6 +90,10 @@ void setup() {
     }
 #endif
     initMotionService();
+#if STACKCHAN_SR_ENABLED
+    // Offline voice commands ("Hi ESP" + English commands); fed by the mic.
+    initSrService();
+#endif
 
     // ── WiFi 接続シーケンス ────────────────────────────────────────────────
     // connectWiFi() が false を返したら全部失敗 → 配网 portal に入る
@@ -122,6 +130,10 @@ void loop() {
     updateMicrophone();
 
     serviceMicrophoneResume();
+#if STACKCHAN_SR_ENABLED
+    updateSrService();
+    updateMusic();
+#endif
 
     delay(50);
 }

@@ -3,7 +3,14 @@
 #include <M5Unified.h>
 #include <WiFi.h>
 #include <WiFiUdp.h>
+#include <esp_idf_version.h>
+#if ESP_IDF_VERSION_MAJOR >= 5
+// IDF 5 (arduino-esp32 3.x, SR build): M5Unified and ESP-SR use the new I2S
+// driver, and the legacy one aborts at boot when both are linked.
+#include <driver/i2s_std.h>
+#else
 #include <driver/i2s.h>
+#endif
 #include <queue>
 
 #include "audio_gate.h"
@@ -11,6 +18,9 @@
 #include "config_loader.h"
 #include "face_service.h"
 #include "playback_service.h"
+#if STACKCHAN_SR_ENABLED
+#include "music_player.h"
+#endif
 
 #define PCM_STREAM_PORT              9090
 #define PCM_UDP_PORT                 9091
@@ -177,6 +187,67 @@ static void setCoreS3AmpEnabled(bool enabled) {
     }
 }
 
+#if ESP_IDF_VERSION_MAJOR >= 5
+static i2s_chan_handle_t s_spkTxChan = nullptr;
+
+static void stopUdpI2s() {
+    if (s_udpI2sRunning && s_spkTxChan) {
+        i2s_channel_disable(s_spkTxChan);
+        i2s_del_channel(s_spkTxChan);
+        s_spkTxChan = nullptr;
+        s_udpI2sRunning = false;
+    }
+    setCoreS3AmpEnabled(false);
+}
+
+static bool startUdpI2s() {
+    if (s_udpI2sRunning) {
+        return true;
+    }
+#if STACKCHAN_SR_ENABLED
+    if (isMusicPlaying()) musicStop();  // streamed voice wins over SD music
+#endif
+    if (M5.Speaker.isRunning()) {
+        M5.Speaker.end();
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
+    i2s_chan_config_t chanCfg = I2S_CHANNEL_DEFAULT_CONFIG(CORE_S3_SPK_I2S_PORT, I2S_ROLE_MASTER);
+    chanCfg.dma_desc_num = 8;
+    chanCfg.dma_frame_num = 240;
+    chanCfg.auto_clear = true;
+    esp_err_t err = i2s_new_channel(&chanCfg, &s_spkTxChan, nullptr);
+    if (err != ESP_OK) {
+        Serial.printf("[PCM/UDP] i2s_new_channel failed: %d\n", (int)err);
+        s_spkTxChan = nullptr;
+        return false;
+    }
+    i2s_std_config_t stdCfg = {};
+    stdCfg.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(PCM_I2S_SAMPLE_RATE);
+    stdCfg.slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO);
+    stdCfg.gpio_cfg.mclk = I2S_GPIO_UNUSED;
+    stdCfg.gpio_cfg.bclk = CORE_S3_SPK_BCLK;
+    stdCfg.gpio_cfg.ws = CORE_S3_SPK_WS;
+    stdCfg.gpio_cfg.dout = CORE_S3_SPK_DOUT;
+    stdCfg.gpio_cfg.din = I2S_GPIO_UNUSED;
+    err = i2s_channel_init_std_mode(s_spkTxChan, &stdCfg);
+    if (err == ESP_OK) err = i2s_channel_enable(s_spkTxChan);
+    if (err != ESP_OK) {
+        Serial.printf("[PCM/UDP] I2S std init failed: %d\n", (int)err);
+        i2s_del_channel(s_spkTxChan);
+        s_spkTxChan = nullptr;
+        return false;
+    }
+    s_udpI2sRunning = true;
+    setCoreS3AmpEnabled(true);
+    return true;
+}
+
+// Like the legacy i2s_write with no wait: write what fits, report the count.
+static esp_err_t spkI2sWrite(const void* data, size_t size, size_t* written) {
+    const esp_err_t err = i2s_channel_write(s_spkTxChan, data, size, written, 0);
+    return err == ESP_ERR_TIMEOUT ? ESP_OK : err;
+}
+#else
 static void stopUdpI2s() {
     if (s_udpI2sRunning) {
         i2s_zero_dma_buffer(CORE_S3_SPK_I2S_PORT);
@@ -187,10 +258,17 @@ static void stopUdpI2s() {
     setCoreS3AmpEnabled(false);
 }
 
+static esp_err_t spkI2sWrite(const void* data, size_t size, size_t* written) {
+    return i2s_write(CORE_S3_SPK_I2S_PORT, data, size, written, 0);
+}
+
 static bool startUdpI2s() {
     if (s_udpI2sRunning) {
         return true;
     }
+#if STACKCHAN_SR_ENABLED
+    if (isMusicPlaying()) musicStop();  // streamed voice wins over SD music
+#endif
     if (M5.Speaker.isRunning()) {
         M5.Speaker.end();
         vTaskDelay(pdMS_TO_TICKS(50));
@@ -243,6 +321,7 @@ static bool startUdpI2s() {
     setCoreS3AmpEnabled(true);
     return true;
 }
+#endif
 
 static bool writeUdpI2sFrame(const uint8_t* frame) {
     if (!s_udpI2sRunning) {
@@ -260,7 +339,7 @@ static bool writeUdpI2sFrame(const uint8_t* frame) {
     size_t byteCount = sizeof(out);
     while (offset < byteCount) {
         size_t written = 0;
-        esp_err_t err = i2s_write(CORE_S3_SPK_I2S_PORT, bytes + offset, byteCount - offset, &written, 0);
+        esp_err_t err = spkI2sWrite(bytes + offset, byteCount - offset, &written);
         if (err != ESP_OK) {
             return false;
         }

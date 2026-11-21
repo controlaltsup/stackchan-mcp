@@ -13,6 +13,9 @@
 #include "touch_gesture.h"
 #include "booth_mode.h"
 #include "idle_face.h"
+#if STACKCHAN_SR_ENABLED
+#include "music_player.h"
+#endif
 
 namespace {
 
@@ -151,6 +154,15 @@ void updateTouchService() {
     }
     if (M5StackChan.TouchSensor.wasClicked() && !trajectory.suppressClick &&
         nowMs - lastSwipeMs > CLICK_AFTER_SWIPE_GUARD_MS) {
+#if STACKCHAN_SR_ENABLED
+        // The mic is off while music plays, so "stop" cannot be heard: a tap
+        // on the head stops the music instead.
+        if (isMusicPlaying()) {
+            musicStop();
+            recordEvent("music_stop", nowMs);
+            return;
+        }
+#endif
         // A tap on the head sensor: happy face for a moment (no head shake).
         recordEvent(isBoothMode() ? "booth_feedback" : "tap", nowMs);
         startPetting(nowMs, false, false);

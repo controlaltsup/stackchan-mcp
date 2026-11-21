@@ -693,6 +693,13 @@ def register_tools(mcp, client: Any, config: StackchanConfig, image_cls):
         except Exception as exc:
             return f"❌ Error: {exc}"
 
+    def _json_or_none(resp):
+        try:
+            data = resp.json()
+        except Exception:
+            return None
+        return data if isinstance(data, dict) else None
+
     @mcp.tool()
     def stackchan_sd_list(directory: str = "/") -> str:
         """List the files on Stack-chan's microSD card (folder or root). Only the
@@ -701,9 +708,11 @@ def register_tools(mcp, client: Any, config: StackchanConfig, image_cls):
         audit_tool_call("stackchan_sd_list", directory=directory)
         try:
             resp = client.sd_list(directory)
-            if resp.status_code == 404:
+            data = _json_or_none(resp)
+            if resp.status_code == 404 and not (data and "error" in data):
                 return "⚠️ SD card listing is only available in the voice-command firmware (firmware/sr)"
-            data = resp.json()
+            if data is None:
+                return f"❌ Unexpected answer from the robot (HTTP {resp.status_code})"
             if not data.get("success"):
                 return f"❌ {data.get('error', 'SD listing failed')}"
             files = data.get("files", [])
@@ -716,6 +725,10 @@ def register_tools(mcp, client: Any, config: StackchanConfig, image_cls):
                 else:
                     lines.append(f"  📄 {entry.get('name')} ({int(entry.get('size', 0)) // 1024} KB)")
             return "\n".join(lines)
+        except requests.HTTPError as exc:
+            if exc.response is not None and exc.response.status_code == 404:
+                return "⚠️ SD card listing is not available (normal firmware, or not supported via relay)"
+            return format_device_request_error(exc)
         except requests.RequestException as exc:
             return format_device_request_error(exc)
         except Exception as exc:
@@ -729,10 +742,16 @@ def register_tools(mcp, client: Any, config: StackchanConfig, image_cls):
         audit_tool_call("stackchan_sd_show")
         try:
             resp = client.sd_show()
-            if resp.status_code == 404:
+            data = _json_or_none(resp)
+            if resp.status_code == 404 and not (data and "error" in data):
                 return "⚠️ Showing the SD card is only available in the voice-command firmware (firmware/sr)"
-            data = resp.json()
+            if data is None:
+                return f"❌ Unexpected answer from the robot (HTTP {resp.status_code})"
             return "📺 SD card list shown on screen (10 s)" if data.get("success") else f"❌ {data.get('error', 'failed')}"
+        except requests.HTTPError as exc:
+            if exc.response is not None and exc.response.status_code == 404:
+                return "⚠️ Showing the SD card is not available (normal firmware, or not supported via relay)"
+            return format_device_request_error(exc)
         except requests.RequestException as exc:
             return format_device_request_error(exc)
         except Exception as exc:

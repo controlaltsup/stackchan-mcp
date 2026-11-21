@@ -14,6 +14,11 @@
 #include "audio_gate.h"
 #include "pcm_stream_service.h"
 #include "env_service.h"
+#include "dht_service.h"
+#include "led_service.h"
+#include "idle_face.h"
+#include "unit_service.h"
+#include "sound_fx.h"
 #include "touch_service.h"
 #include "firmware_command.h"
 #include "booth_mode.h"
@@ -336,6 +341,7 @@ static void handleAudioStatus() {
 // → 録音済みWAVをそのまま返す（1回読んだらクリア）
 // ────────────────────────────────────────────
 static void handleAudio() {
+    noteActivity(0);
     if (isBoothMode()) {
         server.send(409, "application/json", "{\"success\":false,\"error\":\"microphone capture blocked by booth mode\"}");
         return;
@@ -360,6 +366,7 @@ static void handleAudio() {
 // → Servo move head (degrees)
 // ────────────────────────────────────────────
 static void handleMove() {
+    noteActivity(2000);
     if (!server.hasArg("plain")) {
         server.send(400, "application/json", "{\"success\":false,\"error\":\"no body\"}");
         return;
@@ -396,6 +403,7 @@ static void handleMove() {
 // → Return head to center position
 // ────────────────────────────────────────────
 static void handleHome() {
+    noteActivity(2000);
     if (!isServoReady()) {
         server.send(503, "application/json", "{\"success\":false,\"error\":\"servo not ready\"}");
         return;
@@ -410,6 +418,7 @@ static void handleHome() {
 // → Nod "yes" gesture
 // ────────────────────────────────────────────
 static void handleNod() {
+    noteActivity(3000);
     if (!isServoReady()) {
         server.send(503, "application/json", "{\"success\":false,\"error\":\"servo not ready\"}");
         return;
@@ -424,6 +433,7 @@ static void handleNod() {
 // → Shake "no" gesture
 // ────────────────────────────────────────────
 static void handleShake() {
+    noteActivity(3000);
     if (!isServoReady()) {
         server.send(503, "application/json", "{\"success\":false,\"error\":\"servo not ready\"}");
         return;
@@ -691,6 +701,7 @@ static void handleFace() {
 // → Capture JPEG from camera and return it
 // ────────────────────────────────────────────
 static void handleSnapshot() {
+    noteActivity(3000);
     const bool sessionRequired = server.hasArg("session") && server.arg("session") == "1";
     if (sessionRequired && !isCameraSessionActive()) {
         server.send(409, "application/json",
@@ -714,12 +725,20 @@ static void handleSnapshot() {
     server.send_P(200, "image/jpeg", (const char*)jpgBuf, jpgLen);
     free(jpgBuf);
     Serial.printf("[HTTP] GET /snapshot -> %u bytes JPEG\n", (unsigned)jpgLen);
+
+    // Shutter sound only for real photos: after the JPEG is sent, and never for
+    // the warm-up frame (preview=0) or silent CV bursts (session=1), so the
+    // click playback cannot block the next capture.
+    if (preview && !sessionRequired) {
+        playCameraClick();
+    }
 }
 
 // POST /camera/session {"idle_timeout_ms": 5000}
 // DELETE /camera/session
 // Keep the GC0308 initialized for a bounded burst of host-side CV frames.
 static void handleCameraSessionStart() {
+    noteActivity(0);
     uint32_t idleTimeoutMs = 5000;
     if (server.hasArg("plain") && !server.arg("plain").isEmpty()) {
         JsonDocument doc;
@@ -776,7 +795,97 @@ static void handleEnvDebug() {
 // GET /env
 // → Temperature, humidity, and barometric pressure from onboard sensors
 // ────────────────────────────────────────────
+static void handleEnvDht() {
+    float temperature = NAN, humidity = NAN;
+    if (!readDht(temperature, humidity)) {
+        server.send(200, "application/json",
+                    "{\"success\":false,\"error\":\"AM2302 read failed (check wiring and power)\"}");
+        return;
+    }
+    JsonDocument doc;
+    doc["success"]     = true;
+    doc["temperature"] = roundf(temperature * 10.0f) / 10.0f;
+    doc["humidity"]    = roundf(humidity * 10.0f) / 10.0f;
+    doc["pressure"]    = nullptr;
+    JsonObject sensors = doc["sensors"].to<JsonObject>();
+    sensors["am2302"]  = true;
+    String body;
+    serializeJson(doc, body);
+    Serial.printf("[HTTP] GET /env (AM2302) -> t=%.1f h=%.1f\n", temperature, humidity);
+    server.send(200, "application/json", body);
+}
+
+// ────────────────────────────────────────────
+// POST /led
+// body: {"r":0-255,"g":0-255,"b":0-255,"index":-1 (all) or 0-11}
+// ────────────────────────────────────────────
+static void handleLed() {
+    noteActivity(0);
+    JsonDocument doc;
+    if (!server.hasArg("plain") ||
+        deserializeJson(doc, server.arg("plain")) != DeserializationError::Ok) {
+        server.send(400, "application/json", "{\"success\":false,\"error\":\"json parse error\"}");
+        return;
+    }
+    int r = constrain((int)(doc["r"] | 0), 0, 255);
+    int g = constrain((int)(doc["g"] | 0), 0, 255);
+    int b = constrain((int)(doc["b"] | 0), 0, 255);
+    int index = doc["index"] | -1;
+    const char* error = "";
+    if (index < -1 || index > 11) {
+        server.send(400, "application/json", "{\"success\":false,\"error\":\"index must be -1 (all) or 0-11\"}");
+        return;
+    }
+    if (!setLedColor(index, (uint8_t)r, (uint8_t)g, (uint8_t)b, &error)) {
+        server.send(409, "application/json",
+                    String("{\"success\":false,\"error\":\"") + error + "\"}");
+        return;
+    }
+    Serial.printf("[HTTP] POST /led -> idx=%d rgb=%d,%d,%d\n", index, r, g, b);
+    server.send(200, "application/json", "{\"success\":true}");
+}
+
+// ────────────────────────────────────────────
+// GET /units/events?since=<seq>
+// → Gestures and RFID cards seen on Port A, oldest first
+// ────────────────────────────────────────────
+static void handleUnitEvents() {
+    uint32_t since = 0;
+    if (server.hasArg("since")) {
+        since = (uint32_t)strtoul(server.arg("since").c_str(), nullptr, 10);
+    }
+    static UnitEvent events[16];
+    const size_t n = getUnitEvents(since, events, 16);
+    const uint32_t now = millis();
+
+    JsonDocument doc;
+    doc["success"] = true;
+    doc["last_seq"] = getLastUnitEventSeq();
+    JsonObject units = doc["units"].to<JsonObject>();
+    units["gesture"] = isGestureUnitPresent();
+    units["rfid"] = isRfidUnitPresent();
+    units["gesture_port"] = gestureUnitPortName();
+    units["rfid_port"] = rfidUnitPortName();
+    JsonArray list = doc["events"].to<JsonArray>();
+    for (size_t i = 0; i < n; ++i) {
+        JsonObject e = list.add<JsonObject>();
+        e["seq"] = events[i].seq;
+        e["type"] = events[i].type;
+        e["value"] = events[i].value;
+        if (events[i].text[0]) e["text"] = events[i].text;
+        e["age_ms"] = now - events[i].ms;
+    }
+    String body;
+    serializeJson(doc, body);
+    server.send(200, "application/json", body);
+}
+
 static void handleEnv() {
+    noteActivity(0);
+    if (!isEnvAvailable() && isDhtAvailable()) {
+        handleEnvDht();
+        return;
+    }
     if (!isEnvAvailable()) {
         server.send(200, "application/json",
                     "{\"success\":false,\"error\":\"no env sensor detected\"}");
@@ -847,6 +956,8 @@ void initHttpServer() {
     httpServer.on("/face",         HTTP_GET,  handleFace);
     httpServer.on("/env",          HTTP_GET,  handleEnv);
     httpServer.on("/env/debug",    HTTP_GET,  handleEnvDebug);
+    httpServer.on("/led",          HTTP_POST, handleLed);
+    httpServer.on("/units/events", HTTP_GET,  handleUnitEvents);
     httpServer.begin();
     Serial.println("[HTTP] Server started on port 80");
 }
@@ -873,6 +984,8 @@ void executeFirmwareCommand(FirmwareCommand& command) {
         {"GET", "/booth", handleBoothStatus},
         {"POST", "/booth", handleBoothSet},
         {"POST", "/face", handleFace},
+        {"POST", "/led", handleLed},
+        {"GET", "/units/events", handleUnitEvents},
         {"POST", "/move", handleMove},
         {"POST", "/home", handleHome},
         {"POST", "/nod", handleNod},

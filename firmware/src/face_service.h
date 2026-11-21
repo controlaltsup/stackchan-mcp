@@ -27,3 +27,7 @@ uint32_t getFaceCommandRevision();
 // camera endpoint. The latest requested face is redrawn after the preview.
 bool showCameraPreview(const uint8_t* jpegData, size_t jpegLen,
                        uint32_t durationMs = 6000);
+
+// Temporarily show a short message (title + body, UTF-8) over the face, then
+// redraw the face. Uses the same gate as the camera preview.
+bool showTextOverlay(const char* title, const char* body, uint32_t durationMs = 2500);

@@ -24,7 +24,7 @@ def capture_ready_recording(
             "status": status,
         }
 
-    if not config.fish_audio_key:
+    if audio_processing.asr_engine() == "fish-audio" and not config.fish_audio_key:
         return {
             "ready": True,
             "consumed": False,
@@ -44,7 +44,17 @@ def capture_ready_recording(
     wav_path = audio_dir / f"rec_{int(time.time() * 1000)}.wav"
     wav_path.write_bytes(audio_data)
 
-    asr_result = audio_processing.transcribe_audio(wav_path, lang, config)
+    try:
+        asr_result = audio_processing.transcribe_audio(wav_path, lang, config)
+    except Exception as exc:  # keep the recording so it is not lost
+        return {
+            "ready": True,
+            "consumed": True,
+            "status": status,
+            "wav_path": str(wav_path),
+            "audio_bytes": len(audio_data),
+            "error": f"Transcription failed ({exc}); recording saved at {wav_path}",
+        }
     return {
         "ready": True,
         "consumed": True,
@@ -55,6 +65,10 @@ def capture_ready_recording(
         "duration": asr_result.get("duration", 0),
         "language": asr_result.get("language", "?"),
     }
+
+
+# Start loading the local Whisper model as soon as the server starts.
+audio_processing.warm_whisper_async()
 
 
 def format_listen_result(result: dict[str, Any]) -> str:

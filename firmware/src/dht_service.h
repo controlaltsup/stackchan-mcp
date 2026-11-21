@@ -1,0 +1,26 @@
+#ifndef DHT_SERVICE_H
+#define DHT_SERVICE_H
+#include <Arduino.h>
+#include "config_loader.h"
+
+// AM2302 / DHT22 temperature + humidity sensor on a single data pin.
+// WARNING: the red Grove wire on CoreS3 Port A is 5 V. Many AM2302 modules
+// pull DATA up to their VCC; ESP32-S3 pins are 3.3 V only. Power the sensor
+// from 3.3 V or use a module without a pull-up to VCC (the library already
+// enables the ESP32 internal pull-up).
+// It is searched on the yellow wire of each Grove port with no I2C unit:
+// STACKCHAN_AM2302_PIN first (default GPIO 1, red port), then G9 (black) and
+// G17 (blue). Override the first pin in firmware/src/config.h if needed.
+#ifndef STACKCHAN_AM2302_ENABLED
+#define STACKCHAN_AM2302_ENABLED 1
+#endif
+#ifndef STACKCHAN_AM2302_PIN
+#define STACKCHAN_AM2302_PIN 1
+#endif
+
+bool initDhtService();
+bool isDhtAvailable();
+// Returns false if the read failed (NAN in both values).
+bool readDht(float& temperature, float& humidity);
+
+#endif

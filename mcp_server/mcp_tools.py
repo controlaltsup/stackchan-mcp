@@ -448,7 +448,7 @@ def register_tools(mcp, client: Any, config: StackchanConfig, image_cls):
         audit_tool_call("stackchan_move", x=x, y=y, speed=speed)
         try:
             x = max(-128, min(128, x))
-            y = max(0, min(90, y))
+            y = max(10, min(80, y))  # tilt 10-80 (docs: 5-85, minus 5 margin); matches firmware
             speed = max(0, min(100, speed))
             result = client.move(x, y, speed)
             if result.get("success"):
@@ -610,15 +610,100 @@ def register_tools(mcp, client: Any, config: StackchanConfig, image_cls):
             return f"❌ Error: {exc}"
 
     @mcp.tool()
+    def stackchan_led(color: str = "off", index: int = -1) -> str:
+        """Set the colour of Stack-chan's 12 body LEDs (0-5 left, 6-11 right).
+        color: a name (off, red, green, blue, yellow, orange, purple, pink, cyan, white,
+        warm) or a hex code like "#ff8800". index: -1 for all LEDs, or 0-11 for one."""
+        audit_tool_call("stackchan_led", color=color, index=index)
+        named = {
+            "off": (0, 0, 0), "red": (255, 0, 0), "green": (0, 255, 0),
+            "blue": (0, 0, 255), "yellow": (255, 200, 0), "orange": (255, 100, 0),
+            "purple": (160, 0, 255), "pink": (255, 60, 150), "cyan": (0, 255, 255),
+            "white": (255, 255, 255), "warm": (255, 150, 60),
+        }
+        spanish = {
+            "apagado": "off", "apaga": "off", "negro": "off", "rojo": "red",
+            "verde": "green", "azul": "blue", "amarillo": "yellow", "naranja": "orange",
+            "morado": "purple", "lila": "purple", "violeta": "purple", "rosa": "pink",
+            "cian": "cyan", "blanco": "white", "calido": "warm", "cálido": "warm",
+        }
+        value = color.strip().lower()
+        value = spanish.get(value, value)
+        if value in named:
+            r, g, b = named[value]
+        else:
+            hex_value = value.lstrip("#")
+            if len(hex_value) == 3:
+                hex_value = "".join(ch * 2 for ch in hex_value)
+            if len(hex_value) != 6:
+                return f"❌ Unknown colour. Use a hex code or one of: {', '.join(named)}"
+            try:
+                r, g, b = (int(hex_value[i:i + 2], 16) for i in (0, 2, 4))
+            except ValueError:
+                return f"❌ Unknown colour. Use a hex code or one of: {', '.join(named)}"
+        if index < -1 or index > 11:
+            return "❌ index must be -1 (all) or 0-11"
+        try:
+            result = client.set_led(r, g, b, index)
+            if result.get("success"):
+                target = "all LEDs" if index == -1 else f"LED {index}"
+                return f"💡 {target} set to #{r:02x}{g:02x}{b:02x}"
+            return f"❌ LED failed: {result}"
+        except requests.RequestException as exc:
+            return format_device_request_error(exc)
+        except Exception as exc:
+            return f"❌ Error: {exc}"
+
+    unit_event_cursor = {"seq": 0}
+
+    @mcp.tool()
+    def stackchan_unit_events(only_new: bool = True) -> str:
+        """Read hand gestures (Unit Gesture: up, down, left, right, forward, backward,
+        clockwise, counterclockwise, wave) and RFID card UIDs (Unit RFID2) that Stack-chan
+        has seen on its Grove ports (red, black or blue). Cards with NDEF text or a URL
+        (NTAG/Ultralight) include that text. only_new=True returns only events since the last
+        call; False returns the last 16 events. Gestures are as seen by the sensor."""
+        audit_tool_call("stackchan_unit_events", only_new=only_new)
+        try:
+            since = unit_event_cursor["seq"] if only_new else 0
+            data = client.unit_events(since)
+            last_seq = int(data.get("last_seq", 0) or 0)
+            if only_new and last_seq < since:
+                # The robot restarted and its counter began again.
+                data = client.unit_events(0)
+                last_seq = int(data.get("last_seq", 0) or 0)
+            unit_event_cursor["seq"] = last_seq
+            units = data.get("units", {})
+            present = [name for name, ok in (("Gesture", units.get("gesture")), ("RFID2", units.get("rfid"))) if ok]
+            if not present:
+                return "⚠️ No Unit Gesture or Unit RFID2 detected on the Grove ports (connect it and restart the robot)"
+            events = data.get("events", [])
+            if not events:
+                return f"📭 No new events (units: {', '.join(present)})"
+            lines = []
+            for event in events:
+                age = float(event.get("age_ms", 0)) / 1000.0
+                icon = "✋" if event.get("type") == "gesture" else "🪪"
+                text = f" — \"{event['text']}\"" if event.get("text") else ""
+                lines.append(f"{icon} {event.get('type')}: {event.get('value')}{text} ({age:.0f}s ago)")
+            return "\n".join(lines)
+        except requests.RequestException as exc:
+            return format_device_request_error(exc)
+        except Exception as exc:
+            return f"❌ Error: {exc}"
+
+    @mcp.tool()
     def stackchan_sense() -> str:
         """Read environmental sensor data from the robot: temperature, humidity, and barometric
-        pressure. Use this to understand the physical conditions around Stack-chan. A falling
+        pressure (pressure only with an ENV III unit; an AM2302 gives temperature and humidity). Use this to understand the physical conditions around Stack-chan. A falling
         barometric pressure reading often precedes weather changes and headaches — worth noting
         when someone reports feeling unwell. Values are returned only for sensors that report
         a valid reading; missing or NaN fields are silently omitted."""
         audit_tool_call("stackchan_sense")
         try:
             data = client.read_env()
+            if data.get("success") is False:
+                return f"❌ {data.get('error', 'sensor read failed')}"
             parts = []
             temp = data.get("temperature")
             if temp is not None:

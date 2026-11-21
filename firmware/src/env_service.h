@@ -25,6 +25,8 @@ String envDebugJson();
 
 // Returns true if at least one sensor was detected during initEnvService().
 bool isEnvAvailable();
+// Looks for an ENV unit on the free Grove ports if none was found yet.
+bool rescanEnvService();
 
 // 最后一次读取失败的原因，空字符串表示没有错误
 const char* envLastError();

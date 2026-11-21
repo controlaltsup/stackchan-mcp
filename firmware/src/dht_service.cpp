@@ -1,0 +1,112 @@
+#include "dht_service.h"
+#include <DHT.h>
+#include "grove_bus.h"
+
+static bool s_dhtReady = false;
+static float s_lastTemp = NAN;
+static float s_lastHum = NAN;
+static uint32_t s_lastGoodMs = 0;
+
+#if STACKCHAN_AM2302_ENABLED
+static DHT* s_dht = nullptr;
+static int s_pin = -1;          // pin where the sensor was found (-1 = searching)
+static uint32_t s_lastSearchMs = 0;
+#endif
+
+// A good reading stays valid this long, so an occasional failed read (common
+// with DHT sensors while WiFi is busy) does not turn into an error.
+static constexpr uint32_t DHT_STALE_MS = 30000;
+static constexpr uint32_t DHT_SEARCH_INTERVAL_MS = 5000;
+
+bool initDhtService() {
+#if STACKCHAN_AM2302_ENABLED
+    // The sensor is searched lazily on the yellow wire of every Grove port
+    // that has no I2C unit, the first time a reading is requested.
+    s_dhtReady = true;
+    Serial.println("[DHT] AM2302 search enabled on free Grove ports");
+    return true;
+#else
+    return false;
+#endif
+}
+
+bool isDhtAvailable() {
+    return s_dhtReady;
+}
+
+#if STACKCHAN_AM2302_ENABLED
+static bool tryPin(int pin, float& t, float& h) {
+    // The pin may be routed to the Grove I2C bus right now; drop that first.
+    groveBusInvalidate();
+    delete s_dht;
+    s_dht = new DHT(pin, DHT22);
+    s_dht->begin();
+    h = s_dht->readHumidity(true);
+    t = s_dht->readTemperature(false, false);  // reuse the read above (AM2302 needs ~2 s between reads)
+    return !isnan(t) && !isnan(h);
+}
+
+static bool searchSensor(float& t, float& h) {
+    // STACKCHAN_AM2302_PIN (default: red port, yellow wire) first, then the
+    // other free ports.
+    int candidates[GROVE_PORT_COUNT + 1];
+    int n = 0;
+    candidates[n++] = STACKCHAN_AM2302_PIN;
+    for (int p = 0; p < GROVE_PORT_COUNT; ++p) {
+        const int pin = grovePortSignalPin((GrovePort)p);
+        if (pin != STACKCHAN_AM2302_PIN) candidates[n++] = pin;
+    }
+    for (int i = 0; i < n; ++i) {
+        // Never drive a pin that belongs to a port carrying I2C units.
+        bool i2cPin = false;
+        for (int p = 0; p < GROVE_PORT_COUNT; ++p) {
+            if (isGrovePortI2C((GrovePort)p) && grovePortSignalPin((GrovePort)p) == candidates[i]) {
+                i2cPin = true;
+            }
+        }
+        if (i2cPin) continue;
+        if (tryPin(candidates[i], t, h)) {
+            s_pin = candidates[i];
+            markGrovePortGpio(grovePortForSignalPin(s_pin));
+            Serial.printf("[DHT] AM2302 found on GPIO %d\n", s_pin);
+            return true;
+        }
+        pinMode(candidates[i], INPUT);
+    }
+    delete s_dht;
+    s_dht = nullptr;
+    return false;
+}
+#endif
+
+bool readDht(float& temperature, float& humidity) {
+    temperature = NAN;
+    humidity = NAN;
+#if STACKCHAN_AM2302_ENABLED
+    if (!s_dhtReady) return false;
+    const uint32_t now = millis();
+    float h = NAN, t = NAN;
+    if (s_pin < 0) {
+        if (s_lastSearchMs != 0 && now - s_lastSearchMs < DHT_SEARCH_INTERVAL_MS) return false;
+        s_lastSearchMs = now;
+        if (!searchSensor(t, h)) return false;
+    } else {
+        // The library caches results for 2 s, so frequent polling is cheap.
+        h = s_dht->readHumidity();
+        t = s_dht->readTemperature();
+    }
+    if (!isnan(t) && !isnan(h)) {
+        s_lastTemp = t;
+        s_lastHum = h;
+        s_lastGoodMs = now;
+    }
+    if (s_lastGoodMs != 0 && now - s_lastGoodMs <= DHT_STALE_MS) {
+        temperature = s_lastTemp;
+        humidity = s_lastHum;
+        return true;
+    }
+    return false;
+#else
+    return false;
+#endif
+}

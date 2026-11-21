@@ -1,4 +1,5 @@
 #include "camera_service.h"
+#include "grove_bus.h"
 #include "pcm_stream_service.h"
 #include "playback_service.h"
 #include "touch_service.h"
@@ -100,6 +101,7 @@ static void deinitCamera() {
     if (cameraReady) {
         esp_camera_deinit();
         cameraReady = false;
+        groveBusInvalidate();  // XCLK was on G2 (Grove port A SDA)
         Serial.println("[CAM] Deinitialized");
     }
 }

@@ -16,6 +16,11 @@
 #include "touch_service.h"
 #include "audio_gate.h"
 #include "env_service.h"
+#include "dht_service.h"
+#include "idle_face.h"
+#include "unit_service.h"
+#include "grove_bus.h"
+#include "motion_service.h"
 #include "camera_service.h"
 #include "outbound_service.h"
 #include "booth_mode.h"
@@ -59,9 +64,20 @@ void setup() {
     if (!initTouchService()) {
         Serial.println("[WARN] Touch sensor unavailable");
     }
-    if (!initEnvService()) {
+    // Grove ports A (red), B (black), C (blue): look for I2C units on each
+    // (ENV III, Unit Gesture, Unit RFID2, also behind a Unit Hub). Ports with
+    // no I2C unit stay free for an AM2302 (single-wire), found on first use.
+    const bool envFound = initEnvService();
+    initUnitService();
+    releaseUnusedGroveBus();
+    if (!envFound) {
+#if STACKCHAN_AM2302_ENABLED
+        initDhtService();
+#else
         Serial.println("[WARN] Env sensor init failed - no temperature/humidity/pressure");
+#endif
     }
+    initMotionService();
 
     // ── WiFi 接続シーケンス ────────────────────────────────────────────────
     // connectWiFi() が false を返したら全部失敗 → 配网 portal に入る
@@ -90,6 +106,9 @@ void loop() {
     serviceOutboundCommands();
     serviceWiFi();
     updateServoGesture();
+    updateIdleFace();
+    updateUnitService();
+    updateMotionService();
 
     updatePlayback();
     updateMicrophone();

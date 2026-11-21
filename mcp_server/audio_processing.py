@@ -3,6 +3,8 @@ import os
 import shutil
 import struct
 import subprocess
+import sys
+import threading
 import time
 import uuid
 import wave
@@ -97,9 +99,16 @@ def tts_edge(text: str, lang: str, config: StackchanConfig) -> Path:
     temp_wav_path = TEMP_AUDIO_DIR / f"{stem}.wav"
     ffmpeg_bin = require_executable("ffmpeg")
     try:
+        # On Windows "edge-tts" is a launcher .exe that spawns python; a timeout
+        # would only kill the launcher. Run the module with this interpreter.
+        edge_cmd = (
+            [sys.executable, "-m", "edge_tts"]
+            if config.edge_tts_bin == "edge-tts"
+            else [config.edge_tts_bin]
+        )
         subprocess.run(  # noqa: S603 - shell=False and executable/args are controlled.
             [
-                config.edge_tts_bin,
+                *edge_cmd,
                 "--voice",
                 voice,
                 "--text",
@@ -109,6 +118,8 @@ def tts_edge(text: str, lang: str, config: StackchanConfig) -> Path:
             ],
             check=True,
             capture_output=True,
+            stdin=subprocess.DEVNULL,
+            timeout=25,
         )
         subprocess.run(  # noqa: S603 - shell=False and executable/args are controlled.
             [
@@ -126,6 +137,8 @@ def tts_edge(text: str, lang: str, config: StackchanConfig) -> Path:
             ],
             check=True,
             capture_output=True,
+            stdin=subprocess.DEVNULL,
+            timeout=15,
         )
         return publish_validated_wav(temp_wav_path, stem)
     finally:
@@ -174,6 +187,8 @@ def tts_fish(text: str, lang: str, config: StackchanConfig) -> Path:
             ],
             check=True,
             capture_output=True,
+            stdin=subprocess.DEVNULL,
+            timeout=15,
         )
         return publish_validated_wav(temp_wav_path, stem)
     finally:
@@ -334,7 +349,94 @@ def iter_fish_pcm_stream(text: str, lang: str, config: StackchanConfig):
         resp.close()
 
 
+_whisper_model = None
+_whisper_lock = threading.Lock()
+VALID_ASR_ENGINES = {"whisper", "fish-audio"}
+
+
+def asr_engine() -> str:
+    """ASR_ENGINE=whisper (local, free, default) or fish-audio."""
+    engine = os.environ.get("ASR_ENGINE", "whisper").strip().lower()
+    if engine == "fish":
+        engine = "fish-audio"
+    if engine not in VALID_ASR_ENGINES:
+        raise ValueError(f"ASR_ENGINE must be one of {sorted(VALID_ASR_ENGINES)}, got {engine!r}")
+    return engine
+
+
+def _get_whisper_model():
+    global _whisper_model
+    with _whisper_lock:
+        if _whisper_model is None:
+            from faster_whisper import WhisperModel
+
+            _whisper_model = WhisperModel(
+                os.environ.get("WHISPER_MODEL", "small"), device="cpu", compute_type="int8"
+            )
+        return _whisper_model
+
+
+def warm_whisper_async() -> None:
+    """Load the Whisper model in the background so the first listen is fast."""
+    try:
+        if asr_engine() != "whisper":
+            return
+    except ValueError:
+        return
+
+    def _warm():
+        try:
+            _get_whisper_model()
+            logger.info("Whisper model loaded")
+        except Exception as exc:  # noqa: BLE001 - logged; listen will report it
+            logger.warning("Whisper warm-up failed: %s", exc)
+
+    threading.Thread(target=_warm, name="whisper-warmup", daemon=True).start()
+
+
+def load_wav_16k_mono(wav_path: Path):
+    """Decode the device WAV without PyAV (avoids PyAV/faster-whisper version clashes)."""
+    import numpy as np
+
+    with wave.open(str(wav_path), "rb") as wav:
+        channels = wav.getnchannels()
+        width = wav.getsampwidth()
+        rate = wav.getframerate()
+        frames = wav.readframes(wav.getnframes())
+    if width == 2:
+        audio = np.frombuffer(frames, dtype="<i2").astype(np.float32) / 32768.0
+    elif width == 4:
+        audio = np.frombuffer(frames, dtype="<i4").astype(np.float32) / 2147483648.0
+    elif width == 1:
+        audio = (np.frombuffer(frames, dtype=np.uint8).astype(np.float32) - 128.0) / 128.0
+    else:
+        raise ValueError(f"unsupported WAV sample width: {width}")
+    if channels > 1:
+        audio = audio.reshape(-1, channels).mean(axis=1)
+    if rate != 16000 and len(audio) > 1:
+        target_len = int(round(len(audio) * 16000 / rate))
+        audio = np.interp(
+            np.linspace(0, len(audio) - 1, target_len), np.arange(len(audio)), audio
+        ).astype(np.float32)
+    return audio
+
+
+def transcribe_whisper(wav_path: Path, lang: str) -> dict:
+    model = _get_whisper_model()
+    # WHISPER_LANGUAGE: "es" by default; "auto" lets Whisper detect it.
+    language = os.environ.get("WHISPER_LANGUAGE", "es").strip().lower()
+    if language == "auto":
+        language = lang if lang and len(lang) == 2 and lang != "zh" else None
+    segments, info = model.transcribe(
+        load_wav_16k_mono(wav_path), language=language, vad_filter=True
+    )
+    text = "".join(segment.text for segment in segments).strip()
+    return {"text": text, "duration": float(info.duration), "language": info.language}
+
+
 def transcribe_audio(wav_path: Path, lang: str, config: StackchanConfig) -> dict:
+    if asr_engine() == "whisper":
+        return transcribe_whisper(wav_path, lang)
     with open(wav_path, "rb") as f:
         resp = requests.post(
             "https://api.fish.audio/v1/asr",

@@ -7,7 +7,7 @@
  * Stack-chan Servo Control Service
  * Uses SCServo (SCSCL) bus servos via UART1 (GPIO 6 TX, GPIO 7 RX)
  * Yaw servo: ID 1, ±128 degrees
- * Pitch servo: ID 2, 0-90 degrees
+ * Pitch servo: ID 2, 10-80 degrees (M5Stack recommends 5-85; 5 deg margin)
  */
 
 struct ServoFeedback {
@@ -43,7 +43,7 @@ bool isServoReady();
 
 // Move head to position (degrees)
 // yawDeg: -128 to 128 (left/right)
-// pitchDeg: 0 to 90 (up)
+// pitchDeg: clamped to 10..80 (up); yawDeg: clamped to -128..128
 // speedPct: 0-100 (movement speed, 100=fastest)
 bool servoMove(float yawDeg, float pitchDeg, int speedPct = 50);
 
@@ -58,6 +58,9 @@ bool servoShake();
 
 // Advance any active non-blocking gesture. Call from loop().
 void updateServoGesture();
+
+// True while a gesture runs or within windowMs of the last servo command.
+bool servoBusyRecently(uint32_t windowMs);
 
 // Read current servo feedback for diagnostics
 ServoStatus getServoStatus();

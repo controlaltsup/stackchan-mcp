@@ -8,6 +8,7 @@
 #include <M5Unified.h>
 #include <SPIFFS.h>
 #include <atomic>
+#include <string.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 
@@ -260,7 +261,8 @@ void setFaceExpression(FaceExpression expr) {
             isTalking = false;
             break;
         case FACE_PLAYING:
-            target    = WHALE_HAPPY;
+            // Auto-face: any activity (including speaking) shows "thinking".
+            target    = WHALE_THINKING;
             isTalking = true;
             break;
         case FACE_THINKING:
@@ -302,6 +304,36 @@ const char* getCurrentFaceName() {
 
 uint32_t getFaceCommandRevision() {
     return faceCommandRevision;
+}
+
+bool showTextOverlay(const char* title, const char* body, uint32_t durationMs) {
+    if (display_mutex == nullptr) {
+        return false;
+    }
+    camera_preview_until_ms.store(millis() + durationMs);
+    camera_preview_active.store(true);
+    if (!takeDisplay(pdMS_TO_TICKS(1000))) {
+        camera_preview_active.store(false);
+        gif_changed = true;
+        return false;
+    }
+    M5.Display.fillScreen(TFT_NAVY);
+    M5.Display.setTextColor(TFT_WHITE, TFT_NAVY);
+    M5.Display.setTextWrap(true, false);
+    M5.Display.setFont(&fonts::efontJA_24);  // covers accents and ñ
+    M5.Display.setTextSize(1);
+    M5.Display.setTextDatum(textdatum_t::top_left);
+    M5.Display.setCursor(16, 20);
+    M5.Display.setTextColor(TFT_YELLOW, TFT_NAVY);
+    M5.Display.print(title ? title : "");
+    M5.Display.setTextColor(TFT_WHITE, TFT_NAVY);
+    M5.Display.setTextSize(body && strlen(body) <= 12 ? 2 : 1);
+    M5.Display.setCursor(16, 80);
+    M5.Display.print(body ? body : "");
+    M5.Display.setTextSize(1);
+    M5.Display.setFont(&fonts::Font0);
+    releaseDisplay();
+    return true;
 }
 
 bool showCameraPreview(const uint8_t* jpegData, size_t jpegLen, uint32_t durationMs) {

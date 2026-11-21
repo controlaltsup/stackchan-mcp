@@ -12,6 +12,7 @@
 #include "servo_service.h"
 #include "touch_gesture.h"
 #include "booth_mode.h"
+#include "idle_face.h"
 
 namespace {
 
@@ -44,11 +45,16 @@ void recordEvent(const char* event, uint32_t nowMs) {
 }
 
 bool audioIsBusy() {
-    return isPlaybackActive() || isPcmStreamActive() || strcmp(getMicStateName(), "idle") != 0;
+    // "triggering" is just room noise above the threshold; only an actual
+    // recording/upload should suppress the petting animation.
+    const char* mic = getMicStateName();
+    const bool micBusy = strcmp(mic, "recording") == 0 || strcmp(mic, "sending") == 0;
+    return isPlaybackActive() || isPcmStreamActive() || micBusy;
 }
 
-void startPetting(uint32_t nowMs, bool notifyHost = true) {
+void startPetting(uint32_t nowMs, bool notifyHost = true, bool shakeHead = true) {
     if (notifyHost) ++status.petCount;
+    noteActivity();  // petting wakes the robot and resets the idle timer
     if (audioIsBusy()) {
         ++status.suppressedPetCount;
         Serial.println("[TOUCH] Petting detected; animation suppressed while audio is busy");
@@ -60,7 +66,10 @@ void startPetting(uint32_t nowMs, bool notifyHost = true) {
     if (!stillOwnsCurrentFace) {
         WhaleFace current = WHALE_CALM;
         if (whaleFaceFromName(getCurrentFaceName(), &current)) {
-            faceBeforePetting = current;
+            // sleepy/thinking/pouty/happy are automatic or temporary faces: after petting go back to calm.
+            faceBeforePetting =
+                (current == WHALE_SLEEPY || current == WHALE_THINKING ||
+                 current == WHALE_POUTY || current == WHALE_HAPPY) ? WHALE_CALM : current;
         }
     }
 
@@ -71,7 +80,7 @@ void startPetting(uint32_t nowMs, bool notifyHost = true) {
     pettingStartedMs = nowMs;
     status.pettingActive = true;
 
-    if (isServoReady()) {
+    if (shakeHead && isServoReady()) {
         servoShake();
     }
     Serial.println("[TOUCH] Petting gesture detected");
@@ -140,17 +149,17 @@ void updateTouchService() {
         handleSwipe(trajectory.direction, nowMs);
         return;
     }
-    if (M5StackChan.TouchSensor.wasHold()) {
-        recordEvent("hold", nowMs);
-        return;
-    }
     if (M5StackChan.TouchSensor.wasClicked() && !trajectory.suppressClick &&
         nowMs - lastSwipeMs > CLICK_AFTER_SWIPE_GUARD_MS) {
-        if (isBoothMode()) {
-            recordEvent("booth_feedback", nowMs);
-            startPetting(nowMs, false);
-            return;
-        }
+        // A tap on the head sensor: happy face for a moment (no head shake).
+        recordEvent(isBoothMode() ? "booth_feedback" : "tap", nowMs);
+        startPetting(nowMs, false, false);
+        return;
+    }
+    if (M5StackChan.TouchSensor.wasHold()) {
+        // Touch-to-talk moved from tap to long press, so a tap can be "happy".
+        recordEvent("hold", nowMs);
+        if (isBoothMode()) return;
         ++status.recordRequestCount;
         if (requestTouchRecording()) {
             recordEvent("recording_started", nowMs);

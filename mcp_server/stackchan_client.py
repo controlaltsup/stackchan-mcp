@@ -356,6 +356,21 @@ class StackchanClient:
             timeout=self.config.http_command_timeout,
         ).json()
 
+    def set_led(self, r: int, g: int, b: int, index: int = -1) -> dict:
+        return self.request(
+            "post",
+            f"{self.base_url}/led",
+            json_body={"r": r, "g": g, "b": b, "index": index},
+            timeout=self.config.http_command_timeout,
+        ).json()
+
+    def unit_events(self, since: int = 0) -> dict:
+        return self.request(
+            "get",
+            f"{self.base_url}/units/events?since={int(since)}",
+            timeout=self.config.http_status_timeout,
+        ).json()
+
     def read_env(self) -> dict:
         return self.request(
             "get",

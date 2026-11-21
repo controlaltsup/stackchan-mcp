@@ -1,12 +1,29 @@
 #include "servo_service.h"
 #include <Arduino.h>
+#include <math.h>
 #include <M5StackChan.h>
 
 // StackChan-BSP uses 0.1 degree units for motion commands.
+// Limits (docs.m5stack.com/en/arduino/stackchan/servo + StackChan-BSP):
+//   X / yaw   (servo id 1): -1280..1280 -> -128..+128 deg, no restriction
+//   Y / pitch (servo id 2):     0..900  ->    0..90  deg, but M5Stack
+//     recommends 5..85 deg ("extreme angles may cause servo stall and
+//     permanent damage"). We keep 5 deg extra margin: 10..80 deg.
+// The angle used by /move and stackchan_move is the same degree scale.
 static constexpr float YAW_MIN_DEG = -128.0f;
 static constexpr float YAW_MAX_DEG = 128.0f;
-static constexpr float PITCH_MIN_DEG = 5.0f;
-static constexpr float PITCH_MAX_DEG = 85.0f;
+static constexpr float PITCH_MIN_DEG = 10.0f;
+// Hard cap: never tilt above 80 degrees.
+static constexpr float PITCH_MAX_DEG = 80.0f;
+// "Home" pose: BSP goHome() goes to Y=0, outside the safe range, so we never
+// call it; home is X=0 with the lowest safe tilt.
+static constexpr int HOME_YAW_BSP = 0;
+static constexpr int HOME_PITCH_BSP = (int)(PITCH_MIN_DEG * 10.0f);
+// Every Motion.move/moveY in this file uses these caps (nod: 30 -> 10 deg).
+static_assert(PITCH_MAX_DEG <= 80.0f, "tilt must never exceed 80 degrees");
+static_assert(PITCH_MIN_DEG >= 10.0f, "tilt must stay 5 deg inside the 5-85 doc range");
+static_assert(YAW_MAX_DEG <= 128.0f && YAW_MIN_DEG >= -128.0f,
+              "yaw must stay inside the StackChan-BSP limits");
 
 static bool servoReady = false;
 static bool lastCommandOk = false;
@@ -26,6 +43,10 @@ static uint8_t gestureStep = 0;
 static unsigned long nextGestureStepMs = 0;
 
 bool isServoReady() { return servoReady; }
+
+bool servoBusyRecently(uint32_t windowMs) {
+    return activeGesture != GESTURE_NONE || (lastCommandMs != 0 && millis() - lastCommandMs < windowMs);
+}
 
 static float clampf(float v, float lo, float hi) {
     if (v < lo) return lo;
@@ -78,8 +99,8 @@ bool initServo() {
     // including servo VM_EN power control through the IO expander.
     M5StackChan.Motion.setAutoAngleSyncEnabled(false);
     M5StackChan.Motion.setAutoTorqueReleaseEnabled(true);
-    M5StackChan.Motion.goHome(500);
-    noteCommand(0, 0, 500);
+    M5StackChan.Motion.move(HOME_YAW_BSP, HOME_PITCH_BSP, 500);
+    noteCommand(HOME_YAW_BSP, HOME_PITCH_BSP, 500);
     servoReady = true;
     Serial.println("[SERVO] Ready via StackChan-BSP Motion");
     return true;
@@ -87,6 +108,10 @@ bool initServo() {
 
 bool servoMove(float yawDeg, float pitchDeg, int speedPct) {
     if (!servoReady) return false;
+    if (!isfinite(yawDeg) || !isfinite(pitchDeg)) {
+        Serial.println("[SERVO] Move rejected: non-finite angle");
+        return false;
+    }
     cancelGesture();
 
     yawDeg = clampf(yawDeg, YAW_MIN_DEG, YAW_MAX_DEG);
@@ -108,8 +133,8 @@ bool servoHome(int speedPct) {
     if (!servoReady) return false;
     cancelGesture();
     int speed = speedToBspSpeed(speedPct);
-    M5StackChan.Motion.goHome(speed);
-    noteCommand(0, 0, speed);
+    M5StackChan.Motion.move(HOME_YAW_BSP, HOME_PITCH_BSP, speed);
+    noteCommand(HOME_YAW_BSP, HOME_PITCH_BSP, speed);
     Serial.println("[SERVO] Home");
     return true;
 }
@@ -139,7 +164,7 @@ void updateServoGesture() {
                 nextGestureStepMs = now + 350;
                 break;
             case 1:
-                M5StackChan.Motion.moveY(50, 600);
+                M5StackChan.Motion.moveY(HOME_PITCH_BSP, 600);  // lowest safe tilt (10 deg)
                 nextGestureStepMs = now + 350;
                 break;
             case 2:
@@ -147,8 +172,8 @@ void updateServoGesture() {
                 nextGestureStepMs = now + 350;
                 break;
             case 3:
-                M5StackChan.Motion.goHome(500);
-                noteCommand(0, 0, 500);
+                M5StackChan.Motion.move(HOME_YAW_BSP, HOME_PITCH_BSP, 500);
+                noteCommand(HOME_YAW_BSP, HOME_PITCH_BSP, 500);
                 activeGesture = GESTURE_NONE;
                 nextGestureStepMs = 0;
                 break;
@@ -168,8 +193,8 @@ void updateServoGesture() {
                 nextGestureStepMs = now + 300;
                 break;
             case 3:
-                M5StackChan.Motion.goHome(500);
-                noteCommand(0, 0, 500);
+                M5StackChan.Motion.move(HOME_YAW_BSP, HOME_PITCH_BSP, 500);
+                noteCommand(HOME_YAW_BSP, HOME_PITCH_BSP, 500);
                 activeGesture = GESTURE_NONE;
                 nextGestureStepMs = 0;
                 break;

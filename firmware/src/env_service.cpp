@@ -1,4 +1,6 @@
 #include "env_service.h"
+#include "grove_bus.h"
+#include "camera_service.h"
 #include <Arduino.h>
 #include <Wire.h>
 #include <M5Unified.h>
@@ -29,6 +31,7 @@ static bool    s_sht31Found   = false;
 static bool    s_qmpFound     = false;
 static uint8_t s_sht31Addr   = 0;
 static uint8_t s_qmpAddr     = 0;
+static GrovePort s_envPort = GROVE_NONE;  // Grove port where the ENV III was found
 static bool    s_usingPortA  = false;   // true = 外部Port A (G1/G2), false = 内部总线
 
 // CoreS3 Port A (Grove红口 / 排针引出) 的 I2C 引脚
@@ -40,7 +43,7 @@ static constexpr int PORTA_SCL = 1;
 // 当前使用的总线。内部总线是 M5Unified 已经初始化好的 Wire；
 // Port A 用第二个 I2C 外设 Wire1 —— 不去 end/re-begin M5 占着的 Wire，
 // 否则会在启动时挂死（2026/7/29 实测：Wire.end() 后板子卡在扫描不动）。
-static constexpr uint32_t I2C_FREQ = 100000;   // Grove 线偏长，100kHz 稳
+#define I2C_FREQ (groveI2cFreq())  // 100 kHz on A, 50 kHz on B/C; was 100000   // Grove 线偏长，100kHz 稳
 static char s_lastError[64] = "";   // 最后一次读取失败的原因，走 HTTP 暴露（串口在启动后会哑）
 
 // QMP6988 calibration coefficients (loaded once in initEnvService)
@@ -297,14 +300,20 @@ bool initEnvService() {
     // 不能用 Arduino 的 Wire/Wire1：Wire 被 M5Unified 内部总线占着，
     // Wire1 跟摄像头的 SCCB 抢同一个 I2C 外设（实测报
     // "i2c driver install error" 后卡死）。Ex_I2C 是库自己管的，不打架。
-    M5.Ex_I2C.begin();
-    delay(10);
-
-    if (scanCurrentBus()) {
-        s_usingPortA = true;
-        Serial.println("[ENV] Sensors on Port A (Wire1).");
+    // Try the red port first, then black and blue (see grove_bus.h).
+    for (int p = 0; p < GROVE_PORT_COUNT && s_envPort == GROVE_NONE; ++p) {
+        if (!selectGrovePort((GrovePort)p)) continue;
+        delay(10);
+        if (scanCurrentBus()) {
+            s_envPort = (GrovePort)p;
+            markGrovePortI2C(s_envPort);
+        }
+    }
+    if (s_envPort != GROVE_NONE) {
+        s_usingPortA = (s_envPort == GROVE_A);
+        Serial.printf("[ENV] Sensors on Grove port %s.\n", grovePortName(s_envPort));
     } else {
-        Serial.println("[ENV] No environment sensors detected on Port A.");
+        Serial.println("[ENV] No environment sensors detected on Grove ports A/B/C.");
         return false;
     }
 
@@ -313,6 +322,22 @@ bool initEnvService() {
                   s_qmpFound ? "yes" : "no",
                   s_usingPortA ? "PortA" : "internal");
     return true;
+}
+
+// Look again for an ENV unit plugged in after boot (called from loop()).
+bool rescanEnvService() {
+    if (s_envPort != GROVE_NONE) return true;
+    for (int p = 0; p < GROVE_PORT_COUNT && s_envPort == GROVE_NONE; ++p) {
+        if (isGrovePortGpio((GrovePort)p)) continue;  // AM2302 lives there
+        if (!selectGrovePort((GrovePort)p)) continue;
+        if (scanCurrentBus()) {
+            s_envPort = (GrovePort)p;
+            s_usingPortA = (s_envPort == GROVE_A);
+            markGrovePortI2C(s_envPort);
+            Serial.printf("[ENV] Sensors plugged in on Grove port %s\n", grovePortName(s_envPort));
+        }
+    }
+    return s_envPort != GROVE_NONE;
 }
 
 static bool scanCurrentBus() {
@@ -358,6 +383,9 @@ bool isEnvAvailable() {
 
 bool readEnv(float& temperature, float& humidity, float& pressure) {
     if (!s_sht31Found && !s_qmpFound) return false;
+    // Camera XCLK shares G2 with port A: no Grove I2C during a camera session.
+    if (isCameraSessionActive()) return false;
+    if (!selectGrovePort(s_envPort)) return false;
 
     temperature = NAN;
     humidity    = NAN;

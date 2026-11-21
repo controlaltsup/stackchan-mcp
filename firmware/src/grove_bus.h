@@ -1,0 +1,36 @@
+#ifndef GROVE_BUS_H
+#define GROVE_BUS_H
+#include <Arduino.h>
+
+// The three Grove ports of the Stack-chan (pins from M5Unified's tables for
+// CoreS3 / StackChan; yellow wire = signal 1, white wire = signal 2):
+//   A red   : SCL/yellow G1,  SDA/white G2   (I2C)
+//   B black : yellow G9,      white G8
+//   C blue  : yellow G17,     white G18
+// I2C units can sit on any of them. They all share M5.Ex_I2C (the only free
+// I2C peripheral), which is re-pinned to the right port before each use.
+enum GrovePort : int8_t { GROVE_NONE = -1, GROVE_A = 0, GROVE_B = 1, GROVE_C = 2 };
+static constexpr int GROVE_PORT_COUNT = 3;
+
+// Route M5.Ex_I2C to this port (no-op if it is already there).
+bool selectGrovePort(GrovePort port);
+// Remember that a port carries I2C units, so the AM2302 search skips it.
+void markGrovePortI2C(GrovePort port);
+bool isGrovePortI2C(GrovePort port);
+// Release Ex_I2C if the port it points to has no I2C units.
+void releaseUnusedGroveBus();
+// The camera drives XCLK on G2 (port A SDA). Call after the camera stops so
+// the next selectGrovePort() routes the pins back to I2C.
+void groveBusInvalidate();
+// A port used as a plain GPIO (AM2302 data line): never scan it for I2C units.
+void markGrovePortGpio(GrovePort port);
+bool isGrovePortGpio(GrovePort port);
+GrovePort grovePortForSignalPin(int pin);  // GROVE_NONE if not a Grove pin
+// I2C clock for the selected port: 100 kHz on A (board pull-ups), 50 kHz on
+// B and C, which only have the weak ESP32 internal pull-ups.
+uint32_t groveI2cFreq();
+// Signal (yellow) pin of a port, for single-wire sensors like the AM2302.
+int grovePortSignalPin(GrovePort port);
+const char* grovePortName(GrovePort port);
+
+#endif

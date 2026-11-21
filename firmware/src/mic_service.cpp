@@ -12,6 +12,13 @@
 #include "audio_gate.h"
 #include "mic_recording_policy.h"
 #include "booth_mode.h"
+#include "servo_service.h"
+#include "motion_service.h"
+
+// Our own servo whine and a shaken body sound like speech to the RMS trigger.
+static bool selfNoiseLikely() {
+    return servoBusyRecently(4000) || bodyMovedRecently(2000);
+}
 
 #pragma pack(push, 1)
 struct WAVHeader {
@@ -355,7 +362,7 @@ void updateMicrophone() {
 
     switch (mic_state) {
         case MIC_IDLE:
-            if (rms > MIC_TRIGGER_RMS) {
+            if (rms > MIC_TRIGGER_RMS && !selfNoiseLikely()) {
                 trigger_count++;
                 trigger_start_ms = now;
                 mic_state = MIC_TRIGGERING;
@@ -363,7 +370,7 @@ void updateMicrophone() {
             break;
 
         case MIC_TRIGGERING:
-            if (rms > MIC_TRIGGER_RMS) {
+            if (rms > MIC_TRIGGER_RMS && !selfNoiseLikely()) {
                 if (now - trigger_start_ms >= MIC_TRIGGER_HOLD_MS) {
                     beginRecording(now, RecordingSource::VOICE, true);
                 }

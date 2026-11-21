@@ -2,7 +2,7 @@
 
 #if STACKCHAN_SR_ENABLED
 #include <M5Unified.h>
-#include <libhelix-mp3/pub/mp3dec.h>
+#include <mp3dec.h>  // libhelix (chmorgan__esp-libhelix-mp3, bundled with arduino-esp32 3.x)
 #include "audio_gate.h"
 #include "config_loader.h"
 #include "face_service.h"

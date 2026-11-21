@@ -1,0 +1,147 @@
+# Offline voice commands (ESP-SR) — `firmware/sr`
+
+A second build of the same firmware sources with Espressif ESP-SR
+(WakeNet9 "Hi ESP" + MultiNet7 English). The normal build
+(`firmware/platformio.ini`, env `m5stack-cores3`) is unchanged: every SR
+line is guarded by `#if STACKCHAN_SR_ENABLED`, which only `firmware/sr`
+defines.
+
+## Why a separate project
+
+ESP-SR for Arduino (`libraries/ESP_SR`, `esp32-hal-sr`) only exists in
+arduino-esp32 3.x. The normal build stays on PlatformIO `espressif32@7.0.0`
+(arduino-esp32 2.0.17, IDF 4.4). The pioarduino platform installs packages
+with the same names (`framework-arduinoespressif32`, `tool-esptoolpy`), and
+in a shared `~/.platformio` the two builds overwrite each other. So
+`firmware/sr/platformio.ini` sets its own `core_dir`
+(`%USERPROFILE%\.platformio-sr`) and uses `src_dir = ../src`.
+
+| | normal | SR |
+|---|---|---|
+| project | `firmware/` | `firmware/sr/` |
+| platform | espressif32@7.0.0 | pioarduino 55.03.312 |
+| Arduino core / IDF | 2.0.17 / 4.4 | 3.3.12 / 5.5 |
+| partitions | default_16MB.csv | `firmware/partitions_sr.csv` |
+
+## Build and flash
+
+```sh
+pio run -d firmware/sr               # build
+pio run -d firmware/sr -t upload     # app + bootloader + partitions + srmodels.bin
+```
+
+`scripts/sr_models.py` adds `srmodels.bin` (3,340,296 bytes, from the
+framework libs) at `0x890000` through `FLASH_EXTRA_IMAGES`, so the models
+are written on every upload (pioarduino does not do this by itself).
+
+### One-time install on Windows (long paths)
+
+The arduino-esp32 3.3.12 libs archive contains paths longer than 260
+characters (Matter headers for other chips) and fails to unpack when long
+paths are disabled. The ESP32-S3 part was extracted by hand into
+`%USERPROFILE%\.platformio-sr\packages\framework-arduinoespressif32-libs`
+with a `.piopm` whose `spec.uri` is the release URL, so PlatformIO treats it
+as installed. Run PlatformIO from PowerShell/cmd, not Git Bash (the IDF
+tool installer refuses MSYS).
+
+## Partitions (`partitions_sr.csv`)
+
+| name | offset | size | note |
+|---|---|---|---|
+| nvs | 0x9000 | 0x5000 | same as default_16MB (Wi-Fi settings kept) |
+| otadata | 0xe000 | 0x2000 | same |
+| app0 | 0x10000 | 0x880000 (8.5 MB) | single slot; the firmware has no OTA updater |
+| model | 0x890000 | 0x400000 (4 MB) | ESP-SR models (data/spiffs, label `model`) |
+| spiffs | 0xc90000 | 0x360000 | same offset/size as default_16MB: face PNGs survive |
+| coredump | 0xff0000 | 0x10000 | same |
+
+Switching between the two builds does not erase SPIFFS or NVS. Note that
+the normal build's `app1` (0x650000) overlaps the SR `app0`/`model` area,
+so after going back to the normal build the old app1 contents are gone
+(irrelevant without OTA). Two data/spiffs partitions exist, so the SR
+build mounts SPIFFS by label (`SPIFFS.begin(true, "/spiffs", 10,
+"spiffs")`); format-on-fail can never hit the models.
+
+## How it works
+
+- **Mic sharing**: ESP-SR does not open I2S. `mic_service` reads M5.Mic as
+  before (16 kHz mono, 100 ms frames, now triple-buffered so each frame is
+  complete) and pushes every frame into a 1 s PSRAM stream buffer
+  (`srFeedMic`). The ESP-SR feed task (core 0) pulls from it through
+  `sr_start(fill_cb, ...)`; the detect task runs on core 1 (fixed by
+  `esp32-hal-sr`).
+- **Deaf while the speaker plays**: CoreS3 shares I2S between mic and
+  speaker, so during TTS, sounds and music the mic is off and no command
+  can be heard. Music is stopped with a tap on the head sensor (or
+  `POST /sd/stop`).
+- **No RMS auto-recording** in this build (it would record every command).
+  Long press on the head still records for Claude, and so does the voice
+  command "send a message".
+- **Phonemes**: `esp32-hal-sr` converts each phrase with `flite_g2p` at
+  startup (MultiNet7 English), so phrases are plain English text.
+- **Legacy I2S**: `pcm_stream_service` uses the IDF 5 `i2s_std` driver on
+  IDF 5 (legacy and new drivers cannot be linked together on IDF 5).
+
+## Using it
+
+Say **"Hi ESP"**: thinking face, soft blue LEDs, ~6 s to say one command.
+The command text is shown for 1.5 s (`noteActivity()` wakes the robot from
+deep sleep). No command: LEDs return to the previous colour.
+
+| command | phrases |
+|---|---|
+| photo (preview + click, saved to SD `/photos/IMG_0001.jpg`) | take a photo · take a picture · take a photograph |
+| look left / right (yaw ∓40°, pitch 25°) | look left · turn left / look right · turn right |
+| look up (pitch 60°) / down (pitch 15°) | look up / look down |
+| look forward (home) | look forward · look ahead · look at me |
+| nod / shake | nod · nod your head / shake your head |
+| lights white / off | lights on · turn on the lights · turn on the light / lights off · turn off the lights · turn off the light |
+| red / green / blue lights | red lights · turn red / green lights · turn green / blue lights · turn blue |
+| record 5 s to SD `/recordings/REC_0001.wav` | record a sound · start recording |
+| play the last recording (16→24 kHz) | play the recording · play recording |
+| MP3 from SD root and `/music` | play music · play a song · play some music |
+| next song | next song · skip song |
+| stop music | stop music · stop playing · stop |
+| volume | volume up · louder / volume down · quieter |
+| voice message for Claude | send a message · message for claude · leave a message |
+
+All head moves go through `servoMove()`/`servoHome()` (yaw −128..128°,
+pitch 10..80°).
+
+## SD card and music
+
+- CS G4, SPI shared with the LCD (SCK 36, MOSI 37, MISO 35 = LCD D/C).
+  Mounted lazily (`SPI.begin(36,35,37,4); SD.begin(4, SPI, 25 MHz)` as in
+  M5Stack's CoreS3 example); every SD access holds the face display lock.
+  No card: everything else keeps working.
+- MP3: libhelix (bundled with arduino-esp32 3.x), streamed from SD in 4 KB
+  reads, downmixed to mono, resampled to 24 kHz, queued gaplessly into
+  `M5.Speaker` channel 2 in 0.5 s chunks. Any voice playback from Claude
+  (PCM, WAV, TCP/UDP stream) stops the music first.
+
+## HTTP (SR build only)
+
+- `GET /sr/status`: enabled, wake word, listening, last wake/command, PSRAM
+  used by ESP-SR, phrase list, music state.
+- `GET /sd/list?dir=/`, `POST /sd/play {"path":"/music/song.mp3"}` (no path:
+  play all), `POST /sd/stop`.
+
+## Sizes (build of 2026-11-21)
+
+- App 4,722,191 bytes of the 8.5 MB slot (53%); the normal build is
+  ~2.38 MB.
+- Static RAM 146,500 bytes (44.7%) vs 108,048 for the normal build.
+- PSRAM for ESP-SR is not measured yet. The boot log prints it
+  (`[SR] Ready ... PSRAM used N KB`) and `/sr/status` reports
+  `psram_used_kb`. Models are read from the model partition; expect on
+  the order of 1–3 MB of the 8 MB PSRAM for AFE + WakeNet + MultiNet.
+
+## Known limitations
+
+- Not tested on the device yet (built only).
+- Deaf while anything plays (shared I2S), see above.
+- "stop" can only be heard when nothing is playing; use a head tap.
+- Recognition quality of the short "nod" phrase may be poor; "nod your
+  head" is the safer phrasing.
+- First boot of the SR build takes a few extra seconds (model load + G2P of
+  46 phrases).

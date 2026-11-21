@@ -16,6 +16,8 @@ void startLedPetEffect();
 void startLedEventFlash();
 // Generic glow; a newer one replaces an older one.
 void startLedFlash(uint8_t r, uint8_t g, uint8_t b, uint32_t holdMs, uint32_t fadeMs);
+// End the current glow early (it fades back to the base colour now).
+void endLedFlash();
 // Call from loop() (steps the fade every ~30 ms).
 void updateLedEffect();
 // Status page: base colour (LED 0 when not uniform) and the running glow.

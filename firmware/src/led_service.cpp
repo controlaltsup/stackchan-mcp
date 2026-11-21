@@ -68,6 +68,15 @@ void startLedFlash(uint8_t r, uint8_t g, uint8_t b, uint32_t holdMs, uint32_t fa
     if (!sameShowing) M5StackChan.showRgbColor(r, g, b);
 }
 
+void endLedFlash() {
+    if (!s_fxActive) return;
+    const uint32_t now = millis();
+    if (now - s_fxStartMs < s_fxHoldMs) {
+        s_fxStartMs = now - s_fxHoldMs;  // skip the rest of the hold: fade now
+        s_fxLastStepMs = 0;
+    }
+}
+
 void startLedPetEffect() {
     startLedFlash(255, 64, 160, 2000, 1500);  // pink, 2 s + 1.5 s fade
 }

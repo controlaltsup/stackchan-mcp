@@ -519,7 +519,7 @@ static void pollNfc() {
 }
 
 // ── Public API ──────────────────────────────────────────────────────────────
-// Look for a unit on each Grove port in turn (A red, B blue, C black).
+// Look for a unit on each Grove port in turn (A red, B black, C blue).
 static constexpr uint32_t UNIT_RESCAN_MS = 10000;
 static uint32_t s_lastRescanMs = 0;
 

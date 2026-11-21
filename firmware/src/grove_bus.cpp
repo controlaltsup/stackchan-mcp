@@ -89,8 +89,8 @@ int grovePortOtherPin(GrovePort port) {
 const char* grovePortName(GrovePort port) {
     switch (port) {
         case GROVE_A: return "A rojo (G2/G1)";
-        case GROVE_B: return "B azul (G9/G8)";
-        case GROVE_C: return "C negro (G17/G18)";
+        case GROVE_B: return "B negro (G9/G8)";
+        case GROVE_C: return "C azul (G17/G18)";
         default: return "none";
     }
 }

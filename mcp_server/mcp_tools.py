@@ -661,7 +661,7 @@ def register_tools(mcp, client: Any, config: StackchanConfig, image_cls):
         """Read hand gestures (Unit Gesture: up, down, left, right, forward, backward,
         clockwise, counterclockwise, wave) and RFID/NFC card UIDs (built-in NFC reader or Unit
         RFID2) that Stack-chan has seen. Grove ports on this robot: "A rojo (G2/G1)",
-        "B azul (G9/G8)", "C negro (G17/G18)". Cards with NDEF text or a URL
+        "B negro (G9/G8)", "C azul (G17/G18)". Cards with NDEF text or a URL
         (NTAG/Ultralight) include that text. only_new=True returns only events since the last
         call; False returns the last 16 events. Gestures are as seen by the sensor."""
         audit_tool_call("stackchan_unit_events", only_new=only_new)

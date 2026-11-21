@@ -71,7 +71,7 @@ void setup() {
     if (!initTouchService()) {
         Serial.println("[WARN] Touch sensor unavailable");
     }
-    // Grove ports A (red, G2/G1), B (blue, G9/G8), C (black, G17/G18): look for I2C units on each
+    // Grove ports A (red, G2/G1), B (black, G9/G8), C (blue, G17/G18): look for I2C units on each
     // (ENV III, Unit Gesture, Unit RFID2, also behind a Unit Hub). Ports with
     // no I2C unit stay free for an AM2302 (single-wire), found on first use.
     logGroveDiag();  // ports B/C: pin levels, drive test, I2C scan

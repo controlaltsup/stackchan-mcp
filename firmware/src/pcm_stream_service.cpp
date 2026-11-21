@@ -202,7 +202,10 @@ static bool startUdpI2s() {
     if (s_udpI2sRunning) {
         return true;
     }
-    musicYieldSpeaker();  // streamed voice wins over SD music
+    if (!musicYieldSpeaker(2000)) {  // streamed voice wins over SD music
+        Serial.println("[PCM/UDP] SD music did not stop; speaker busy");
+        return false;
+    }
     if (M5.Speaker.isRunning()) {
         M5.Speaker.end();
         vTaskDelay(pdMS_TO_TICKS(50));
@@ -262,7 +265,10 @@ static bool startUdpI2s() {
     if (s_udpI2sRunning) {
         return true;
     }
-    musicYieldSpeaker();  // streamed voice wins over SD music
+    if (!musicYieldSpeaker(2000)) {  // streamed voice wins over SD music
+        Serial.println("[PCM/UDP] SD music did not stop; speaker busy");
+        return false;
+    }
     if (M5.Speaker.isRunning()) {
         M5.Speaker.end();
         vTaskDelay(pdMS_TO_TICKS(50));

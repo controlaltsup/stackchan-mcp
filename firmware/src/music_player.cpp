@@ -46,6 +46,12 @@ static float s_phase = 0.0f;         // resampler position between two input sam
 static int16_t s_prev = 0;           // last mono input sample
 
 static bool allocBuffers() {
+    // libhelix's allocator (normal build) spins forever when a malloc fails,
+    // so check there is room for the ~23 KB decoder state first.
+    if (!s_decoder && heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < 32 * 1024 &&
+        heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < 32 * 1024) {
+        return false;
+    }
     if (!s_decoder) s_decoder = MP3InitDecoder();
     if (!s_in) s_in = (uint8_t*)heap_caps_malloc(IN_BUF_SIZE, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     if (!s_pcm) s_pcm = (int16_t*)heap_caps_malloc(1152 * 2 * sizeof(int16_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
@@ -231,10 +237,17 @@ static bool takeSpeaker() {
     return ok;
 }
 
+static void freeDecodeBuffers();
+
 bool musicPlay(const String& path) {
+    if (s_stopRequested) {  // Claude's voice is waiting for the speaker
+        Serial.println("[MUSIC] Voice is taking the speaker; not starting");
+        return false;
+    }
     musicStop();
     if (!allocBuffers()) {
         Serial.println("[MUSIC] Out of memory");
+        freeDecodeBuffers();
         return false;
     }
     if (path.length() && path.endsWith("/")) {
@@ -251,15 +264,22 @@ bool musicPlay(const String& path) {
     if (s_fileCount == 0) {
         Serial.println("[MUSIC] No .mp3 files on the SD card (root or /music)");
         showTextOverlay("Music", "No MP3 files on SD", 2000);
+        freeDecodeBuffers();
         return false;
     }
-    if (!openIndex(0)) return false;
+    // One unreadable file must not abort the whole playlist.
+    size_t first = 0;
+    while (first < s_fileCount && !openIndex((int)first)) ++first;
+    if (first == s_fileCount) {
+        freeDecodeBuffers();
+        return false;
+    }
     if (!takeSpeaker()) {
         closeFile();
+        freeDecodeBuffers();
         return false;
     }
     s_loopTask = xTaskGetCurrentTaskHandle();  // musicStop() must run here
-    s_stopRequested = false;
     s_playing = true;
     s_chunkIndex = 0;
     noteActivity(1000);
@@ -278,7 +298,7 @@ bool musicNext() {
 }
 
 // Internal RAM is scarce (WiFi, TLS, camera DMA): give the decode buffers
-// back whenever nothing plays. The 0.5 s chunks stay (PSRAM, reused).
+// back whenever nothing plays (the decoder state itself may be in PSRAM). The 0.5 s chunks stay (PSRAM, reused).
 static void freeDecodeBuffers() {
     if (s_decoder) MP3FreeDecoder(s_decoder);
     s_decoder = nullptr;
@@ -391,7 +411,11 @@ void updateMusic() {
         if (s_retryLater) break;  // SD busy or still skipping data: next tick
         if (n < CHUNK_SAMPLES) {
             // End of this file.
-            if (!s_singleFile && s_index + 1 < (int)s_fileCount && openIndex(s_index + 1)) continue;
+            if (!s_singleFile) {
+                int nextIdx = s_index + 1;
+                while (nextIdx < (int)s_fileCount && !openIndex(nextIdx)) ++nextIdx;
+                if (nextIdx < (int)s_fileCount) continue;
+            }
             if (M5.Speaker.isPlaying(MUSIC_CHANNEL) == 0) musicStop();
             else {
                 closeFile();

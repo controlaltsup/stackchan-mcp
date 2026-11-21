@@ -63,6 +63,7 @@ static NameCache s_nameCache[4] = {};
 static bool s_spaceValid = false;
 static uint64_t s_spaceTotal = 0, s_spaceUsed = 0;
 
+// Call with the display bus lock held: SD.end() talks over SPI (G35).
 static void markLost() {
     // A failed open/write usually means the card was pulled out. Never
     // unmount under an open music file (it reads through this mount).
@@ -259,16 +260,18 @@ bool sdSummary(String& out, size_t maxLines, size_t maxLineChars) {
     // 3) Space (cached per mount).
     if (!s_spaceValid) {
         BusLock lock;
-        if (lock.ok) {
-            s_spaceTotal = SD.totalBytes();
-            s_spaceUsed = SD.usedBytes();
-            s_spaceValid = s_spaceTotal > 0;
+        if (!lock.ok) {  // display busy: never unmount a healthy card for that
+            out = "SD busy";
+            return false;
         }
-    }
-    if (!s_spaceValid) {  // card pulled during the listing
-        markLost();
-        out = "No SD card";
-        return false;
+        s_spaceTotal = SD.totalBytes();
+        s_spaceUsed = SD.usedBytes();
+        s_spaceValid = s_spaceTotal > 0;
+        if (!s_spaceValid) {  // card pulled during the listing (lock still held)
+            markLost();
+            out = "No SD card";
+            return false;
+        }
     }
     // Text only from here on (no SD access).
     const size_t bodyLines = maxLines > 1 ? maxLines - 1 : 1;  // last line: space
@@ -416,6 +419,6 @@ bool sdSeek(File& file, uint32_t pos) {
 }
 
 void sdClose(File& file) {
-    BusLock lock;
-    if (file) file.close();
+    BusLock lock(2000);
+    if (lock.ok && file) file.close();
 }

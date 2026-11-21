@@ -1,6 +1,7 @@
 #include "grove_bus.h"
 #include <M5Unified.h>
 #include <driver/gpio.h>
+#include <ArduinoJson.h>
 
 struct GrovePins { int sda; int scl; };
 static const GrovePins PINS[GROVE_PORT_COUNT] = {
@@ -91,5 +92,96 @@ const char* grovePortName(GrovePort port) {
         case GROVE_B: return "B (black)";
         case GROVE_C: return "C (blue)";
         default: return "none";
+    }
+}
+
+// ── Diagnostic for ports B and C ────────────────────────────────────────────
+// Idle pin levels with no pull-ups (a powered I2C unit with its own pull-ups
+// reads 1/1; 0/0 means no 5 V or no pull-ups), then an I2C scan of
+// 0x08..0x77 at 50 kHz with the documented pin order and with SDA/SCL swapped.
+static void scanPort(int sda, int scl, JsonArray acks) {
+    if (!M5.Ex_I2C.begin(I2C_NUM_0, sda, scl)) return;
+    gpio_pullup_en((gpio_num_t)sda);
+    gpio_pullup_en((gpio_num_t)scl);
+    for (uint8_t addr = 0x08; addr <= 0x77; ++addr) {
+        const bool ack = M5.Ex_I2C.start(addr, false, 50000);
+        M5.Ex_I2C.stop();
+        if (ack) acks.add(addr);
+    }
+    M5.Ex_I2C.release();
+    pinMode(sda, INPUT);
+    pinMode(scl, INPUT);
+}
+
+void groveDiag(JsonDocument& doc) {
+    doc["ext_5v_output"] = M5.Power.getExtOutput();
+    doc["vbus_mv"] = M5.Power.getVBUSVoltage();
+    doc["battery_mv"] = M5.Power.getBatteryVoltage();
+    doc["battery_level"] = M5.Power.getBatteryLevel();
+    // Free the shared Ex_I2C peripheral; the next selectGrovePort() re-pins it.
+    groveBusInvalidate();
+    JsonArray ports = doc["ports"].to<JsonArray>();
+    for (int p = GROVE_B; p <= GROVE_C; ++p) {
+        const GrovePins& pins = PINS[p];
+        JsonObject o = ports.add<JsonObject>();
+        o["port"] = grovePortName((GrovePort)p);
+        o["yellow_sda_pin"] = pins.sda;
+        o["white_scl_pin"] = pins.scl;
+        o["has_i2c_units"] = s_isI2C[p];
+        if (s_isGpio[p]) {  // AM2302 data line: do not disturb it
+            o["skipped"] = "AM2302 (single-wire) on this port";
+            continue;
+        }
+        pinMode(pins.sda, INPUT);
+        pinMode(pins.scl, INPUT);
+        delay(2);
+        o["idle_yellow"] = digitalRead(pins.sda);
+        o["idle_white"] = digitalRead(pins.scl);
+        // Open-drain drive test, no internal pull-ups: pull each line LOW and
+        // read both pads back, then release it and read it again (HIGH only
+        // if something on the port pulls it up).
+        JsonObject drive = o["drive_test"].to<JsonObject>();
+        const int pinList[2] = { pins.sda, pins.scl };
+        const char* names[2] = { "yellow_low", "white_low" };
+        for (int i = 0; i < 2; ++i) {
+            const gpio_num_t g = (gpio_num_t)pinList[i];
+            gpio_set_direction(g, GPIO_MODE_INPUT_OUTPUT_OD);
+            gpio_set_pull_mode(g, GPIO_FLOATING);
+            gpio_set_level(g, 0);
+            delayMicroseconds(200);
+            JsonObject r = drive[names[i]].to<JsonObject>();
+            r["self"] = gpio_get_level(g);
+            r["other"] = digitalRead(pinList[1 - i]);
+            gpio_set_level(g, 1);
+            delayMicroseconds(500);
+            r["released"] = gpio_get_level(g);
+            pinMode(pinList[i], INPUT);
+        }
+        scanPort(pins.sda, pins.scl, o["acks"].to<JsonArray>());
+        scanPort(pins.scl, pins.sda, o["acks_swapped"].to<JsonArray>());
+    }
+}
+
+void logGroveDiag() {
+    JsonDocument doc;
+    groveDiag(doc);
+    Serial.printf("[GROVE] 5V out=%d VBUS=%dmV bat=%dmV\n", (int)(doc["ext_5v_output"] | false),
+                  (int)(doc["vbus_mv"] | 0), (int)(doc["battery_mv"] | 0));
+    for (JsonObject o : doc["ports"].as<JsonArray>()) {
+        String acks, swapped;
+        for (int a : o["acks"].as<JsonArray>()) acks += String(" 0x") + String(a, HEX);
+        for (int a : o["acks_swapped"].as<JsonArray>()) swapped += String(" 0x") + String(a, HEX);
+        if (o["skipped"].is<const char*>()) {
+            Serial.printf("[GROVE] %s: %s\n", o["port"].as<const char*>(), o["skipped"].as<const char*>());
+            continue;
+        }
+        JsonObject y = o["drive_test"]["yellow_low"], w = o["drive_test"]["white_low"];
+        Serial.printf("[GROVE] %s idle yellow(G%d)=%d white(G%d)=%d | drive Y:%d/%d/%d W:%d/%d/%d "
+                      "(self/other/released) | ACK:%s | ACK swapped:%s\n",
+                      o["port"].as<const char*>(), (int)o["yellow_sda_pin"], (int)o["idle_yellow"],
+                      (int)o["white_scl_pin"], (int)o["idle_white"],
+                      (int)y["self"], (int)y["other"], (int)y["released"],
+                      (int)w["self"], (int)w["other"], (int)w["released"],
+                      acks.length() ? acks.c_str() : " none", swapped.length() ? swapped.c_str() : " none");
     }
 }

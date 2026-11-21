@@ -22,6 +22,7 @@
 #include "touch_service.h"
 #include "firmware_command.h"
 #include "booth_mode.h"
+#include "grove_bus.h"
 
 static WebServer httpServer(80);
 
@@ -846,6 +847,23 @@ static void handleLed() {
 }
 
 // ────────────────────────────────────────────
+// GET /grove/diag
+// → Grove ports B/C: idle levels, drive test, I2C scan (both pin orders), 5 V
+// ────────────────────────────────────────────
+static void handleGroveDiag() {
+    if (isCameraSessionActive()) {
+        server.send(409, "application/json", "{\"success\":false,\"error\":\"camera session active\"}");
+        return;
+    }
+    JsonDocument doc;
+    doc["success"] = true;
+    groveDiag(doc);
+    String body;
+    serializeJson(doc, body);
+    server.send(200, "application/json", body);
+}
+
+// ────────────────────────────────────────────
 // GET /units/events?since=<seq>
 // → Gestures and RFID/NFC cards (Grove units and built-in NFC), oldest first
 // ────────────────────────────────────────────
@@ -965,6 +983,7 @@ void initHttpServer() {
     httpServer.on("/env/debug",    HTTP_GET,  handleEnvDebug);
     httpServer.on("/led",          HTTP_POST, handleLed);
     httpServer.on("/units/events", HTTP_GET,  handleUnitEvents);
+    httpServer.on("/grove/diag",   HTTP_GET,  handleGroveDiag);
     httpServer.begin();
     Serial.println("[HTTP] Server started on port 80");
 }
@@ -993,6 +1012,7 @@ void executeFirmwareCommand(FirmwareCommand& command) {
         {"POST", "/face", handleFace},
         {"POST", "/led", handleLed},
         {"GET", "/units/events", handleUnitEvents},
+        {"GET", "/grove/diag", handleGroveDiag},
         {"POST", "/move", handleMove},
         {"POST", "/home", handleHome},
         {"POST", "/nod", handleNod},

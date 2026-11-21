@@ -304,7 +304,7 @@ bool initEnvService() {
     // 不能用 Arduino 的 Wire/Wire1：Wire 被 M5Unified 内部总线占着，
     // Wire1 跟摄像头的 SCCB 抢同一个 I2C 外设（实测报
     // "i2c driver install error" 后卡死）。Ex_I2C 是库自己管的，不打架。
-    // Try port A (red) first, then B (blue, G9/G8) and C (black, G17/G18).
+    // Try port A (red) first, then B (black, G9/G8) and C (blue, G17/G18).
     for (int p = 0; p < GROVE_PORT_COUNT && s_envPort == GROVE_NONE; ++p) {
         if (!selectGrovePort((GrovePort)p)) continue;
         delay(10);

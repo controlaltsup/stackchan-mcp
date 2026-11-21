@@ -16,7 +16,9 @@ static uint32_t s_lastSearchMs = 0;
 // A good reading stays valid this long, so an occasional failed read (common
 // with DHT sensors while WiFi is busy) does not turn into an error.
 static constexpr uint32_t DHT_STALE_MS = 30000;
-static constexpr uint32_t DHT_SEARCH_INTERVAL_MS = 5000;
+// A full search blocks for ~0.3 s per candidate pin; with an ENV III also
+// answering /env, do not repeat it on every request.
+static constexpr uint32_t DHT_SEARCH_INTERVAL_MS = 30000;
 
 bool initDhtService() {
 #if STACKCHAN_AM2302_ENABLED
@@ -32,6 +34,14 @@ bool initDhtService() {
 
 bool isDhtAvailable() {
     return s_dhtReady;
+}
+
+int dhtPin() {
+#if STACKCHAN_AM2302_ENABLED
+    return s_pin;
+#else
+    return -1;
+#endif
 }
 
 #if STACKCHAN_AM2302_ENABLED
@@ -64,10 +74,17 @@ static bool searchSensor(float& t, float& h) {
         if (tryPin(candidates[i], t, h)) {
             s_pin = candidates[i];
             markGrovePortGpio(grovePortForSignalPin(s_pin));
-            Serial.printf("[DHT] AM2302 found on GPIO %d\n", s_pin);
+            Serial.printf("[DHT] AM2302 found on GPIO %d (port %s)\n", s_pin,
+                          grovePortName(grovePortForSignalPin(s_pin)));
             return true;
         }
         pinMode(candidates[i], INPUT);
+    }
+    static bool loggedMiss = false;
+    if (!loggedMiss) {
+        loggedMiss = true;
+        Serial.printf("[DHT] No AM2302 on %d free pin(s); retrying every %lu s\n", n,
+                      (unsigned long)(DHT_SEARCH_INTERVAL_MS / 1000));
     }
     delete s_dht;
     s_dht = nullptr;

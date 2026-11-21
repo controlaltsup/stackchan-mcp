@@ -23,5 +23,7 @@ bool initDhtService();
 bool isDhtAvailable();
 // Returns false if the read failed (NAN in both values).
 bool readDht(float& temperature, float& humidity);
+// GPIO where the AM2302 was found, -1 while not found.
+int dhtPin();
 
 #endif

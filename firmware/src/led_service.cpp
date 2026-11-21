@@ -76,6 +76,15 @@ void startLedEventFlash() {
     startLedFlash(0, 80, 255, 1000, 300);  // blue, 1 s + 0.3 s fade
 }
 
+void getLedState(uint8_t rgb[3], bool& uniform, bool& effectActive, uint8_t effectRgb[3]) {
+    for (int i = 0; i < 3; ++i) {
+        rgb[i] = s_base[0][i];
+        effectRgb[i] = s_fx[i];
+    }
+    uniform = s_baseUniform;
+    effectActive = s_fxActive;
+}
+
 static uint8_t mix(uint8_t from, uint8_t to, uint32_t k, uint32_t n) {
     return (uint8_t)((from * (n - k) + to * k) / n);
 }

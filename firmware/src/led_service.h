@@ -18,5 +18,7 @@ void startLedEventFlash();
 void startLedFlash(uint8_t r, uint8_t g, uint8_t b, uint32_t holdMs, uint32_t fadeMs);
 // Call from loop() (steps the fade every ~30 ms).
 void updateLedEffect();
+// Status page: base colour (LED 0 when not uniform) and the running glow.
+void getLedState(uint8_t rgb[3], bool& uniform, bool& effectActive, uint8_t effectRgb[3]);
 
 #endif

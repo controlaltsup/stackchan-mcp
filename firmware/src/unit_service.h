@@ -3,7 +3,7 @@
 #include <Arduino.h>
 
 /**
- * Extra M5Stack I2C units on any Grove port (A red, B black, C blue; see
+ * Extra M5Stack I2C units on any Grove port (A red, B blue, C black on this robot; see
  * grove_bus.h), directly or through a Unit Hub, alongside an ENV III:
  *   - Unit Gesture (PAJ7620U2, 0x73): 9 hand gestures
  *   - Unit RFID2 (WS1850S, MFRC522-compatible, 0x28): card UIDs

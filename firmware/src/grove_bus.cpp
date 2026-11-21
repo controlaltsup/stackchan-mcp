@@ -88,9 +88,9 @@ int grovePortOtherPin(GrovePort port) {
 
 const char* grovePortName(GrovePort port) {
     switch (port) {
-        case GROVE_A: return "A (red)";
-        case GROVE_B: return "B (black)";
-        case GROVE_C: return "C (blue)";
+        case GROVE_A: return "A rojo (G2/G1)";
+        case GROVE_B: return "B azul (G9/G8)";
+        case GROVE_C: return "C negro (G17/G18)";
         default: return "none";
     }
 }
@@ -163,9 +163,20 @@ void groveDiag(JsonDocument& doc) {
     }
 }
 
+// Last diagnostic result (boot or rescan), served by /status.json.
+static JsonDocument s_diagCache;
+static uint32_t s_diagMs = 0;
+
+void groveDiagCached(JsonObject out) {
+    out.set(s_diagCache.as<JsonObjectConst>());
+    if (s_diagMs) out["age_ms"] = millis() - s_diagMs;
+}
+
 void logGroveDiag() {
-    JsonDocument doc;
+    JsonDocument& doc = s_diagCache;
+    doc.clear();
     groveDiag(doc);
+    s_diagMs = millis();
     Serial.printf("[GROVE] 5V out=%d VBUS=%dmV bat=%dmV\n", (int)(doc["ext_5v_output"] | false),
                   (int)(doc["vbus_mv"] | 0), (int)(doc["battery_mv"] | 0));
     for (JsonObject o : doc["ports"].as<JsonArray>()) {

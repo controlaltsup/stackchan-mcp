@@ -26,6 +26,26 @@ static SemaphoreHandle_t display_mutex    = nullptr;
 // once, then force the newest face state to be redrawn when the preview ends.
 static std::atomic<bool>     camera_preview_active{false};
 static std::atomic<uint32_t> camera_preview_until_ms{0};
+// Boot splash: the face (and overlays) stay off until the Wi-Fi phase is over.
+static std::atomic<bool>     boot_splash_active{true};
+static std::atomic<uint32_t> boot_splash_release_ms{0};  // 0 = not released yet
+
+static bool bootSplashHolding() {
+    if (!boot_splash_active.load()) return false;
+    const uint32_t release = boot_splash_release_ms.load();
+    if (release != 0 && (int32_t)(millis() - release) >= 0) {
+        boot_splash_active.store(false);
+        gif_changed = true;  // draw the current face from scratch
+        return false;
+    }
+    return true;
+}
+
+void endBootSplash(uint32_t delayMs) {
+    if (!boot_splash_active.load() || boot_splash_release_ms.load() != 0) return;
+    const uint32_t release = millis() + delayMs;
+    boot_splash_release_ms.store(release ? release : 1);
+}
 
 // ── Face tracking ──────────────────────────────────────────────────────────
 static WhaleFace currentFace = WHALE_CALM;
@@ -152,6 +172,10 @@ static void faceTask(void* param) {
     gif.begin(GIF_PALETTE_RGB565_LE);
 
     while (true) {
+        if (bootSplashHolding()) {  // Wi-Fi toast / portal own the screen
+            vTaskDelay(pdMS_TO_TICKS(50));
+            continue;
+        }
         if (camera_preview_active.load()) {
             const uint32_t deadline = camera_preview_until_ms.load();
             if (!previewDeadlineReached(millis(), deadline)) {
@@ -328,7 +352,7 @@ uint32_t getFaceCommandRevision() {
 }
 
 bool showTextOverlay(const char* title, const char* body, uint32_t durationMs) {
-    if (display_mutex == nullptr) {
+    if (display_mutex == nullptr || bootSplashHolding()) {
         return false;
     }
     camera_preview_until_ms.store(millis() + durationMs);
@@ -358,7 +382,7 @@ bool showTextOverlay(const char* title, const char* body, uint32_t durationMs) {
 }
 
 bool showCameraPreview(const uint8_t* jpegData, size_t jpegLen, uint32_t durationMs) {
-    if (jpegData == nullptr || jpegLen == 0 || display_mutex == nullptr) {
+    if (jpegData == nullptr || jpegLen == 0 || display_mutex == nullptr || bootSplashHolding()) {
         return false;
     }
 

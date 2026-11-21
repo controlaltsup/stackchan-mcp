@@ -32,6 +32,12 @@ bool showCameraPreview(const uint8_t* jpegData, size_t jpegLen,
 // redraw the face. Uses the same gate as the camera preview.
 bool showTextOverlay(const char* title, const char* body, uint32_t durationMs = 2500);
 
+// Boot: the face animation, overlays and camera previews stay off until
+// endBootSplash() is called (after the "WiFi OK!" toast); they start
+// delayMs later. The Wi-Fi portal never calls it (the portal owns the
+// screen until the restart).
+void endBootSplash(uint32_t delayMs);
+
 // True while a camera preview or text overlay is on screen.
 bool isFaceOverlayActive();
 

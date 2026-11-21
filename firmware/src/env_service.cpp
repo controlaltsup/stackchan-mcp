@@ -31,6 +31,8 @@ static bool    s_sht31Found   = false;
 static bool    s_qmpFound     = false;
 static uint8_t s_sht31Addr   = 0;
 static uint8_t s_qmpAddr     = 0;
+static float s_cacheT = NAN, s_cacheH = NAN, s_cacheP = NAN;  // last good readEnv()
+static uint32_t s_cacheMs = 0;
 static GrovePort s_envPort = GROVE_NONE;  // Grove port where the ENV III was found
 static bool    s_usingPortA  = false;   // true = 外部Port A (G1/G2), false = 内部总线
 
@@ -287,7 +289,7 @@ bool initEnvService() {
     //   a) 内部总线 (SDA=12 SCL=11) —— M5StackChan.begin() 已经初始化好
     //   b) 外部 Port A (G1/G2) —— Grove 红口或底部排针引出
     // 先扫内部，找不到就切到 Port A 再扫一遍。这样不管接哪边都能用。
-    Serial.println("[ENV] Scanning Port A (G1/G2) for environment sensors...");
+    Serial.println("[ENV] Scanning Grove ports A/B/C for environment sensors...");
 
     // 只扫 Port A (G1/G2)，用第二个 I2C 外设 Wire1。
     //
@@ -302,7 +304,7 @@ bool initEnvService() {
     // 不能用 Arduino 的 Wire/Wire1：Wire 被 M5Unified 内部总线占着，
     // Wire1 跟摄像头的 SCCB 抢同一个 I2C 外设（实测报
     // "i2c driver install error" 后卡死）。Ex_I2C 是库自己管的，不打架。
-    // Try the red port first, then black and blue (see grove_bus.h).
+    // Try port A (red) first, then B (blue, G9/G8) and C (black, G17/G18).
     for (int p = 0; p < GROVE_PORT_COUNT && s_envPort == GROVE_NONE; ++p) {
         if (!selectGrovePort((GrovePort)p)) continue;
         delay(10);
@@ -419,8 +421,26 @@ bool readEnv(float& temperature, float& humidity, float& pressure) {
     }
 
     // Succeed as long as we got at least something
-    return !isnan(temperature) || !isnan(humidity) || !isnan(pressure);
+    const bool ok = !isnan(temperature) || !isnan(humidity) || !isnan(pressure);
+    if (ok) {
+        s_cacheT = temperature;
+        s_cacheH = humidity;
+        s_cacheP = pressure;
+        s_cacheMs = millis();
+    }
+    return ok;
 }
+
+bool envLastReading(float& temperature, float& humidity, float& pressure, uint32_t& ageMs) {
+    if (s_cacheMs == 0) return false;
+    temperature = s_cacheT;
+    humidity = s_cacheH;
+    pressure = s_cacheP;
+    ageMs = millis() - s_cacheMs;
+    return true;
+}
+
+const char* envPortName() { return grovePortName(s_envPort); }
 
 // 最后一次读取失败的原因（诊断用；串口在启动后不可靠）
 const char* envLastError() { return s_lastError; }

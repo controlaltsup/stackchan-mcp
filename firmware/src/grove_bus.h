@@ -4,10 +4,14 @@
 #include <ArduinoJson.h>
 
 // The three Grove ports of the Stack-chan (pins from M5Unified's tables for
-// CoreS3 / StackChan; yellow wire = signal 1, white wire = signal 2):
+// CoreS3 / StackChan; yellow wire = signal 1, white wire = signal 2).
+// Socket colours as found on THIS robot (checked 2026-11-21 with an AM2302:
+// the blue socket answers on G9/G8, the black one is G17/G18). The M5Stack
+// docs table lists B as black and C as blue, which does not match this body.
 //   A red   : yellow G2 (SDA),  white G1 (SCL)
-//   B black : yellow G9 (SDA),  white G8 (SCL)
-//   C blue  : yellow G17 (SDA), white G18 (SCL)
+//   B blue  : yellow G9 (SDA),  white G8 (SCL)
+//   C black : yellow G17 (SDA), white G18 (SCL)
+// grovePortName() includes the GPIOs, e.g. "B azul (G9/G8)".
 // I2C units can sit on any of them. They all share M5.Ex_I2C (the only free
 // I2C peripheral), which is re-pinned to the right port before each use.
 enum GrovePort : int8_t { GROVE_NONE = -1, GROVE_A = 0, GROVE_B = 1, GROVE_C = 2 };
@@ -39,6 +43,9 @@ const char* grovePortName(GrovePort port);
 // with both pin orders, 5 V / VBUS). Takes ~100 ms; call only from loop() or
 // setup(), never while the camera is active. GET /grove/diag and once at boot.
 void groveDiag(JsonDocument& doc);
+// Runs groveDiag(), logs it and keeps it for groveDiagCached() (boot and
+// the /status "Rescan Grove" button).
 void logGroveDiag();
+void groveDiagCached(JsonObject out);
 
 #endif

@@ -7,6 +7,8 @@
  * grove_bus.h), directly or through a Unit Hub, alongside an ENV III:
  *   - Unit Gesture (PAJ7620U2, 0x73): 9 hand gestures
  *   - Unit RFID2 (WS1850S, MFRC522-compatible, 0x28): card UIDs
+ * plus the built-in NFC reader in the Stack-chan body (ST25R3916, 0x50 on
+ * M5.In_I2C), which reports cards the same way as the RFID2.
  * Both are auto-detected at boot. Events go into a small in-memory inbox
  * that the host reads through GET /units/events?since=<seq>.
  *
@@ -28,6 +30,7 @@ void updateUnitService();
 
 bool isGestureUnitPresent();
 bool isRfidUnitPresent();
+bool isNfcReaderPresent();  // built-in ST25R3916
 const char* gestureUnitPortName();
 const char* rfidUnitPortName();
 

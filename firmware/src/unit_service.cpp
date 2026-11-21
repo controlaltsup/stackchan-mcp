@@ -8,6 +8,8 @@
 #include "mic_service.h"
 #include "playback_service.h"
 #include "face_service.h"
+#include <M5UnitUnified.h>
+#include <M5UnitUnifiedNFC.h>
 
 #define UNIT_I2C_FREQ (groveI2cFreq())  // 100 kHz on A, 50 kHz on B/C
 
@@ -393,6 +395,97 @@ static void pollRfid() {
     }
 }
 
+// ── Built-in NFC reader: ST25R3916 in the Stack-chan body ───────────────────
+// On the internal I2C bus (M5.In_I2C, G12 SDA / G11 SCL, address 0x50), shared
+// with the touch panel, the PY32 IO expander, INA226, IMU and camera SCCB.
+// Polled from loop() only (the same task as the other In_I2C users), never
+// while the camera is in use. Same events as the Unit RFID2.
+static m5::unit::UnitUnified s_nfcUnits;
+static m5::unit::UnitNFC s_nfcUnit{};
+static m5::nfc::NFCLayerA s_nfcA{ s_nfcUnit };
+static bool s_nfcPresent = false;
+static char s_nfcLastUid[24] = "";
+static uint8_t s_nfcMissedPolls = 0;
+static uint32_t s_lastNfcPollMs = 0;
+static constexpr uint32_t NFC_FIELD_GUARD_MS = 5;  // card power-up after field on
+static constexpr uint32_t NFC_SLOW_POLL_MS = 20;
+
+static bool initNfc() {
+    if (!s_nfcUnits.add(s_nfcUnit, M5.In_I2C) || !s_nfcUnits.begin()) return false;
+    s_nfcUnit.disableField();  // only on during a poll
+    return true;
+}
+
+// First NDEF record of an NFC Forum tag as text (Text record text or URI).
+static void readNfcNdefText(m5::nfc::a::PICC& picc, char* out, size_t outLen) {
+    out[0] = '\0';
+    // identify() refines the SAK-based type and halts the card; wake and
+    // select it again before reading.
+    if (!s_nfcA.identify(picc) || !picc.supportsNDEF() || !s_nfcA.reactivate(picc)) return;
+    bool valid = false;
+    if (!s_nfcA.ndefIsValidFormat(valid) || !valid) return;
+    m5::nfc::ndef::TLV msg{};
+    if (!s_nfcA.ndefRead(msg) || !msg.isMessageTLV() || msg.records().empty()) return;
+    const auto& r = msg.records().front();
+    if (r.tnf() != m5::nfc::ndef::TNF::Wellknown) return;
+    const std::string text = r.payloadAsString();
+    snprintf(out, outLen, "%s", text.c_str());
+    // If the text was cut, drop a trailing partial UTF-8 character.
+    const size_t len = strlen(out);
+    size_t cut = len;
+    while (cut > 0 && ((uint8_t)out[cut - 1] & 0xC0) == 0x80) --cut;
+    if (cut > 0 && ((uint8_t)out[cut - 1] & 0x80)) {
+        const uint8_t lead = (uint8_t)out[cut - 1];
+        const size_t need = (lead & 0xE0) == 0xC0 ? 2 : (lead & 0xF0) == 0xE0 ? 3 : (lead & 0xF8) == 0xF0 ? 4 : 1;
+        if (len - (cut - 1) < need) out[cut - 1] = '\0';
+    }
+    for (char* c = out; *c; ++c) {
+        if ((uint8_t)*c < 0x20 || *c == 0x7F) *c = ' ';
+    }
+}
+
+static void pollNfc() {
+    const uint32_t start = millis();
+    s_nfcUnits.update();
+    bool found = false;
+    char uid[24] = "";
+    char text[48] = "";
+    if (s_nfcUnit.enableField()) {
+        delay(NFC_FIELD_GUARD_MS);
+        // WUPA also wakes a card that the previous poll left in HALT.
+        uint16_t atqa = 0;
+        m5::nfc::a::PICC picc{};
+        if (s_nfcA.wakeup(atqa) && s_nfcA.select(picc) && picc.size > 0 && picc.size <= 7) {
+            found = true;
+            size_t pos = 0;
+            for (uint8_t i = 0; i < picc.size && pos + 3 < sizeof(uid); ++i) {
+                pos += snprintf(uid + pos, sizeof(uid) - pos, "%s%02X", i ? ":" : "", picc.uid[i]);
+            }
+            // Same card still on the reader: skip the slow NDEF reads.
+            if (strcmp(uid, s_nfcLastUid) != 0) readNfcNdefText(picc, text, sizeof(text));
+            s_nfcA.deactivate();
+        }
+        s_nfcUnit.disableField();
+    }
+    if (found) {
+        s_nfcMissedPolls = 0;
+        if (strcmp(uid, s_nfcLastUid) != 0) {
+            strncpy(s_nfcLastUid, uid, sizeof(s_nfcLastUid) - 1);
+            s_nfcLastUid[sizeof(s_nfcLastUid) - 1] = '\0';
+            pushEvent("card", uid, text);
+            showTextOverlay("Tarjeta", text[0] ? text : uid, 2500);
+        }
+    } else if (s_nfcLastUid[0] && ++s_nfcMissedPolls >= 3) {
+        // Card gone for ~1 s: the same card counts again next time.
+        s_nfcLastUid[0] = '\0';
+        s_nfcMissedPolls = 0;
+    }
+    const uint32_t took = millis() - start;
+    if (took > NFC_SLOW_POLL_MS) {
+        Serial.printf("[UNIT] WARN: NFC poll took %lu ms%s\n", (unsigned long)took, text[0] ? " (with NDEF read)" : "");
+    }
+}
+
 // ── Public API ──────────────────────────────────────────────────────────────
 // Look for a unit on each Grove port in turn (red, black, blue).
 static constexpr uint32_t UNIT_RESCAN_MS = 10000;
@@ -419,8 +512,10 @@ bool initUnitService() {
     if (s_rfidPresent) Serial.printf("[UNIT] RFID2 on port %s\n", grovePortName(s_rfidPort));
     if (!s_gesturePresent) Serial.println("[UNIT] No Unit Gesture on ports A/B/C (will keep looking)");
     if (!s_rfidPresent) Serial.println("[UNIT] No Unit RFID2 on ports A/B/C (will keep looking)");
+    s_nfcPresent = initNfc();
+    Serial.println(s_nfcPresent ? "[UNIT] Built-in NFC (ST25R3916) ready" : "[UNIT] No built-in NFC reader");
     s_lastRescanMs = millis();
-    return s_gesturePresent || s_rfidPresent;
+    return s_gesturePresent || s_rfidPresent || s_nfcPresent;
 }
 
 const char* gestureUnitPortName() { return grovePortName(s_gesturePort); }
@@ -428,6 +523,7 @@ const char* rfidUnitPortName() { return grovePortName(s_rfidPort); }
 
 bool isGestureUnitPresent() { return s_gesturePresent; }
 bool isRfidUnitPresent() { return s_rfidPresent; }
+bool isNfcReaderPresent() { return s_nfcPresent; }
 
 // Units plugged in after boot: look for the missing ones every few seconds.
 
@@ -467,5 +563,9 @@ void updateUnitService() {
     if (s_rfidPresent && now - s_lastRfidPollMs >= 300) {
         s_lastRfidPollMs = now;
         if (selectGrovePort(s_rfidPort)) pollRfid();
+    }
+    if (s_nfcPresent && now - s_lastNfcPollMs >= 300) {
+        s_lastNfcPollMs = now;
+        pollNfc();
     }
 }

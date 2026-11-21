@@ -847,7 +847,7 @@ static void handleLed() {
 
 // ────────────────────────────────────────────
 // GET /units/events?since=<seq>
-// → Gestures and RFID cards seen on Port A, oldest first
+// → Gestures and RFID/NFC cards (Grove units and built-in NFC), oldest first
 // ────────────────────────────────────────────
 static void handleUnitEvents() {
     uint32_t since = 0;
@@ -863,9 +863,16 @@ static void handleUnitEvents() {
     doc["last_seq"] = getLastUnitEventSeq();
     JsonObject units = doc["units"].to<JsonObject>();
     units["gesture"] = isGestureUnitPresent();
-    units["rfid"] = isRfidUnitPresent();
+    const bool rfid2 = isRfidUnitPresent();
+    const bool nfc = isNfcReaderPresent();
+    units["rfid"] = rfid2 || nfc;
+    units["nfc_present"] = nfc;
     units["gesture_port"] = gestureUnitPortName();
-    units["rfid_port"] = rfidUnitPortName();
+    if (rfid2 && nfc) {
+        units["rfid_port"] = String(rfidUnitPortName()) + " + internal NFC";
+    } else {
+        units["rfid_port"] = rfid2 ? rfidUnitPortName() : (nfc ? "internal NFC" : "none");
+    }
     JsonArray list = doc["events"].to<JsonArray>();
     for (size_t i = 0; i < n; ++i) {
         JsonObject e = list.add<JsonObject>();

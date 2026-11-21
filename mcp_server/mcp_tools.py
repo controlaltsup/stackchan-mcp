@@ -700,62 +700,101 @@ def register_tools(mcp, client: Any, config: StackchanConfig, image_cls):
             return None
         return data if isinstance(data, dict) else None
 
-    @mcp.tool()
-    def stackchan_sd_list(directory: str = "/") -> str:
-        """List the files on Stack-chan's microSD card (folder or root). Only the
-        voice-command firmware has SD support; the normal firmware answers that it is
-        not available."""
-        audit_tool_call("stackchan_sd_list", directory=directory)
+    _SD_OLD_FIRMWARE = "⚠️ The robot's firmware has no SD card support yet (update the firmware)"
+
+    def _sd_call(call, ok_text):
+        """Run one SD request; ok_text(data) formats a successful JSON answer."""
         try:
-            resp = client.sd_list(directory)
+            resp = call()
             data = _json_or_none(resp)
-            if resp.status_code == 404 and not (data and "error" in data):
-                return "⚠️ SD card listing is only available in the voice-command firmware (firmware/sr)"
+            old_route = data and data.get("error") == "unsupported outbound route"
+            if resp.status_code == 404 and (old_route or not (data and "error" in data)):
+                return _SD_OLD_FIRMWARE
             if data is None:
                 return f"❌ Unexpected answer from the robot (HTTP {resp.status_code})"
             if not data.get("success"):
-                return f"❌ {data.get('error', 'SD listing failed')}"
-            files = data.get("files", [])
-            if not files:
-                return f"📂 {data.get('dir', directory)}: (empty)"
-            lines = [f"📂 {data.get('dir', directory)}"]
-            for entry in files:
-                if entry.get("dir"):
-                    lines.append(f"  📁 {entry.get('name')}/")
-                else:
-                    lines.append(f"  📄 {entry.get('name')} ({int(entry.get('size', 0)) // 1024} KB)")
-            return "\n".join(lines)
+                return f"❌ {data.get('error', 'SD request failed')}"
+            return ok_text(data)
         except requests.HTTPError as exc:
             if exc.response is not None and exc.response.status_code == 404:
-                return "⚠️ SD card listing is not available (normal firmware, or not supported via relay)"
+                return "⚠️ Not available (old firmware, or not supported via relay)"
             return format_device_request_error(exc)
         except requests.RequestException as exc:
             return format_device_request_error(exc)
         except Exception as exc:
             return f"❌ Error: {exc}"
 
+    def _format_sd_list(data, directory):
+        files = data.get("files", [])
+        if not files:
+            return f"📂 {data.get('dir', directory)}: (empty)"
+        lines = [f"📂 {data.get('dir', directory)}"]
+        for entry in files:
+            if entry.get("dir"):
+                lines.append(f"  📁 {entry.get('name')}/")
+            else:
+                lines.append(f"  📄 {entry.get('name')} ({int(entry.get('size', 0)) // 1024} KB)")
+        return "\n".join(lines)
+
+    def _format_music(data):
+        if data.get("kind") == "wav":
+            return f"🔊 Playing {data.get('path')}"
+        if not data.get("playing"):
+            return f"⏹️ Music stopped (volume {data.get('volume', '?')}/255)"
+        count = data.get("playlist_size", 0)
+        index = int(data.get("index", -1)) + 1
+        position = f" ({index}/{count})" if count and count > 1 else ""
+        return f"🎵 Playing {data.get('path')}{position}, volume {data.get('volume', '?')}/255"
+
+    @mcp.tool()
+    def stackchan_sd_list(directory: str = "/") -> str:
+        """List the files on Stack-chan's microSD card (one folder, default the root).
+        Photos taken by voice are in /photos, voice recordings in /recordings,
+        music in / and /music."""
+        audit_tool_call("stackchan_sd_list", directory=directory)
+        return _sd_call(lambda: client.sd_list(directory), lambda data: _format_sd_list(data, directory))
+
     @mcp.tool()
     def stackchan_sd_show() -> str:
         """Show the SD card contents on Stack-chan's screen for 10 seconds (folders with
-        file counts, root files, free space). A tap on the head closes it. Only in the
-        voice-command firmware."""
+        file counts, root files, free space). A tap on the head closes it."""
         audit_tool_call("stackchan_sd_show")
-        try:
-            resp = client.sd_show()
-            data = _json_or_none(resp)
-            if resp.status_code == 404 and not (data and "error" in data):
-                return "⚠️ Showing the SD card is only available in the voice-command firmware (firmware/sr)"
-            if data is None:
-                return f"❌ Unexpected answer from the robot (HTTP {resp.status_code})"
-            return "📺 SD card list shown on screen (10 s)" if data.get("success") else f"❌ {data.get('error', 'failed')}"
-        except requests.HTTPError as exc:
-            if exc.response is not None and exc.response.status_code == 404:
-                return "⚠️ Showing the SD card is not available (normal firmware, or not supported via relay)"
-            return format_device_request_error(exc)
-        except requests.RequestException as exc:
-            return format_device_request_error(exc)
-        except Exception as exc:
-            return f"❌ Error: {exc}"
+        return _sd_call(client.sd_show, lambda data: "📺 SD card list shown on screen (10 s)")
+
+    @mcp.tool()
+    def stackchan_sd_play(path: str = "") -> str:
+        """Play audio from Stack-chan's microSD card on its speaker.
+        path: an .mp3 file (e.g. "/music/song.mp3"), a .wav recording (PCM 16-bit,
+        max 2 MB, e.g. "/recordings/REC_0001.wav"), or a folder ending in "/" to play
+        all its .mp3 files (e.g. "/music/"). Empty: every .mp3 in / and /music.
+        While music plays the microphone is off; Claude's own speech stops the music.
+        Use stackchan_sd_list to find files and stackchan_sd_stop to stop."""
+        audit_tool_call("stackchan_sd_play", path=path)
+        return _sd_call(lambda: client.sd_play(path), _format_music)
+
+    @mcp.tool()
+    def stackchan_sd_stop() -> str:
+        """Stop the music playing from Stack-chan's microSD card."""
+        audit_tool_call("stackchan_sd_stop")
+        return _sd_call(client.sd_stop, lambda data: "⏹️ Music stopped")
+
+    @mcp.tool()
+    def stackchan_sd_next() -> str:
+        """Skip to the next .mp3 of the current SD playlist (starts the playlist if
+        nothing is playing)."""
+        audit_tool_call("stackchan_sd_next")
+        return _sd_call(client.sd_next, _format_music)
+
+    @mcp.tool()
+    def stackchan_sd_volume(volume: int = -1, step: int = 0) -> str:
+        """Set the SD music volume: volume 0-255, or step +1 / -1 (one step louder or
+        quieter). Give one of the two."""
+        audit_tool_call("stackchan_sd_volume", volume=volume, step=step)
+        if 0 <= volume <= 255:
+            return _sd_call(lambda: client.sd_volume(volume=volume), _format_music)
+        if step in (1, -1):
+            return _sd_call(lambda: client.sd_volume(step=step), _format_music)
+        return "❌ Give volume (0-255) or step (1 or -1)"
 
     @mcp.tool()
     def stackchan_sense() -> str:

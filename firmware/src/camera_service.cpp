@@ -1,5 +1,5 @@
 #include "camera_service.h"
-#include "music_player.h"  // SR_MUSIC_BUSY() (false in the normal build)
+#include "music_player.h"
 #include "grove_bus.h"
 #include "pcm_stream_service.h"
 #include "playback_service.h"
@@ -138,10 +138,8 @@ static bool releaseCameraBus() {
 }
 
 static bool audioPlaybackOwnsRuntime() {
-#if STACKCHAN_SR_ENABLED
     musicYieldSpeaker(2000);  // voice/camera win over SD music; still playing -> busy
-#endif
-    return isPlaybackActive() || isPcmStreamActive() || M5.Speaker.isPlaying() || SR_MUSIC_BUSY();
+    return isPlaybackActive() || isPcmStreamActive() || M5.Speaker.isPlaying() || isMusicPlaying();
 }
 
 bool startCameraSession(uint32_t idleTimeoutMs) {

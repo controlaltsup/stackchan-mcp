@@ -115,20 +115,35 @@ pitch 10..80°).
   Mounted lazily (`SPI.begin(36,35,37,4); SD.begin(4, SPI, 25 MHz)` as in
   M5Stack's CoreS3 example); every SD access holds the face display lock.
   No card: everything else keeps working.
-- MP3: libhelix (bundled with arduino-esp32 3.x), streamed from SD in 4 KB
-  reads, downmixed to mono, resampled to 24 kHz, queued gaplessly into
+- MP3: libhelix (bundled with arduino-esp32 3.x; the normal build pulls
+  pschatzmann/arduino-libhelix v0.9.4 pinned by commit), streamed from SD in
+  4 KB reads, downmixed to mono, resampled to 24 kHz, queued gaplessly into
   `M5.Speaker` channel 2 in 0.5 s chunks. Any voice playback from Claude
-  (PCM, WAV, TCP/UDP stream) stops the music first.
+  (PCM, WAV, TCP/UDP stream) stops the music first. Music never starts while
+  the microphone is recording for Claude; while it plays the mic is off and
+  resumes when it stops. A tap on the head stops it.
+- WAV (e.g. `/recordings/REC_0001.wav`): PCM 16-bit, mono/stereo, 8-48 kHz,
+  at most 2 MB; read into PSRAM, resampled to 24 kHz mono and played through
+  the PCM voice path.
+- Since 2026-11-21 the SD card, music and WAV playback are in BOTH firmwares
+  (normal and voice). Only `/sr/status` and the voice commands are SR-only.
 
-## HTTP (SR build only)
+## HTTP
 
-- `GET /sr/status`: enabled, wake word, listening, last wake/command, PSRAM
-  used by ESP-SR, phrase list, music state.
-- `GET /sd/list?dir=/`, `POST /sd/play {"path":"/music/song.mp3"}` (no path:
-  play all), `POST /sd/stop`, `POST /sd/show` (SD listing on screen for
-  10 s; 503 without a card). MCP tools: `stackchan_sd_list`,
-  `stackchan_sd_show` (they say "only in the voice firmware" on the normal
-  build).
+- `GET /sr/status` (SR build only): enabled, wake word, listening, last
+  wake/command, PSRAM used by ESP-SR, phrase list, music state.
+- Both builds: `GET /sd/list?dir=/`, `GET /sd/status`,
+  `POST /sd/play {"path":"/music/song.mp3"}` (an `.mp3`, a `.wav`, a folder
+  ending in `/`, or no path: every .mp3 of `/` and `/music`),
+  `POST /sd/stop`, `POST /sd/next`, `POST /sd/volume {"volume":0-255}` or
+  `{"step":1|-1}`, `POST /sd/show` (SD listing on screen for 10 s; 503
+  without a card). Paths with `..`, backslashes or control characters are
+  rejected (400).
+- MCP tools: `stackchan_sd_list`, `stackchan_sd_show`, `stackchan_sd_play`,
+  `stackchan_sd_stop`, `stackchan_sd_next`, `stackchan_sd_volume` (older
+  firmware without these routes answers a plain 404, reported as "no SD
+  card support yet"). All `/sd/*` routes are on the outbound relay
+  allow-list.
 
 ## Sizes (build of 2026-11-21)
 

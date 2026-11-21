@@ -28,9 +28,9 @@
 #include "led_service.h"
 #include "outbound_service.h"
 #include "booth_mode.h"
+#include "music_player.h"
 #if STACKCHAN_SR_ENABLED
 #include "sr_service.h"
-#include "music_player.h"
 #endif
 
 void setup() {
@@ -146,8 +146,8 @@ void loop() {
     serviceMicrophoneResume();
 #if STACKCHAN_SR_ENABLED
     updateSrService();
-    updateMusic();
 #endif
+    updateMusic();
 
     delay(50);
 }

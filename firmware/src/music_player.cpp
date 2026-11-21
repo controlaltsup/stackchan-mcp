@@ -1,13 +1,17 @@
 #include "music_player.h"
 
-#if STACKCHAN_SR_ENABLED
 #include <M5Unified.h>
+#if __has_include(<mp3dec.h>)
 #include <mp3dec.h>  // libhelix (chmorgan__esp-libhelix-mp3, bundled with arduino-esp32 3.x)
+#else
+#include <libhelix-mp3/mp3dec.h>  // pschatzmann/arduino-libhelix (normal build, arduino-esp32 2.0.x)
+#endif
 #include "audio_gate.h"
 #include "camera_service.h"
 #include "config_loader.h"
 #include "face_service.h"
 #include "idle_face.h"
+#include "mic_service.h"
 #include "playback_service.h"
 #include "pcm_stream_service.h"
 #include "sd_service.h"
@@ -206,8 +210,13 @@ static size_t fillChunk(int16_t* out) {
 }
 
 static bool takeSpeaker() {
-    if (isPlaybackActive() || isPcmStreamActive() || isCameraSessionActive()) {
+    if (isPlaybackBusy() || isPcmStreamActive() || isCameraSessionActive()) {
         Serial.println("[MUSIC] Speaker busy (voice playback)");
+        return false;
+    }
+    // Never cut a recording for Claude short (touch / MCP listen).
+    if (isMicRecordingActive()) {
+        Serial.println("[MUSIC] Microphone is recording; not starting music");
         return false;
     }
     if (!audioGateEnter("music-start", 1000)) return false;
@@ -228,7 +237,10 @@ bool musicPlay(const String& path) {
         Serial.println("[MUSIC] Out of memory");
         return false;
     }
-    if (path.length()) {
+    if (path.length() && path.endsWith("/")) {
+        s_fileCount = sdFindMp3In(path, s_files, MAX_FILES);  // one folder
+        s_singleFile = false;
+    } else if (path.length()) {
         s_files[0] = path;
         s_fileCount = 1;
         s_singleFile = true;
@@ -265,9 +277,21 @@ bool musicNext() {
     return true;
 }
 
+// Internal RAM is scarce (WiFi, TLS, camera DMA): give the decode buffers
+// back whenever nothing plays. The 0.5 s chunks stay (PSRAM, reused).
+static void freeDecodeBuffers() {
+    if (s_decoder) MP3FreeDecoder(s_decoder);
+    s_decoder = nullptr;
+    free(s_in);
+    s_in = nullptr;
+    free(s_pcm);
+    s_pcm = nullptr;
+}
+
 void musicStop() {
     if (!s_playing) {
         closeFile();
+        freeDecodeBuffers();
         return;
     }
     M5.Speaker.stop(MUSIC_CHANNEL);
@@ -280,6 +304,7 @@ void musicStop() {
     // Cleared last: musicYieldSpeaker() waiters continue only once the
     // speaker is really free.
     s_playing = false;
+    freeDecodeBuffers();
     requestMicResume();
     Serial.println("[MUSIC] Stopped");
 }
@@ -289,10 +314,17 @@ void musicVolumeStep(int dir) {
     if (v < 16) v = 16;
     if (v > 255) v = 255;
     s_volume = (uint8_t)v;
-    M5.Speaker.setVolume(s_volume);
+    // Only while the music owns the speaker: otherwise this would change
+    // the volume Claude's voice plays at.
+    if (s_playing) M5.Speaker.setVolume(s_volume);
     char text[24];
     snprintf(text, sizeof(text), "%d%%", (int)s_volume * 100 / 255);
     showTextOverlay("Volume", text, 1200);
+}
+
+void musicSetVolume(uint8_t volume) {
+    s_volume = volume < 16 ? 16 : volume;
+    if (s_playing) M5.Speaker.setVolume(s_volume);
 }
 
 bool isMusicPlaying() {
@@ -335,6 +367,7 @@ void updateMusic() {
     if (!M5.Speaker.isRunning()) {
         s_playing = false;
         closeFile();
+        freeDecodeBuffers();
         return;
     }
     // Keep two chunks queued; the third buffer is the one being filled.
@@ -369,4 +402,105 @@ void updateMusic() {
     }
     if (s_playing && s_eof && !s_file && M5.Speaker.isPlaying(MUSIC_CHANNEL) == 0) musicStop();
 }
-#endif
+
+// ── WAV files (recordings) ──────────────────────────────────────────────────
+static uint16_t rd16(const uint8_t* p) { return (uint16_t)(p[0] | (p[1] << 8)); }
+static uint32_t rd32(const uint8_t* p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+bool sdPlayWav(const String& path, String& err) {
+    // startPcmPlayback() takes at most 2 MB (MAX_PCM_BYTES): ~43 s at 24 kHz.
+    static constexpr size_t MAX_OUT_BYTES = 2 * 1024 * 1024;
+    if (isPlaybackBusy() || isPcmStreamActive() || isCameraSessionActive() || isMicRecordingActive()) {
+        err = "speaker or microphone busy";
+        return false;
+    }
+    size_t len = 0;
+    uint8_t* file = sdReadFile(path, &len, WAV_MAX_BYTES);
+    if (!file) {
+        err = "cannot read the file (missing, empty, larger than 2 MB, or no SD card)";
+        return false;
+    }
+    // RIFF/WAVE: walk the chunks for "fmt " and "data".
+    uint16_t format = 0, channels = 0, bits = 0;
+    uint32_t rate = 0;
+    const uint8_t* data = nullptr;
+    size_t dataLen = 0;
+    if (len >= 12 && memcmp(file, "RIFF", 4) == 0 && memcmp(file + 8, "WAVE", 4) == 0) {
+        size_t pos = 12;
+        while (pos + 8 <= len) {
+            const uint32_t size = rd32(file + pos + 4);
+            const size_t body = pos + 8;
+            const size_t avail = len - body;
+            if (memcmp(file + pos, "fmt ", 4) == 0 && size >= 16 && avail >= 16) {
+                format = rd16(file + body);
+                channels = rd16(file + body + 2);
+                rate = rd32(file + body + 4);
+                bits = rd16(file + body + 14);
+            } else if (memcmp(file + pos, "data", 4) == 0) {
+                data = file + body;
+                dataLen = size < avail ? size : avail;  // tolerate a short last chunk
+                break;
+            }
+            if (size > avail) break;
+            pos = body + size + (size & 1);  // chunks are word aligned
+        }
+    }
+    if (!data || format != 1 || bits != 16 || channels < 1 || channels > 2 || rate < 8000 || rate > 48000) {
+        free(file);
+        err = "unsupported WAV (need PCM 16-bit, mono/stereo, 8-48 kHz)";
+        return false;
+    }
+    const size_t frames = dataLen / (2u * channels);
+    const uint64_t outFrames64 = (uint64_t)frames * OUT_RATE / rate;
+    if (frames < 2 || outFrames64 < 2 || outFrames64 * 2 > MAX_OUT_BYTES) {
+        free(file);
+        err = frames < 2 ? "WAV has no audio" : "WAV too long (max ~43 s once resampled to 24 kHz)";
+        return false;
+    }
+    const size_t outFrames = (size_t)outFrames64;
+    int16_t* out = (int16_t*)ps_malloc(outFrames * sizeof(int16_t));
+    if (!out) {
+        free(file);
+        err = "out of memory";
+        return false;
+    }
+    // data may be odd-aligned inside the file buffer: read bytes, not int16_t*.
+    auto sampleAt = [&](size_t f) -> int32_t {
+        const uint8_t* p = data + f * 2u * channels;
+        int32_t v = (int16_t)rd16(p);
+        if (channels == 2) v = (v + (int16_t)rd16(p + 2)) / 2;
+        return v;
+    };
+    // 16.16 fixed point (the S3 has no double FPU; this runs on loop()).
+    const uint32_t step = (uint32_t)(((uint64_t)rate << 16) / OUT_RATE);
+    uint64_t pos = 0;
+    for (size_t i = 0; i < outFrames; ++i, pos += step) {
+        size_t k = (size_t)(pos >> 16);
+        if (k >= frames) k = frames - 1;
+        const int32_t f = (int32_t)(pos & 0xFFFF);
+        const int32_t a = sampleAt(k);
+        const int32_t b = sampleAt(k + 1 < frames ? k + 1 : k);
+        out[i] = (int16_t)(a + (int32_t)(((int64_t)(b - a) * f) >> 16));
+        if ((i & 0x3FFF) == 0x3FFF) yield();
+    }
+    free(file);
+    musicStop();  // only now: a bad file never interrupts the music
+    const PcmPlaybackResult r = startPcmPlayback((uint8_t*)out, outFrames * sizeof(int16_t),
+                                                 String("sd-wav-") + String(millis()), true);
+    if (r != PCM_PLAYBACK_OK && r != PCM_PLAYBACK_QUEUED && r != PCM_PLAYBACK_SPEAKER_FAILED) {
+        free(out);  // not taken by playback
+        err = r == PCM_PLAYBACK_INVALID ? "WAV too long for the speaker buffer" : "speaker busy";
+        return false;
+    }
+    if (r == PCM_PLAYBACK_SPEAKER_FAILED) {
+        err = "speaker failed to start";
+        return false;
+    }
+    const String name = path.substring(path.lastIndexOf('/') + 1);
+    showTextOverlay("Play", name.c_str(), 1500);
+    Serial.printf("[MUSIC] WAV %s: %u Hz %u ch -> %u samples at 24 kHz\n", path.c_str(), (unsigned)rate,
+                  (unsigned)channels, (unsigned)outFrames);
+    return true;
+}

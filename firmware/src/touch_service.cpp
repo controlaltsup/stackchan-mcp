@@ -14,9 +14,7 @@
 #include "booth_mode.h"
 #include "idle_face.h"
 #include "led_service.h"
-#if STACKCHAN_SR_ENABLED
 #include "music_player.h"
-#endif
 
 namespace {
 
@@ -156,7 +154,6 @@ void updateTouchService() {
     }
     if (M5StackChan.TouchSensor.wasClicked() && !trajectory.suppressClick &&
         nowMs - lastSwipeMs > CLICK_AFTER_SWIPE_GUARD_MS) {
-#if STACKCHAN_SR_ENABLED
         // The mic is off while music plays, so "stop" cannot be heard: a tap
         // on the head stops the music instead.
         if (isMusicPlaying()) {
@@ -164,7 +161,9 @@ void updateTouchService() {
             recordEvent("music_stop", nowMs);
             return;
         }
+#if STACKCHAN_SR_ENABLED
         // A tap closes an on-screen list/message early (e.g. the SD listing).
+        // Voice build only: in the normal build a tap stays a "tap" event.
         if (isFaceOverlayActive()) {
             dismissOverlay();
             recordEvent("overlay_closed", nowMs);

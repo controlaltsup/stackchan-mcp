@@ -2,13 +2,12 @@
 #include <Arduino.h>
 
 // microSD card on the CoreS3 (CS G4; SPI shared with the LCD: SCK G36,
-// MOSI G37, MISO G35 = LCD D/C). Only built with STACKCHAN_SR_ENABLED.
+// MOSI G37, MISO G35 = LCD D/C). Built in both firmwares.
 //
 // Every function takes the display lock (face_service) for the duration of
 // its SD transfer, so the GIF face task never drives the bus at the same
 // time. The card is mounted lazily on first use and the firmware keeps
 // working without one.
-#if STACKCHAN_SR_ENABLED
 #include <ArduinoJson.h>
 #include <FS.h>
 
@@ -18,7 +17,8 @@ bool sdAvailable();  // mounts on first call (retries at most every 10 s)
 String sdNextName(const char* dir, const char* prefix, const char* ext);
 bool sdWriteFile(const String& path, const uint8_t* data, size_t len);
 bool sdWriteFile2(const String& path, const uint8_t* a, size_t aLen, const uint8_t* b, size_t bLen);
-// Reads a whole file into PSRAM (caller frees). nullptr on error.
+// Reads a whole file into PSRAM (caller frees), 32 KB per display-bus lock so
+// the face keeps drawing. nullptr on error.
 uint8_t* sdReadFile(const String& path, size_t* outLen, size_t maxLen);
 bool sdExists(const String& path);
 
@@ -29,10 +29,22 @@ bool sdExists(const String& path);
 // False (and "No SD card") without a card.
 bool sdSummary(String& out, size_t maxLines, size_t maxLineChars);
 
-// Lists files of dir (non-recursive) into arr: {name, size, dir}.
-bool sdList(const String& dir, JsonArray arr);
+// Lists files of dir (non-recursive) into arr: {name, size, dir}. False when
+// the folder does not exist, or (with *busy = true) the display bus stayed busy.
+bool sdList(const String& dir, JsonArray arr, bool* busy = nullptr);
 // Paths of the .mp3 files in the root and in /music, sorted (max maxCount).
 size_t sdFindMp3(String* out, size_t maxCount);
+// Paths of the .mp3 files of one folder (non-recursive), sorted.
+size_t sdFindMp3In(const String& dir, String* out, size_t maxCount);
+
+// Normalizes a path from a client: adds the leading "/", folds "//", and
+// rejects ".." components, backslashes, control characters and names longer than 200 bytes.
+// False when the path must not be used.
+bool sdCleanPath(String& path);
+
+// SD listing on screen for 10 s (tap closes it). sdSummary() finishes every
+// SD access before anything is drawn. False without a card or screen busy.
+bool sdShowOnScreen();
 
 // Streaming reads (music): open/read/close with the lock held per call.
 bool sdOpenRead(const String& path, File& file);
@@ -40,4 +52,3 @@ bool sdOpenRead(const String& path, File& file);
 int sdRead(File& file, uint8_t* buf, size_t len);
 bool sdSeek(File& file, uint32_t pos);
 void sdClose(File& file);
-#endif

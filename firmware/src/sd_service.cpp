@@ -1,6 +1,5 @@
 #include "sd_service.h"
 
-#if STACKCHAN_SR_ENABLED
 #include <M5Unified.h>
 #include <SD.h>
 #include <SPI.h>
@@ -74,6 +73,21 @@ static void markLost() {
     for (auto& c : s_nameCache) c = {};  // another card may come back
 }
 
+// After an open failed (display lock held): a missing path is fine, but a
+// card that no longer answers at its root was pulled out.
+static void checkLostLocked() {
+    File root = SD.open("/");
+    const bool alive = root && root.isDirectory();
+    if (root) root.close();
+    if (!alive) markLost();
+}
+
+// SD.open() wants folders without a trailing "/" (except the root).
+static String openPath(const String& dir) {
+    if (dir.length() > 1 && dir.endsWith("/")) return dir.substring(0, dir.length() - 1);
+    return dir;
+}
+
 String sdNextName(const char* dir, const char* prefix, const char* ext) {
     if (!sdAvailable()) return String();
     BusLock lock;
@@ -118,23 +132,24 @@ bool sdWriteFile(const String& path, const uint8_t* data, size_t len) {
 }
 
 uint8_t* sdReadFile(const String& path, size_t* outLen, size_t maxLen) {
+    static constexpr size_t CHUNK = 32 * 1024;
     *outLen = 0;
-    if (!sdAvailable()) return nullptr;
-    BusLock lock;
-    if (!lock.ok) return nullptr;
-    File f = SD.open(path, FILE_READ);
-    if (!f) return nullptr;
+    File f;
+    if (!sdOpenRead(path, f)) return nullptr;
     const size_t size = f.size();
-    if (size == 0 || size > maxLen) {
-        f.close();
-        return nullptr;
+    uint8_t* buf = (size > 0 && size <= maxLen) ? (uint8_t*)ps_malloc(size) : nullptr;
+    size_t got = 0;
+    while (buf && got < size) {
+        const size_t want = size - got < CHUNK ? size - got : CHUNK;
+        BusLock lock;  // one chunk per lock: the face task gets the bus in between
+        if (!lock.ok || !f || f.read(buf + got, want) != want) {
+            free(buf);
+            buf = nullptr;
+            break;
+        }
+        got += want;
     }
-    uint8_t* buf = (uint8_t*)ps_malloc(size);
-    if (buf && f.read(buf, size) != size) {
-        free(buf);
-        buf = nullptr;
-    }
-    f.close();
+    sdClose(f);
     if (buf) *outLen = size;
     return buf;
 }
@@ -142,7 +157,10 @@ uint8_t* sdReadFile(const String& path, size_t* outLen, size_t maxLen) {
 bool sdExists(const String& path) {
     if (!sdAvailable()) return false;
     BusLock lock;
-    return lock.ok && SD.exists(path);
+    if (!lock.ok) return false;
+    if (SD.exists(openPath(path))) return true;
+    checkLostLocked();
+    return false;
 }
 
 // Appends s as one line of at most maxCols screen columns (ASCII and
@@ -267,22 +285,48 @@ bool sdSummary(String& out, size_t maxLines, size_t maxLineChars) {
     return true;
 }
 
-bool sdList(const String& dir, JsonArray arr) {
+bool sdList(const String& dir, JsonArray arr, bool* busy) {
+    static constexpr int MAX_ENTRIES = 200;
+    static constexpr int ENTRIES_PER_LOCK = 16;  // face/music get the bus in between
+    if (busy) *busy = false;
     if (!sdAvailable()) return false;
-    BusLock lock;
-    if (!lock.ok) return false;
-    File root = SD.open(dir);
-    if (!root || !root.isDirectory()) return false;
-    int count = 0;
-    for (File f = root.openNextFile(); f && count < 200; f = root.openNextFile(), ++count) {
-        JsonObject o = arr.add<JsonObject>();
-        o["name"] = String(f.name());
-        o["dir"] = f.isDirectory();
-        if (!f.isDirectory()) o["size"] = (uint32_t)f.size();
-        f.close();
+    File root;
+    {
+        BusLock lock;
+        if (!lock.ok) {
+            if (busy) *busy = true;
+            return false;
+        }
+        root = SD.open(openPath(dir));
+        if (!root || !root.isDirectory()) {
+            if (root) root.close();
+            checkLostLocked();
+            return false;
+        }
     }
-    root.close();
-    return true;
+    int count = 0;
+    bool done = false;
+    while (!done && count < MAX_ENTRIES) {
+        BusLock lock;
+        if (!lock.ok) {
+            if (busy) *busy = true;
+            break;
+        }
+        for (int n = 0; n < ENTRIES_PER_LOCK && count < MAX_ENTRIES; ++n, ++count) {
+            File f = root.openNextFile();
+            if (!f) {
+                done = true;
+                break;
+            }
+            JsonObject o = arr.add<JsonObject>();
+            o["name"] = String(baseName(String(f.name())));
+            o["dir"] = f.isDirectory();
+            if (!f.isDirectory()) o["size"] = (uint32_t)f.size();
+            f.close();
+        }
+    }
+    sdClose(root);
+    return busy ? !*busy : true;
 }
 
 static bool isMp3(const char* name) {
@@ -290,28 +334,64 @@ static bool isMp3(const char* name) {
     return n > 4 && strcasecmp(name + n - 4, ".mp3") == 0 && name[0] != '.';
 }
 
+static size_t appendMp3In(const char* dir, String* out, size_t count, size_t maxCount) {
+    BusLock lock;
+    if (!lock.ok) return count;
+    File root = SD.open(openPath(String(dir)));
+    if (!root || !root.isDirectory()) {
+        if (root) root.close();
+        checkLostLocked();
+        return count;
+    }
+    // Names only (no per-entry open), so a big folder holds the bus briefly.
+    bool isDir = false;
+    for (String full = root.getNextFileName(&isDir); full.length() && count < maxCount;
+         full = root.getNextFileName(&isDir)) {
+        const char* name = baseName(full);
+        if (!isDir && isMp3(name)) {
+            String path = String(dir);
+            if (!path.endsWith("/")) path += "/";
+            path += name;
+            out[count++] = path;
+        }
+    }
+    root.close();
+    return count;
+}
+
 size_t sdFindMp3(String* out, size_t maxCount) {
     if (!sdAvailable()) return 0;
-    size_t count = 0;
-    const char* dirs[2] = { "/", "/music" };
-    for (const char* dir : dirs) {
-        BusLock lock;
-        if (!lock.ok) break;
-        File root = SD.open(dir);
-        if (!root || !root.isDirectory()) continue;
-        for (File f = root.openNextFile(); f && count < maxCount; f = root.openNextFile()) {
-            if (!f.isDirectory() && isMp3(f.name())) {
-                String path = String(dir);
-                if (!path.endsWith("/")) path += "/";
-                path += f.name();
-                out[count++] = path;
-            }
-            f.close();
-        }
-        root.close();
-    }
+    size_t count = appendMp3In("/", out, 0, maxCount);
+    count = appendMp3In("/music", out, count, maxCount);
     std::sort(out, out + count, [](const String& a, const String& b) { return a.compareTo(b) < 0; });
     return count;
+}
+
+size_t sdFindMp3In(const String& dir, String* out, size_t maxCount) {
+    if (!sdAvailable()) return 0;
+    const size_t count = appendMp3In(dir.c_str(), out, 0, maxCount);
+    std::sort(out, out + count, [](const String& a, const String& b) { return a.compareTo(b) < 0; });
+    return count;
+}
+
+bool sdCleanPath(String& path) {
+    if (path.length() > 200) return false;
+    for (size_t i = 0; i < path.length(); ++i) {
+        const uint8_t c = (uint8_t)path[i];
+        if (c < 0x20 || c == 0x7F || c == '\\') return false;
+    }
+    if (!path.startsWith("/")) path = "/" + path;
+    while (path.indexOf("//") >= 0) path.replace("//", "/");
+    // Reject any ".." component (also "/a/../b", "/..", "/a/..").
+    if (path == "/.." || path.startsWith("/../") || path.endsWith("/..") || path.indexOf("/../") >= 0) return false;
+    return true;
+}
+
+bool sdShowOnScreen() {
+    String text;
+    const bool ok = sdSummary(text, 6, 24);
+    const bool shown = showTextOverlay("SD card", text.c_str(), ok ? 10000 : 3000);
+    return ok && shown;
 }
 
 bool sdOpenRead(const String& path, File& file) {
@@ -319,6 +399,7 @@ bool sdOpenRead(const String& path, File& file) {
     BusLock lock;
     if (!lock.ok) return false;
     file = SD.open(path, FILE_READ);
+    if (!file) checkLostLocked();
     return (bool)file;
 }
 
@@ -338,4 +419,3 @@ void sdClose(File& file) {
     BusLock lock;
     if (file) file.close();
 }
-#endif

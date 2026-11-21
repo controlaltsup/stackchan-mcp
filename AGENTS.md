@@ -39,6 +39,8 @@ The firmware exposes a local HTTP API on port 80:
 - `POST /move`, `POST /home`, `POST /nod`, and `POST /shake` control servos.
 - `POST /face` and `GET /face` control or inspect the current expression.
 - `GET /snapshot` returns a 320x240 JPEG from the camera.
+- `GET /sd/list`, `GET /sd/status`, `POST /sd/play|stop|next|volume|show`
+  read the microSD card and play MP3/WAV files from it (both firmwares).
 
 Key services live in:
 

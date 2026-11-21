@@ -22,4 +22,6 @@ void serviceMicrophoneResume();
 void updateMicrophone();
 bool requestTouchRecording();
 const char* getMicStateName();
+// True while a recording for Claude is being captured or stored.
+bool isMicRecordingActive();
 MicRuntimeStatus getMicRuntimeStatus();

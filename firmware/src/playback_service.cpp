@@ -8,7 +8,7 @@
 #include "wav_parser.h"
 #include "audio_gate.h"
 #include "camera_service.h"
-#include "music_player.h"  // SR_MUSIC_BUSY() (false in the normal build)
+#include "music_player.h"
 #include "pcm_stream_service.h"
 #include "outbound_service.h"
 
@@ -218,10 +218,8 @@ static void releaseCurrentPlaybackBuffer() {
 }
 
 static bool prepareSpeakerPlayback() {
-#if STACKCHAN_SR_ENABLED
     // Voice from Claude (and other PCM/WAV) always wins over SD music.
     musicYieldSpeaker();
-#endif
     if (M5.Mic.isRunning()) {
         M5.Mic.end();
         vTaskDelay(pdMS_TO_TICKS(200));
@@ -463,12 +461,10 @@ PcmPlaybackResult startPcmPlayback(uint8_t* pcmData, size_t pcmSize, const Strin
         Serial.printf("[PCM] Invalid size: %u\n", (unsigned)pcmSize);
         return PCM_PLAYBACK_INVALID;
     }
-#if STACKCHAN_SR_ENABLED
     musicYieldSpeaker(2000);  // voice/camera win over SD music; still playing -> busy
-#endif
     if (
         s_isPlaying || isPcmStreamActive() || isCameraSessionActive()
-        || M5.Speaker.isPlaying() || SR_MUSIC_BUSY()
+        || M5.Speaker.isPlaying() || isMusicPlaying()
     ) {
         if (s_playbackState.currentIsPcm && sessionId == s_playbackState.pcmSessionId &&
             origin == s_playbackState.pcmOrigin && generation == s_playbackState.pcmGeneration &&
@@ -585,10 +581,8 @@ PcmPlaybackResult stagePcmPlayback(uint8_t* pcmData, size_t pcmSize, const Strin
         Serial.printf("[PCM] Invalid staged size: %u\n", (unsigned)pcmSize);
         return PCM_PLAYBACK_INVALID;
     }
-#if STACKCHAN_SR_ENABLED
     musicYieldSpeaker(2000);  // voice/camera win over SD music; still playing -> busy
-#endif
-    if (s_isPlaying || isPcmStreamActive() || isCameraSessionActive() || M5.Speaker.isPlaying() || SR_MUSIC_BUSY() ||
+    if (s_isPlaying || isPcmStreamActive() || isCameraSessionActive() || M5.Speaker.isPlaying() || isMusicPlaying() ||
         s_downloadInFlight ||
         !s_audioQueue.empty() || !s_pcmQueue.empty() || (s_stagedPcmSize && s_stagedPcmOrigin != origin)) {
         Serial.printf("[PCM] Busy; refusing staged segment session=%s\n", sessionId.c_str());
@@ -836,6 +830,10 @@ void updatePlayback() {
 
 bool isPlaybackActive() {
     return s_isPlaying;
+}
+
+bool isPlaybackBusy() {
+    return s_isPlaying || hasPendingPlaybackWork() || s_stagedPcmData != nullptr;
 }
 
 bool shouldResumeMic() {

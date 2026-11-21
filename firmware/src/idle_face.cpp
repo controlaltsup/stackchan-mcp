@@ -1,5 +1,5 @@
 #include "idle_face.h"
-#include "music_player.h"  // SR_MUSIC_BUSY() (false in the normal build)
+#include "music_player.h"  // isMusicPlaying()
 #include <string.h>
 #include "face_service.h"
 #include "playback_service.h"
@@ -112,7 +112,7 @@ void updateIdleFace() {
     }
 
     const bool busy = isPlaybackActive() || isPcmStreamActive() ||
-                      isCameraSessionActive() || s_busyPulse || SR_MUSIC_BUSY();
+                      isCameraSessionActive() || s_busyPulse || isMusicPlaying();
 
     updateIdleWander(now, busy);
 

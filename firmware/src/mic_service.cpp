@@ -14,9 +14,9 @@
 #include "booth_mode.h"
 #include "servo_service.h"
 #include "motion_service.h"
+#include "music_player.h"
 #if STACKCHAN_SR_ENABLED
 #include "sr_service.h"
-#include "music_player.h"
 #endif
 
 // Our own servo whine and a shaken body sound like speech to the RMS trigger.
@@ -100,6 +100,10 @@ const char* getMicStateName() {
         case MIC_SENDING: return "sending";
         default: return "unknown";
     }
+}
+
+bool isMicRecordingActive() {
+    return mic_state == MIC_RECORDING || mic_state == MIC_SENDING;
 }
 
 MicRuntimeStatus getMicRuntimeStatus() {
@@ -331,9 +335,7 @@ void serviceMicrophoneResume() {
         return;
     }
     if (capture_stop_pending && !suspendMicrophoneCapture()) return;
-#if STACKCHAN_SR_ENABLED
-    if (isMusicPlaying()) return;  // the music player owns the I2S port
-#endif
+    if (isMusicPlaying()) return;  // the SD music player owns the I2S port
     if (!M5.Mic.isRunning()) requestMicResume();
     if (!shouldResumeMic()) return;
     if (M5.Mic.isRunning()) {

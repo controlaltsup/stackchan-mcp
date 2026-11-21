@@ -808,6 +808,7 @@ static void handleEnvDht() {
     doc["temperature"] = roundf(temperature * 10.0f) / 10.0f;
     doc["humidity"]    = roundf(humidity * 10.0f) / 10.0f;
     doc["pressure"]    = nullptr;
+    doc["am2302_pin"]  = dhtPin();
     JsonObject sensors = doc["sensors"].to<JsonObject>();
     sensors["am2302"]  = true;
     String body;
@@ -858,6 +859,11 @@ static void handleGroveDiag() {
     JsonDocument doc;
     doc["success"] = true;
     groveDiag(doc);
+    JsonObject am = doc["am2302"].to<JsonObject>();
+    am["search_enabled"] = isDhtAvailable();
+    am["found"] = dhtPin() >= 0;
+    am["pin"] = dhtPin();
+    am["port"] = grovePortName(grovePortForSignalPin(dhtPin()));
     String body;
     serializeJson(doc, body);
     server.send(200, "application/json", body);
@@ -938,6 +944,16 @@ static void handleEnv() {
     JsonObject sensors = doc["sensors"].to<JsonObject>();
     sensors["sht31"]   = isEnvAvailable() && !isnan(humidity);   // humidity only from SHT31
     sensors["qmp6988"] = isEnvAvailable() && !isnan(pressure);   // pressure only from QMP6988
+
+    // An AM2302 next to the ENV unit: reported as a second reading.
+    float amT = NAN, amH = NAN;
+    const bool am = isDhtAvailable() && readDht(amT, amH);
+    sensors["am2302"] = am;
+    if (am) {
+        doc["am2302_temperature"] = roundf(amT * 10.0f) / 10.0f;
+        doc["am2302_humidity"]    = roundf(amH * 10.0f) / 10.0f;
+        doc["am2302_pin"]         = dhtPin();
+    }
 
     String body;
     serializeJson(doc, body);

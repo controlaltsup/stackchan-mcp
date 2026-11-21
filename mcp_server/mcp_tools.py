@@ -695,7 +695,8 @@ def register_tools(mcp, client: Any, config: StackchanConfig, image_cls):
     @mcp.tool()
     def stackchan_sense() -> str:
         """Read environmental sensor data from the robot: temperature, humidity, and barometric
-        pressure (pressure only with an ENV III unit; an AM2302 gives temperature and humidity). Use this to understand the physical conditions around Stack-chan. A falling
+        pressure (pressure only with an ENV III unit; an AM2302 gives temperature and humidity,
+        shown as a second reading when both are connected). Use this to understand the physical conditions around Stack-chan. A falling
         barometric pressure reading often precedes weather changes and headaches — worth noting
         when someone reports feeling unwell. Values are returned only for sensors that report
         a valid reading; missing or NaN fields are silently omitted."""
@@ -726,6 +727,19 @@ def register_tools(mcp, client: Any, config: StackchanConfig, image_cls):
                         parts.append(f"🔽 {float(pressure):.1f} hPa")
                 except (TypeError, ValueError):
                     pass
+            # A second sensor (AM2302) next to an ENV III unit.
+            am_parts = []
+            for key, fmt in (("am2302_temperature", "🌡️ {:.1f}°C"), ("am2302_humidity", "💧 {:.1f}%")):
+                value = data.get(key)
+                try:
+                    if value is not None and value == value:
+                        am_parts.append(fmt.format(float(value)))
+                except (TypeError, ValueError):
+                    pass
+            if am_parts:
+                pin = data.get("am2302_pin")
+                label = f"AM2302 (GPIO {pin})" if pin is not None else "AM2302"
+                parts.append(f"| {label}: " + "  ".join(am_parts))
             if not parts:
                 return "⚠️ No sensor data available"
             return "  ".join(parts)

@@ -71,13 +71,20 @@ void setup() {
     const bool envFound = initEnvService();
     initUnitService();
     releaseUnusedGroveBus();
-    if (!envFound) {
 #if STACKCHAN_AM2302_ENABLED
-        initDhtService();
-#else
-        Serial.println("[WARN] Env sensor init failed - no temperature/humidity/pressure");
-#endif
+    // Always look for an AM2302 on the free Grove ports (it can sit next to an
+    // ENV III); search once now so the boot log shows where it is.
+    initDhtService();
+    {
+        float t = NAN, h = NAN;
+        readDht(t, h);
     }
+    (void)envFound;
+#else
+    if (!envFound) {
+        Serial.println("[WARN] Env sensor init failed - no temperature/humidity/pressure");
+    }
+#endif
     initMotionService();
 
     // ── WiFi 接続シーケンス ────────────────────────────────────────────────

@@ -14,6 +14,10 @@
 #include "booth_mode.h"
 #include "servo_service.h"
 #include "motion_service.h"
+#include "music_player.h"
+#if STACKCHAN_SR_ENABLED
+#include "sr_service.h"
+#endif
 
 // Our own servo whine and a shaken body sound like speech to the RMS trigger.
 static bool selfNoiseLikely() {
@@ -63,6 +67,16 @@ static constexpr uint32_t TOUCH_VOICE_START_TIMEOUT_MS = 4000;
 // プリトリガーリングバッファ
 static int16_t pre_trigger_buf[PRE_TRIGGER_BUFFER_SAMPLES];
 static int16_t capture_frame[MIC_FRAME_SAMPLES];
+#if STACKCHAN_SR_ENABLED
+// M5.Mic.record() fills buffers asynchronously with two in flight, so the
+// buffer handed in two calls ago is the one that is complete now. ESP-SR
+// needs that clean, gap-free stream (the normal build reads capture_frame
+// right away, which is fine for an RMS trigger).
+static constexpr int MIC_FRAME_BUFS = 3;
+static int16_t capture_ring[MIC_FRAME_BUFS][MIC_FRAME_SAMPLES];
+static int capture_ring_index = 0;
+static int capture_ring_skip = 0;  // frames to drop after a mic (re)start
+#endif
 static bool capture_stop_pending = false;
 static size_t  pre_buf_write = 0;
 static bool    pre_buf_full  = false;
@@ -86,6 +100,10 @@ const char* getMicStateName() {
         case MIC_SENDING: return "sending";
         default: return "unknown";
     }
+}
+
+bool isMicRecordingActive() {
+    return mic_state == MIC_RECORDING || mic_state == MIC_SENDING;
 }
 
 MicRuntimeStatus getMicRuntimeStatus() {
@@ -222,6 +240,13 @@ bool initMicrophone() {
     if (isBoothMode() || capture_stop_pending) return false;
     Serial.println("[MIC] Initializing microphone...");
 
+#if STACKCHAN_SR_ENABLED
+    // After a restart the ring holds abandoned/old buffers: start clean and
+    // drop the first two frames instead of feeding stale audio to ESP-SR.
+    memset(capture_ring, 0, sizeof(capture_ring));
+    capture_ring_index = 0;
+    capture_ring_skip = 2;
+#endif
     // プリトリガーバッファをリセット（初回 & 再開時共通）
     memset(pre_trigger_buf, 0, sizeof(pre_trigger_buf));
     pre_buf_write = 0;
@@ -310,6 +335,7 @@ void serviceMicrophoneResume() {
         return;
     }
     if (capture_stop_pending && !suspendMicrophoneCapture()) return;
+    if (isMusicPlaying()) return;  // the SD music player owns the I2S port
     if (!M5.Mic.isRunning()) requestMicResume();
     if (!shouldResumeMic()) return;
     if (M5.Mic.isRunning()) {
@@ -332,12 +358,27 @@ void updateMicrophone() {
     if (isPlaybackActive()) return;
 
     if (!audioGateEnter("mic-record", 0)) return;
+#if STACKCHAN_SR_ENABLED
+    bool recorded = M5.Mic.record(capture_ring[capture_ring_index], MIC_FRAME_SAMPLES, MIC_SAMPLE_RATE);
+#else
     bool recorded = M5.Mic.record(capture_frame, MIC_FRAME_SAMPLES, MIC_SAMPLE_RATE);
+#endif
     audioGateLeave("mic-record");
     if (!recorded) {
         record_failure_count++;
         return;
     }
+#if STACKCHAN_SR_ENABLED
+    capture_ring_index = (capture_ring_index + 1) % MIC_FRAME_BUFS;
+    // record(k) returned once the slot of call k-2 was free, so buffer k-2 is
+    // complete (k-1 is still recording). After the advance, index == k-2.
+    if (capture_ring_skip > 0) {
+        --capture_ring_skip;
+        return;  // stale frame right after a (re)start
+    }
+    memcpy(capture_frame, capture_ring[capture_ring_index], sizeof(capture_frame));
+    srFeedMic(capture_frame, MIC_FRAME_SAMPLES);
+#endif
     size_t got = MIC_FRAME_SAMPLES;
 
     float rms = calcRmsNorm(capture_frame, got);
@@ -362,6 +403,12 @@ void updateMicrophone() {
 
     switch (mic_state) {
         case MIC_IDLE:
+#if STACKCHAN_SR_ENABLED
+            // Voice commands build: no automatic RMS recording (it would
+            // record every command). Touch (long press) and the "send a
+            // message" voice command still start recordings for Claude.
+            break;
+#endif
             if (rms > MIC_TRIGGER_RMS && !selfNoiseLikely()) {
                 trigger_count++;
                 trigger_start_ms = now;

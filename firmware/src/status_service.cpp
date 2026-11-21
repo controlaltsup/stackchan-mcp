@@ -16,8 +16,8 @@
 #include "servo_service.h"
 #include "unit_service.h"
 #include "fw_version.h"
-#if STACKCHAN_SR_ENABLED
 #include "music_player.h"
+#if STACKCHAN_SR_ENABLED
 #include "sr_service.h"
 #endif
 
@@ -149,10 +149,12 @@ void buildStatusJson(JsonDocument& doc) {
         getSrStatus(sr);
         sr.remove("commands");
         doc["voice"] = sr;
+    }
+#endif
+    {
         const MusicStatus m = getMusicStatus();
         audio["music"] = m.playing ? m.path : String("off");
     }
-#endif
 
     JsonObject sensors = doc["sensors"].to<JsonObject>();
     JsonObject env = sensors["env3"].to<JsonObject>();

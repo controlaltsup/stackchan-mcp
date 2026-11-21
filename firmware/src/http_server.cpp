@@ -24,6 +24,11 @@
 #include "booth_mode.h"
 #include "grove_bus.h"
 #include "status_service.h"
+#include "sd_service.h"
+#include "music_player.h"
+#if STACKCHAN_SR_ENABLED
+#include "sr_service.h"
+#endif
 
 static WebServer httpServer(80);
 
@@ -848,6 +853,195 @@ static void handleLed() {
     server.send(200, "application/json", "{\"success\":true}");
 }
 
+#if STACKCHAN_SR_ENABLED
+// GET /sr/status (voice-command build only): wake word, last command,
+// counters, phrase list.
+static void handleSrStatus() {
+    JsonDocument doc;
+    doc["success"] = true;
+    getSrStatus(doc);
+    const MusicStatus music = getMusicStatus();
+    JsonObject m = doc["music"].to<JsonObject>();
+    m["playing"] = music.playing;
+    if (music.playing) m["path"] = music.path;
+    m["volume"] = music.volume;
+    String body;
+    serializeJson(doc, body);
+    server.send(200, "application/json", body);
+}
+#endif
+
+// ────────────────────────────────────────────
+// microSD card (both firmwares):
+// GET  /sd/list?dir=/        → files of one folder
+// POST /sd/show              → SD summary on screen for 10 s
+// GET  /sd/status            → music player state
+// POST /sd/play {"path"}     → .mp3 file, .wav file, or folder ending in "/"
+//                              (no path: every .mp3 of / and /music)
+// POST /sd/stop | /sd/next   → stop / next song
+// POST /sd/volume {"volume":0-255} or {"step":1|-1}
+// ────────────────────────────────────────────
+static void sendJsonError(int code, const char* error) {
+    JsonDocument doc;
+    doc["success"] = false;
+    doc["error"] = error;
+    String body;
+    serializeJson(doc, body);
+    server.send(code, "application/json", body);
+}
+
+// Empty body is fine (all fields optional).
+static bool readJsonBody(JsonDocument& req) {
+    if (!server.hasArg("plain") || server.arg("plain").isEmpty()) return true;
+    return deserializeJson(req, server.arg("plain")) == DeserializationError::Ok;
+}
+
+static void sendMusicStatus() {
+    const MusicStatus st = getMusicStatus();
+    JsonDocument doc;
+    doc["success"] = true;
+    doc["playing"] = st.playing;
+    if (st.playing) doc["path"] = st.path;
+    doc["playlist_size"] = st.count;
+    doc["index"] = st.index;
+    doc["volume"] = st.volume;
+    String body;
+    serializeJson(doc, body);
+    server.send(200, "application/json", body);
+}
+
+static void handleSdList() {
+    noteActivity(0);
+    String dir = server.hasArg("dir") ? server.arg("dir") : String("/");
+    if (!sdCleanPath(dir)) {
+        sendJsonError(400, "invalid path");
+        return;
+    }
+    if (!sdAvailable()) {
+        sendJsonError(503, "no SD card");
+        return;
+    }
+    JsonDocument doc;
+    JsonArray files = doc["files"].to<JsonArray>();
+    bool busy = false;
+    if (!sdList(dir, files, &busy)) {
+        if (busy) sendJsonError(503, "SD busy, try again");
+        else sendJsonError(404, "directory not found");
+        return;
+    }
+    doc["success"] = true;
+    doc["dir"] = dir;
+    String body;
+    serializeJson(doc, body);
+    server.send(200, "application/json", body);
+}
+
+static void handleSdShow() {
+    if (!sdShowOnScreen()) {
+        sendJsonError(503, sdAvailable() ? "screen busy" : "no SD card");
+        return;
+    }
+    server.send(200, "application/json", "{\"success\":true}");
+}
+
+static void handleSdStatus() {
+    sendMusicStatus();
+}
+
+static void handleSdPlay() {
+    noteActivity(0);
+    JsonDocument req;
+    if (!readJsonBody(req)) {
+        sendJsonError(400, "json parse error");
+        return;
+    }
+    String path = String(req["path"] | "");
+    path.trim();
+    if (path.length() && !sdCleanPath(path)) {
+        sendJsonError(400, "invalid path");
+        return;
+    }
+    if (path == "/") path = "";  // root: same as no path (root + /music)
+    String lower = path;
+    lower.toLowerCase();
+    const bool isFolder = path.endsWith("/");
+    const bool isWav = lower.endsWith(".wav");
+    if (path.length() && !isFolder && !isWav && !lower.endsWith(".mp3")) {
+        sendJsonError(400, "path must be an .mp3 or .wav file, or a folder ending in /");
+        return;
+    }
+    if (!sdAvailable()) {
+        sendJsonError(503, "no SD card");
+        return;
+    }
+    if (path.length() && !sdExists(isFolder ? path.substring(0, path.length() - 1) : path)) {
+        sendJsonError(404, "file or folder not found");
+        return;
+    }
+    if (isWav) {
+        String err;
+        if (!sdPlayWav(path, err)) {
+            sendJsonError(409, err.c_str());
+            return;
+        }
+        JsonDocument doc;
+        doc["success"] = true;
+        doc["path"] = path;
+        doc["kind"] = "wav";
+        String body;
+        serializeJson(doc, body);
+        server.send(200, "application/json", body);
+        return;
+    }
+    if (!musicPlay(path)) {
+        sendJsonError(409, "cannot play (no MP3 files there, speaker busy, or microphone recording)");
+        return;
+    }
+    sendMusicStatus();
+}
+
+static void handleSdStop() {
+    noteActivity(0);
+    musicStop();
+    server.send(200, "application/json", "{\"success\":true}");
+}
+
+static void handleSdNext() {
+    noteActivity(0);
+    if (!musicNext()) {
+        sendJsonError(409, "cannot play (no MP3 files, speaker busy, or microphone recording)");
+        return;
+    }
+    sendMusicStatus();
+}
+
+static void handleSdVolume() {
+    JsonDocument req;
+    if (!readJsonBody(req)) {
+        sendJsonError(400, "json parse error");
+        return;
+    }
+    if (req["volume"].is<int>()) {
+        const int v = req["volume"].as<int>();
+        if (v < 0 || v > 255) {
+            sendJsonError(400, "volume must be 0-255");
+            return;
+        }
+        musicSetVolume((uint8_t)v);
+    } else if (req["step"].is<int>()) {
+        const int step = req["step"].as<int>();
+        if (step != 1 && step != -1) {
+            sendJsonError(400, "step must be 1 or -1");
+            return;
+        }
+        musicVolumeStep(step);
+    } else {
+        sendJsonError(400, "give volume (0-255) or step (1/-1)");
+        return;
+    }
+    sendMusicStatus();
+}
+
 // ────────────────────────────────────────────
 // GET  /status                → HTML status page (polls /status.json every 2 s)
 // GET  /status.json           → cached values only (no sensor reads / scans)
@@ -1019,6 +1213,16 @@ void initHttpServer() {
     httpServer.on("/status",       HTTP_GET,  handleStatusPage);
     httpServer.on("/status.json",  HTTP_GET,  handleStatusJson);
     httpServer.on("/status/rescan-grove", HTTP_POST, handleGroveRescan);
+#if STACKCHAN_SR_ENABLED
+    httpServer.on("/sr/status",    HTTP_GET,  handleSrStatus);
+#endif
+    httpServer.on("/sd/list",      HTTP_GET,  handleSdList);
+    httpServer.on("/sd/status",    HTTP_GET,  handleSdStatus);
+    httpServer.on("/sd/play",      HTTP_POST, handleSdPlay);
+    httpServer.on("/sd/stop",      HTTP_POST, handleSdStop);
+    httpServer.on("/sd/next",      HTTP_POST, handleSdNext);
+    httpServer.on("/sd/volume",    HTTP_POST, handleSdVolume);
+    httpServer.on("/sd/show",      HTTP_POST, handleSdShow);
     httpServer.begin();
     Serial.println("[HTTP] Server started on port 80");
 }
@@ -1048,6 +1252,16 @@ void executeFirmwareCommand(FirmwareCommand& command) {
         {"POST", "/led", handleLed},
         {"GET", "/units/events", handleUnitEvents},
         {"GET", "/status.json", handleStatusJson},
+#if STACKCHAN_SR_ENABLED
+        {"GET", "/sr/status", handleSrStatus},
+#endif
+        {"GET", "/sd/list", handleSdList},
+        {"GET", "/sd/status", handleSdStatus},
+        {"POST", "/sd/play", handleSdPlay},
+        {"POST", "/sd/stop", handleSdStop},
+        {"POST", "/sd/next", handleSdNext},
+        {"POST", "/sd/volume", handleSdVolume},
+        {"POST", "/sd/show", handleSdShow},
         {"POST", "/move", handleMove},
         {"POST", "/home", handleHome},
         {"POST", "/nod", handleNod},

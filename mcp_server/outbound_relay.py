@@ -30,7 +30,9 @@ ALLOWED = {
     ("POST", "/mode"), ("POST", "/face"), ("POST", "/move"),
     ("POST", "/home"), ("POST", "/nod"), ("POST", "/shake"),
     ("POST", "/play/pcm"),
-    ("GET", "/sd/list"), ("POST", "/sd/show"),  # voice-command firmware only
+    ("GET", "/sd/list"), ("POST", "/sd/show"), ("GET", "/sd/status"),
+    ("POST", "/sd/play"), ("POST", "/sd/stop"), ("POST", "/sd/next"),
+    ("POST", "/sd/volume"),
 }
 
 

@@ -372,7 +372,7 @@ class StackchanClient:
         ).json()
 
     def sd_list(self, directory: str = "/"):
-        """GET /sd/list (voice-command firmware only); returns the raw response."""
+        """GET /sd/list (firmware with SD support); returns the raw response."""
         return self.request(
             "get",
             f"{self.base_url}/sd/list?dir={quote(directory, safe='/')}",
@@ -380,11 +380,49 @@ class StackchanClient:
         )
 
     def sd_show(self):
-        """POST /sd/show (voice-command firmware only); returns the raw response."""
+        """POST /sd/show (firmware with SD support); returns the raw response."""
         return self.request(
             "post",
             f"{self.base_url}/sd/show",
             json_body={},
+            timeout=self.config.http_command_timeout,
+        )
+
+    def sd_play(self, path: str = ""):
+        """POST /sd/play {"path"}: .mp3/.wav file or folder ending in "/"; raw response."""
+        return self.request(
+            "post",
+            f"{self.base_url}/sd/play",
+            json_body={"path": path} if path else {},
+            # A 2 MB WAV is read from SD and resampled before the answer.
+            timeout=max(self.config.http_command_timeout, 15.0),
+        )
+
+    def sd_stop(self):
+        """POST /sd/stop; returns the raw response."""
+        return self.request(
+            "post",
+            f"{self.base_url}/sd/stop",
+            json_body={},
+            timeout=self.config.http_command_timeout,
+        )
+
+    def sd_next(self):
+        """POST /sd/next; returns the raw response."""
+        return self.request(
+            "post",
+            f"{self.base_url}/sd/next",
+            json_body={},
+            timeout=self.config.http_command_timeout,
+        )
+
+    def sd_volume(self, volume: int | None = None, step: int | None = None):
+        """POST /sd/volume with {"volume": 0-255} or {"step": 1|-1}; raw response."""
+        body = {"volume": int(volume)} if volume is not None else {"step": int(step or 0)}
+        return self.request(
+            "post",
+            f"{self.base_url}/sd/volume",
+            json_body=body,
             timeout=self.config.http_command_timeout,
         )
 

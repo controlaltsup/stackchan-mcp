@@ -28,6 +28,10 @@
 #include "led_service.h"
 #include "outbound_service.h"
 #include "booth_mode.h"
+#include "music_player.h"
+#if STACKCHAN_SR_ENABLED
+#include "sr_service.h"
+#endif
 
 void setup() {
     Serial.begin(115200);
@@ -87,6 +91,10 @@ void setup() {
     }
 #endif
     initMotionService();
+#if STACKCHAN_SR_ENABLED
+    // Offline voice commands ("Hi ESP" + English commands); fed by the mic.
+    initSrService();
+#endif
 
     // Firmware banner (boot splash phase: the face is not drawing yet), then
     // the Wi-Fi toast, then the face 1 s later.
@@ -136,6 +144,10 @@ void loop() {
     updateMicrophone();
 
     serviceMicrophoneResume();
+#if STACKCHAN_SR_ENABLED
+    updateSrService();
+#endif
+    updateMusic();
 
     delay(50);
 }

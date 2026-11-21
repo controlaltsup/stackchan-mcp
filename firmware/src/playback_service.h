@@ -4,6 +4,8 @@
 void initPlayback();                 // setup()で呼ぶ
 void updatePlayback();
 bool isPlaybackActive();
+// Also true while voice is queued, staged between segments or downloading.
+bool isPlaybackBusy();
 bool shouldResumeMic();
 void clearMicResumeRequest();
 void requestMicResume();

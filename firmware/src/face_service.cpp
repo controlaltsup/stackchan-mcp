@@ -80,6 +80,16 @@ static void releaseDisplay() {
     }
 }
 
+bool lockDisplayBus(uint32_t timeoutMs) {
+    if (!takeDisplay(pdMS_TO_TICKS(timeoutMs))) return false;
+    M5.Display.waitDMA();  // the LCD transfer must be over before SPI is reused
+    return true;
+}
+
+void unlockDisplayBus() {
+    releaseDisplay();
+}
+
 static void GIFDraw(GIFDRAW* pDraw) {
     int srcW = pDraw->iWidth;
     int srcH = gif_src_height;

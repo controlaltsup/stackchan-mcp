@@ -12,6 +12,7 @@
 #include <Preferences.h>
 #include "wifi_manager.h"
 #include "config_loader.h"
+#include "face_service.h"
 
 #define WIFI_CONNECT_TIMEOUT_MS  15000   // 每个网络的超时（ms）
 #define WIFI_RECONNECT_INTERVAL_MS 5000  // serviceWiFi() 重连间隔
@@ -38,12 +39,18 @@ static bool tryConnect(const char* ssid, const char* password) {
                   ssid, WiFi.localIP().toString().c_str());
     // 连网成功toast：屏幕短暂显示SSID+IP（约3秒），随后被脸覆盖。
     // 出门/回国场景下让人一眼确认它上的是哪个网。
-    M5.Display.fillScreen(TFT_BLACK);
-    M5.Display.setTextColor(0x07E0);  // 绿色
-    M5.Display.setTextSize(2);
-    M5.Display.setCursor(10, 90);
-    M5.Display.printf("WiFi OK!\n\n  %s\n\n  %s", ssid, WiFi.localIP().toString().c_str());
-    delay(3000);
+    // The face task draws the GIF on the same SPI bus: drawing here without
+    // the display lock crashed the board (SPI mutex given by the wrong task).
+    // Holding the lock for the 3 s also keeps the toast from being overdrawn.
+    if (lockDisplayBus(2000)) {
+        M5.Display.fillScreen(TFT_BLACK);
+        M5.Display.setTextColor(0x07E0);  // 绿色
+        M5.Display.setTextSize(2);
+        M5.Display.setCursor(10, 90);
+        M5.Display.printf("WiFi OK!\n\n  %s\n\n  %s", ssid, WiFi.localIP().toString().c_str());
+        delay(3000);
+        unlockDisplayBus();
+    }
     return true;
 }
 

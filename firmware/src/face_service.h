@@ -31,6 +31,10 @@ bool showCameraPreview(const uint8_t* jpegData, size_t jpegLen,
 // Temporarily show a short message (title + body, UTF-8) over the face, then
 // redraw the face. Uses the same gate as the camera preview.
 bool showTextOverlay(const char* title, const char* body, uint32_t durationMs = 2500);
+// Boot only (before Wi-Fi): show title/body in the overlay style plus a
+// small footer line for durationMs, blocking. Stays on screen afterwards
+// until the Wi-Fi toast replaces it.
+void showBootBanner(const char* title, const char* body, const char* footer, uint32_t durationMs);
 
 // Boot: the face animation, overlays and camera previews stay off until
 // endBootSplash() is called (after the "WiFi OK!" toast); they start

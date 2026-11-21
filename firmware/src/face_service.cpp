@@ -344,6 +344,36 @@ uint32_t getFaceCommandRevision() {
     return faceCommandRevision;
 }
 
+// UTF-8 characters (not bytes), so "20.9°C 62%" counts as 10.
+static size_t utf8Chars(const char* s) {
+    size_t n = 0;
+    for (; s && *s; ++s) {
+        if (((uint8_t)*s & 0xC0) != 0x80) ++n;
+    }
+    return n;
+}
+
+// The one overlay style (NFC/RFID cards, gestures, Ambiente, voice, boot
+// banner): navy background, yellow title, white body; a short single-line
+// body is drawn twice as large. Caller holds the display lock.
+static void drawOverlay(const char* title, const char* body) {
+    M5.Display.fillScreen(TFT_NAVY);
+    M5.Display.setTextColor(TFT_WHITE, TFT_NAVY);
+    M5.Display.setTextWrap(true, false);
+    M5.Display.setFont(&fonts::efontJA_24);  // covers accents, ñ and °
+    M5.Display.setTextSize(1);
+    M5.Display.setTextDatum(textdatum_t::top_left);
+    M5.Display.setCursor(16, 20);
+    M5.Display.setTextColor(TFT_YELLOW, TFT_NAVY);
+    M5.Display.print(title ? title : "");
+    M5.Display.setTextColor(TFT_WHITE, TFT_NAVY);
+    const bool big = body && !strchr(body, '\n') && utf8Chars(body) <= 12;
+    M5.Display.setTextSize(big ? 2 : 1);
+    M5.Display.setCursor(16, 80);
+    M5.Display.print(body ? body : "");
+    M5.Display.setTextSize(1);
+}
+
 bool showTextOverlay(const char* title, const char* body, uint32_t durationMs) {
     if (display_mutex == nullptr || bootSplashHolding()) {
         return false;
@@ -355,23 +385,25 @@ bool showTextOverlay(const char* title, const char* body, uint32_t durationMs) {
         gif_changed = true;
         return false;
     }
-    M5.Display.fillScreen(TFT_NAVY);
-    M5.Display.setTextColor(TFT_WHITE, TFT_NAVY);
-    M5.Display.setTextWrap(true, false);
-    M5.Display.setFont(&fonts::efontJA_24);  // covers accents and ñ
-    M5.Display.setTextSize(1);
-    M5.Display.setTextDatum(textdatum_t::top_left);
-    M5.Display.setCursor(16, 20);
-    M5.Display.setTextColor(TFT_YELLOW, TFT_NAVY);
-    M5.Display.print(title ? title : "");
-    M5.Display.setTextColor(TFT_WHITE, TFT_NAVY);
-    M5.Display.setTextSize(body && strlen(body) <= 12 ? 2 : 1);
-    M5.Display.setCursor(16, 80);
-    M5.Display.print(body ? body : "");
-    M5.Display.setTextSize(1);
+    drawOverlay(title, body);
     M5.Display.setFont(&fonts::Font0);
     releaseDisplay();
     return true;
+}
+
+void showBootBanner(const char* title, const char* body, const char* footer, uint32_t durationMs) {
+    // Boot splash phase: the face task is not drawing yet; take the lock
+    // anyway so nothing else can draw meanwhile.
+    if (!takeDisplay(pdMS_TO_TICKS(1000))) return;
+    drawOverlay(title, body);
+    if (footer && *footer) {
+        M5.Display.setTextColor(TFT_LIGHTGREY, TFT_NAVY);
+        M5.Display.setCursor(16, 196);
+        M5.Display.print(footer);
+    }
+    M5.Display.setFont(&fonts::Font0);
+    delay(durationMs);
+    releaseDisplay();
 }
 
 bool showCameraPreview(const uint8_t* jpegData, size_t jpegLen, uint32_t durationMs) {

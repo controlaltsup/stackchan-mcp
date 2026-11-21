@@ -15,6 +15,7 @@
 #include "playback_service.h"
 #include "servo_service.h"
 #include "unit_service.h"
+#include "fw_version.h"
 #if STACKCHAN_SR_ENABLED
 #include "music_player.h"
 #include "sr_service.h"
@@ -63,6 +64,7 @@ static void hexColor(char* out, const uint8_t c[3]) {
 void buildStatusJson(JsonDocument& doc) {
     const uint32_t now = millis();
     JsonObject fw = doc["firmware"].to<JsonObject>();
+    fw["version"] = FW_VERSION;
     fw["built"] = __DATE__ " " __TIME__;
 #if STACKCHAN_SR_ENABLED
     fw["variant"] = "voice commands (ESP-SR, arduino-esp32 3.x)";
@@ -231,7 +233,7 @@ function card(t,rows){return `<section><h2>${t}</h2><table>${rows.filter(Boolean
 function render(d){
  const f=d.firmware,w=d.wifi,fa=d.face,s=d.servo,i=d.imu,p=d.power,l=d.led,a=d.audio,se=d.sensors,g=d.grove||{};
  let h='';
- h+=card('Firmware',[['Variant',esc(f.variant)],['Built',esc(f.built)],['Uptime',dur(f.uptime_s)],['Heap free',(f.heap_free/1024).toFixed(0)+' KB'],['PSRAM free',(f.psram_free/1048576).toFixed(2)+' MB']]);
+ h+=card('Firmware',[['Variant',esc(f.variant)],['Version',esc(f.version)],['Built',esc(f.built)],['Uptime',dur(f.uptime_s)],['Heap free',(f.heap_free/1024).toFixed(0)+' KB'],['PSRAM free',(f.psram_free/1048576).toFixed(2)+' MB']]);
  h+=card('Wi-Fi',[['Connected',yn(w.connected)],['SSID',esc(w.ssid)],['RSSI',esc(w.rssi)+' dBm'],['IP',esc(w.ip)]]);
  h+=card('Face',[['Face',esc(fa.name)],['State',esc(fa.state)],['Since activity',dur(fa.s_since_activity)],['Overlay',yn(fa.overlay)]]);
  h+=card('Servos',[['Ready',yn(s.ready)],['Yaw',s.ready?esc(s.yaw_deg)+'°'+(s.yaw_moving?' (moving)':''):'—'],['Pitch',s.ready?esc(s.pitch_deg)+'°'+(s.pitch_moving?' (moving)':''):'—'],['Last target',esc(s.target_yaw_deg)+'° / '+esc(s.target_pitch_deg)+'°'],['Gesture',esc(s.gesture)],['Last command',dur(s.last_command_age_s)+' ago'],['Limits','yaw '+esc(s.yaw_limits)+'°, pitch '+esc(s.pitch_limits)+'°']]);

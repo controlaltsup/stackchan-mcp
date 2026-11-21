@@ -24,6 +24,7 @@
 #include "camera_service.h"
 #include "env_overlay.h"
 #include "status_service.h"
+#include "fw_version.h"
 #include "led_service.h"
 #include "outbound_service.h"
 #include "booth_mode.h"
@@ -89,6 +90,14 @@ void setup() {
     }
 #endif
     initMotionService();
+
+    // Firmware banner (boot splash phase: the face is not drawing yet), then
+    // the Wi-Fi toast, then the face 1 s later.
+#if STACKCHAN_SR_ENABLED
+    showBootBanner("Firmware", "Voz (Hi ESP)", FW_VERSION, 2000);
+#else
+    showBootBanner("Firmware", "Normal", FW_VERSION, 2000);
+#endif
 
     // ── WiFi 接続シーケンス ────────────────────────────────────────────────
     // connectWiFi() が false を返したら全部失敗 → 配网 portal に入る

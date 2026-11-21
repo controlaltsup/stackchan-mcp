@@ -1,7 +1,7 @@
 #pragma once
 #include "config_loader.h"  // so config.h overrides take effect
 
-// Every STACKCHAN_ENV_OVERLAY_MS, show temperature and humidity for ~2.5 s
+// Every STACKCHAN_ENV_OVERLAY_MS, show temperature and humidity for 2 s
 // ("Ambiente": ENV III values, plus the AM2302 on a second line when both
 // exist). Skipped in deep sleep, during camera/preview/overlays, audio
 // playback, PCM streams, mic recording and right after servo moves; when

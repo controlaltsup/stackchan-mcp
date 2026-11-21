@@ -12,7 +12,7 @@
 #include "playback_service.h"
 #include "servo_service.h"
 
-static constexpr uint32_t OVERLAY_SHOW_MS = 2500;
+static constexpr uint32_t OVERLAY_SHOW_MS = 2000;  // same as card/gesture style, 2 s
 static constexpr uint32_t BLOCKED_RETRY_MS = 4000;
 static uint32_t s_nextMs = 0;
 
@@ -35,14 +35,14 @@ void updateEnvOverlay() {
     char body[96] = "";
     float t = NAN, h = NAN, p = NAN;
     if (isEnvAvailable() && readEnv(t, h, p) && !isnan(t)) {
-        if (!isnan(h)) snprintf(body, sizeof(body), "%.1f\xC2\xB0" "C  %.0f %%", t, h);
+        if (!isnan(h)) snprintf(body, sizeof(body), "%.1f\xC2\xB0" "C %.0f%%", t, h);
         else snprintf(body, sizeof(body), "%.1f\xC2\xB0" "C", t);
     }
     // AM2302: only its cached reading once found (never the pin search here).
     float at = NAN, ah = NAN;
     if (dhtPin() >= 0 && readDht(at, ah)) {
         const size_t len = strlen(body);
-        snprintf(body + len, sizeof(body) - len, "%s%.1f\xC2\xB0" "C  %.0f %%", len ? "\nAM2302 " : "", at, ah);
+        snprintf(body + len, sizeof(body) - len, "%s%.1f\xC2\xB0" "C %.0f%%", len ? "\nAM2302 " : "", at, ah);
     }
     if (!body[0]) return;  // no sensor or the read failed
     showTextOverlay("Ambiente", body, OVERLAY_SHOW_MS);

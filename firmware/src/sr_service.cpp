@@ -286,7 +286,7 @@ static bool cameraFitsNow() {
     return heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL) >= CAMERA_DMA_NEEDED;
 }
 
-static void takePhoto() {
+[[maybe_unused]] static void takePhoto() {
     uint8_t* jpg = nullptr;
     size_t len = 0;
     if (!isCameraSessionActive() && !cameraFitsNow()) {  // a session already holds its buffer
@@ -417,7 +417,10 @@ bool srShowSdCard() {
 
 static void runCommand(int id) {
     switch (id) {
-        case CMD_TAKE_PHOTO: takePhoto(); break;
+        // With ESP-SR running too little internal RAM is left for the camera
+        // DMA buffer and the MP3 decoder (and ESP-SR cannot be stopped:
+        // sr_stop() crashes in MultiNet). Photos and music: normal firmware.
+        case CMD_TAKE_PHOTO: showTextOverlay("Photo", "Use normal firmware", 2500); break;
         // All moves go through servo_service (clamped to yaw -128..128 and
         // pitch 10..80 degrees).
         case CMD_LOOK_LEFT: servoMove(-40.0f, 25.0f, 40); break;
@@ -434,11 +437,11 @@ static void runCommand(int id) {
         case CMD_LIGHTS_BLUE: setUserLeds(0, 0, 255); break;
         case CMD_RECORD: startRecording(); break;
         case CMD_PLAY_RECORDING: playRecording(); break;
-        case CMD_PLAY_MUSIC: musicPlay(); break;
-        case CMD_NEXT_SONG: musicNext(); break;
+        case CMD_PLAY_MUSIC:
+        case CMD_NEXT_SONG:
+        case CMD_VOLUME_UP:
+        case CMD_VOLUME_DOWN: showTextOverlay("Music", "Use normal firmware", 2500); break;
         case CMD_STOP: musicStop(); break;
-        case CMD_VOLUME_UP: musicVolumeStep(+1); break;
-        case CMD_VOLUME_DOWN: musicVolumeStep(-1); break;
         case CMD_SHOW_SD: srShowSdCard(); break;
         case CMD_MESSAGE:
             if (!requestTouchRecording()) showTextOverlay("Message", "Microphone busy", 1500);

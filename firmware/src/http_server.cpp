@@ -707,7 +707,23 @@ static void handleFace() {
 // GET /snapshot
 // → Capture JPEG from camera and return it
 // ────────────────────────────────────────────
+#if STACKCHAN_SR_ENABLED
+// Voice build: ESP-SR leaves too little internal RAM for the camera DMA
+// buffer and the MP3 decoder, and it cannot be stopped (sr_stop() crashes in
+// MultiNet). Photos and SD playback are only in the normal firmware.
+static bool rejectInVoiceBuild(const char* what) {
+    String body = String("{\"success\":false,\"error\":\"") + what +
+                  " is not available in the voice firmware (not enough internal RAM with ESP-SR); use the normal firmware\"}";
+    server.send(503, "application/json", body);
+    return true;
+}
+#define VOICE_BUILD_REJECT(what) do { rejectInVoiceBuild(what); return; } while (0)
+#else
+#define VOICE_BUILD_REJECT(what) do { } while (0)
+#endif
+
 static void handleSnapshot() {
+    VOICE_BUILD_REJECT("camera");
     noteActivity(3000);
     const bool sessionRequired = server.hasArg("session") && server.arg("session") == "1";
     if (sessionRequired && !isCameraSessionActive()) {
@@ -758,6 +774,7 @@ static void handleLastPhoto() {
 // DELETE /camera/session
 // Keep the GC0308 initialized for a bounded burst of host-side CV frames.
 static void handleCameraSessionStart() {
+    VOICE_BUILD_REJECT("camera");
     noteActivity(0);
     uint32_t idleTimeoutMs = 5000;
     if (server.hasArg("plain") && !server.arg("plain").isEmpty()) {
@@ -973,6 +990,7 @@ static void handleSdDiag() {
 }
 
 static void handleSdPlay() {
+    VOICE_BUILD_REJECT("SD playback");
     noteActivity(0);
     JsonDocument req;
     if (!readJsonBody(req)) {
@@ -1031,6 +1049,7 @@ static void handleSdStop() {
 }
 
 static void handleSdNext() {
+    VOICE_BUILD_REJECT("SD playback");
     noteActivity(0);
     if (!musicNext()) {
         sendJsonError(409, "cannot play (no MP3 files, speaker busy, or microphone recording)");
@@ -1040,6 +1059,7 @@ static void handleSdNext() {
 }
 
 static void handleSdVolume() {
+    VOICE_BUILD_REJECT("SD playback");
     JsonDocument req;
     if (!readJsonBody(req)) {
         sendJsonError(400, "json parse error");

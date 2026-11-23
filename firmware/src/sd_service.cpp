@@ -433,12 +433,17 @@ bool sdShowOnScreen() {
     return ok && shown;
 }
 
+// Files opened with sdOpenRead() and not yet closed (any task). The debug
+// remount in sdDiag() must not free a mount they still read through.
+static volatile int s_openFiles = 0;
+
 bool sdOpenRead(const String& path, File& file) {
     if (!sdAvailable()) return false;
     BusLock lock;
     if (!lock.ok) return false;
     file = SD.open(path, FILE_READ);
     if (!file) checkLostLocked();
+    if (file) ++s_openFiles;
     return (bool)file;
 }
 
@@ -455,11 +460,100 @@ bool sdSeek(File& file, uint32_t pos) {
 }
 
 void sdClose(File& file) {
+    if (file && s_openFiles > 0) --s_openFiles;  // the File destructor closes it if the lock fails
     BusLock lock(2000);
     if (lock.ok && file) file.close();
 }
 
-void sdDiag(JsonObject out) {
+static uint16_t le16(const uint8_t* p) { return (uint16_t)(p[0] | (p[1] << 8)); }
+static uint32_t le32(const uint8_t* p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24); }
+
+static void sectorInfo(JsonObject o, const uint8_t* b, bool ok) {
+    o["read_ok"] = ok;
+    if (!ok) return;
+    char hex[3 * 32 + 1];
+    for (int i = 0; i < 32; ++i) snprintf(hex + 3 * i, 4, "%02x ", b[i]);
+    hex[3 * 32 - 1] = 0;
+    o["first32"] = hex;
+    bool zero = true, ff = true;
+    for (int i = 0; i < 512; ++i) {
+        zero = zero && b[i] == 0;
+        ff = ff && b[i] == 0xff;
+    }
+    o["all_zero"] = zero;
+    o["all_ff"] = ff;
+    o["sig_55aa"] = b[510] == 0x55 && b[511] == 0xaa;
+}
+
+// Raw sector reads (display lock held): sector 0, the volume boot record,
+// and the first root-directory sector computed from the BPB.
+static void rawDiagLocked(JsonObject out) {
+    uint8_t* b = (uint8_t*)heap_caps_malloc(512, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+    if (!b) {
+        out["error"] = "no memory";
+        return;
+    }
+    bool ok = SD.readRAW(b, 0);
+    sectorInfo(out["sector0"].to<JsonObject>(), b, ok);
+    uint32_t vbr = 0;
+    const uint64_t numSectors = SD.numSectors();
+    // A boot sector carries "FAT" at 54 (FAT12/16) or 82 (FAT32); otherwise
+    // sector 0 is an MBR and the first partition entry points to it.
+    auto isBootSector = [](const uint8_t* p) {
+        return memcmp(p + 54, "FAT", 3) == 0 || memcmp(p + 82, "FAT", 3) == 0;
+    };
+    if (ok && !isBootSector(b)) {
+        vbr = le32(b + 446 + 8);
+        const uint8_t type = b[446 + 4];
+        out["mbr_part_type"] = type;
+        out["vbr_lba"] = vbr;
+        if (type == 0 || vbr == 0 || vbr >= numSectors) {
+            out["bpb_invalid"] = "no usable MBR partition entry";
+            free(b);
+            return;
+        }
+        ok = SD.readRAW(b, vbr);
+        sectorInfo(out["vbr"].to<JsonObject>(), b, ok);
+    }
+    if (!ok) {
+        free(b);
+        return;
+    }
+    const uint16_t bytesPerSec = le16(b + 11);
+    const uint8_t secPerClus = b[13];
+    const uint16_t reserved = le16(b + 14);
+    const uint8_t nFats = b[16];
+    const uint16_t rootEnt = le16(b + 17);
+    const uint32_t fatSz = le16(b + 22) ? le16(b + 22) : le32(b + 36);
+    out["bytes_per_sector"] = bytesPerSec;
+    out["sectors_per_cluster"] = secPerClus;
+    out["fat_type"] = rootEnt == 0 ? "FAT32" : "FAT12/16";
+    const bool pow2 = secPerClus && (secPerClus & (secPerClus - 1)) == 0;
+    const uint32_t rootClus = rootEnt == 0 ? le32(b + 44) : 2;
+    if (bytesPerSec != 512 || !pow2 || (nFats != 1 && nFats != 2) || reserved == 0 || rootClus < 2) {
+        out["bpb_invalid"] = "unexpected BPB values";
+        free(b);
+        return;
+    }
+    uint64_t rootSec64 = (uint64_t)vbr + reserved + (uint64_t)nFats * fatSz;
+    if (rootEnt == 0) {
+        out["root_cluster"] = rootClus;
+        rootSec64 += (uint64_t)(rootClus - 2) * secPerClus;
+    }
+    if (rootSec64 >= numSectors) {
+        out["bpb_invalid"] = "root sector beyond the card";
+        free(b);
+        return;
+    }
+    const uint32_t rootSec = (uint32_t)rootSec64;
+    out["root_sector"] = rootSec;
+    ok = SD.readRAW(b, rootSec);
+    sectorInfo(out["root_dir"].to<JsonObject>(), b, ok);
+    free(b);
+}
+
+void sdDiag(JsonObject out, uint32_t remountHz) {
+    // remountHz == 0: no remount (read-only diagnostics).
     out["mounted"] = sdAvailable();
     if (!s_mounted) return;
     int rootEntries = -1;
@@ -490,6 +584,41 @@ void sdDiag(JsonObject out) {
             out["root_first"] = first;
         }
         if (root) root.close();
+        rawDiagLocked(out["raw"].to<JsonObject>());
     }
     out["root_entries"] = rootEntries;
+
+    // Same listing right after a fresh unmount/mount, lock held throughout
+    // (no LCD drawing in between).
+    if (remountHz && (isMusicPlaying() || s_openFiles > 0)) {
+        out["remount_skipped"] = "a file is open (music or a recording)";
+    } else if (remountHz) {
+        BusLock lock;
+        if (lock.ok) {
+            SD.end();
+            SPI.begin(SD_SCK, SD_MISO, SD_MOSI, SD_CS);
+            // Remount at the asked clock (?hz=), e.g. 4 MHz to rule out
+            // MISO timing through the GPIO matrix. It stays at that clock
+            // until the next reboot or card loss.
+            if (remountHz < 1000000) remountHz = 1000000;
+            if (remountHz > SD_FREQ) remountHz = SD_FREQ;
+            s_mounted = SD.begin(SD_CS, SPI, remountHz);
+            if (!s_mounted) SD.end();
+            s_spaceValid = false;
+            for (auto& c : s_nameCache) c = {};
+            out["remount_hz"] = remountHz;
+            out["remount_ok"] = s_mounted;
+            int n = -1;
+            if (s_mounted) {
+                File r = SD.open("/");
+                if (r && r.isDirectory()) {
+                    n = 0;
+                    bool isDir = false;
+                    for (String e = r.getNextFileName(&isDir); e.length() && n < 50; e = r.getNextFileName(&isDir)) ++n;
+                }
+                if (r) r.close();
+            }
+            out["remount_root_entries"] = n;
+        }
+    }
 }

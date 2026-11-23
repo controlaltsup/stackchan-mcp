@@ -52,5 +52,6 @@ bool sdOpenRead(const String& path, File& file);
 int sdRead(File& file, uint8_t* buf, size_t len);
 bool sdSeek(File& file, uint32_t pos);
 void sdClose(File& file);
-// Debug: mount state, card, SPI2 registers seen at the last lock, root count.
-void sdDiag(JsonObject out);
+// Debug: mount state, card, SPI2 registers, raw boot/root sectors, root
+// count, and a fresh remount at remountHz (0 = default clock).
+void sdDiag(JsonObject out, uint32_t remountHz);

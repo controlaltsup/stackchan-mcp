@@ -485,6 +485,32 @@ static void sectorInfo(JsonObject o, const uint8_t* b, bool ok) {
     o["sig_55aa"] = b[510] == 0x55 && b[511] == 0xaa;
 }
 
+// Reads a fixed sequence of sectors in a row (display lock held) and keeps
+// the first 8 bytes of each. Shows whether a read returns the previous
+// block's tail (block length not 512), zeros after the first read, or a
+// right sector only at certain addresses. Expected: FAT sectors start with
+// "f8 ff ff ff" (FAT16 on a hard-disk-type medium).
+static void sequenceDiagLocked(JsonArray out, uint32_t boot, uint32_t fat1, uint32_t fat2, uint32_t root) {
+    uint8_t* b = (uint8_t*)heap_caps_malloc(512, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+    if (!b) return;
+    const uint32_t seq[] = { boot, boot + 1, fat1, fat2, root, fat1, boot };
+    for (uint32_t sec : seq) {
+        memset(b, 0xA5, 512);  // a read that returns nothing leaves A5
+        const bool ok = SD.readRAW(b, sec);
+        JsonObject o = out.add<JsonObject>();
+        o["sector"] = sec;
+        o["ok"] = ok;
+        char hex[3 * 8 + 1];
+        for (int i = 0; i < 8; ++i) snprintf(hex + 3 * i, 4, "%02x ", b[i]);
+        hex[3 * 8 - 1] = 0;
+        o["first8"] = hex;
+        bool zero = true;
+        for (int i = 0; i < 512 && zero; ++i) zero = b[i] == 0;
+        o["all_zero"] = zero;
+    }
+    free(b);
+}
+
 // Raw sector reads (display lock held): sector 0, the volume boot record,
 // and the first root-directory sector computed from the BPB.
 static void rawDiagLocked(JsonObject out) {
@@ -550,6 +576,8 @@ static void rawDiagLocked(JsonObject out) {
     ok = SD.readRAW(b, rootSec);
     sectorInfo(out["root_dir"].to<JsonObject>(), b, ok);
     free(b);
+    sequenceDiagLocked(out["sequence"].to<JsonArray>(), (uint32_t)vbr, (uint32_t)(vbr + reserved),
+                       (uint32_t)(vbr + reserved + fatSz), rootSec);
 }
 
 void sdDiag(JsonObject out, uint32_t remountHz) {
@@ -619,6 +647,7 @@ void sdDiag(JsonObject out, uint32_t remountHz) {
                 if (r) r.close();
             }
             out["remount_root_entries"] = n;
+            if (s_mounted) rawDiagLocked(out["remount_raw"].to<JsonObject>());
         }
     }
 }

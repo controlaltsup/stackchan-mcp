@@ -53,26 +53,27 @@ static void refreshCameraSessionDeadline() {
     }
 }
 
-// ESP-SR and Wi-Fi leave little contiguous internal DMA RAM, and the camera
-// needs one internal DMA buffer (up to 32 KB) even with the frame in PSRAM.
-// The voice build holds a block from boot and gives it to the camera just
-// before its init.
-#if STACKCHAN_SR_ENABLED
-static constexpr bool CAMERA_KEEP_DMA_RESERVE = true;
-#else
-static constexpr bool CAMERA_KEEP_DMA_RESERVE = false;
-#endif
-static constexpr size_t CAMERA_DMA_RESERVE = 40 * 1024;
-static void* s_camDmaReserve = nullptr;
 static int s_lastCameraError = 0;
 
+int lastCameraError() { return s_lastCameraError; }
+
+// ESP-SR leaves too little contiguous internal DMA RAM for the camera's DMA
+// buffer (up to 32 KB even with the frame in PSRAM). The voice build holds
+// one block, taken after Wi-Fi is up and before ESP-SR starts, and gives it
+// to esp_camera_init. Never take it before Wi-Fi: the driver then fails.
+#if STACKCHAN_SR_ENABLED
+static constexpr size_t CAMERA_DMA_RESERVE = 32 * 1024;
+#else
+static constexpr size_t CAMERA_DMA_RESERVE = 0;
+#endif
+static void* s_camDmaReserve = nullptr;
+
 void reserveCameraDma() {
-    if (CAMERA_KEEP_DMA_RESERVE && !s_camDmaReserve) {
+    if (CAMERA_DMA_RESERVE && !s_camDmaReserve) {
         s_camDmaReserve = heap_caps_malloc(CAMERA_DMA_RESERVE, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+        Serial.printf("[CAM] DMA reserve %s\n", s_camDmaReserve ? "held" : "FAILED");
     }
 }
-
-int lastCameraError() { return s_lastCameraError; }
 
 static bool initCamera() {
     camera_config_t config;
@@ -114,9 +115,8 @@ static bool initCamera() {
     const bool hadReserve = s_camDmaReserve != nullptr;
     free(s_camDmaReserve);
     s_camDmaReserve = nullptr;
-    Serial.printf("[CAM] Init: internal DMA largest block %u B (reserve %s)\n",
-                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL),
-                  hadReserve ? "released" : "none");
+    Serial.printf("[CAM] Init: internal DMA largest block %u B\n",
+                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
     esp_err_t err = esp_camera_init(&config);
     s_lastCameraError = (int)err;
     if (err != ESP_OK) {
@@ -136,7 +136,7 @@ static void deinitCamera() {
     if (cameraReady) {
         esp_camera_deinit();
         cameraReady = false;
-        reserveCameraDma();  // voice build only; no-op otherwise
+        reserveCameraDma();  // voice build only
         groveBusInvalidate();  // XCLK was on G2 (Grove port A SDA)
         Serial.println("[CAM] Deinitialized");
     }

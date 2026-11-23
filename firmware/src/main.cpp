@@ -91,12 +91,6 @@ void setup() {
     }
 #endif
     initMotionService();
-#if STACKCHAN_SR_ENABLED
-    // Offline voice commands ("Hi ESP" + English commands); fed by the mic.
-    reserveCameraDma();  // before ESP-SR takes the internal DMA RAM
-    initSrService();
-#endif
-
     // Firmware banner (boot splash phase: the face is not drawing yet), then
     // the Wi-Fi toast, then the face 1 s later.
 #if STACKCHAN_SR_ENABLED
@@ -113,6 +107,12 @@ void setup() {
         runWifiPortal();
     }
     endBootSplash(1000);  // no-op if the Wi-Fi toast already did it
+#if STACKCHAN_SR_ENABLED
+    // Offline voice commands ("Hi ESP" + English commands); fed by the mic.
+    // Started after Wi-Fi so ESP-SR cannot starve its internal RAM buffers.
+    reserveCameraDma();  // after Wi-Fi, before ESP-SR (see camera_service.cpp)
+    initSrService();
+#endif
 
     initPlayback();
     initPcmStreamService();

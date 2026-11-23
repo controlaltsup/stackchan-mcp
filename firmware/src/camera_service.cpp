@@ -88,15 +88,12 @@ const uint8_t* lastPhoto(size_t* len, uint32_t* ageMs, uint32_t* seq) {
     return s_lastPhotoLen ? s_lastPhoto : nullptr;
 }
 
-// ESP-SR leaves too little contiguous internal DMA RAM for the camera's DMA
-// buffer (up to 32 KB even with the frame in PSRAM). The voice build holds
-// one block, taken after Wi-Fi is up and before ESP-SR starts, and gives it
-// to esp_camera_init. Never take it before Wi-Fi: the driver then fails.
-#if STACKCHAN_SR_ENABLED
-static constexpr size_t CAMERA_DMA_RESERVE = 32 * 1024;
-#else
+// A boot-time internal DMA reserve for the camera is disabled in both
+// builds: in the voice build ESP-SR then ran internal RAM out while starting
+// (Wi-Fi PHY esp_timer_create -> ESP_ERR_NO_MEM abort, boot loop), and a
+// reserve taken before Wi-Fi broke the Wi-Fi driver. The camera allocates
+// its DMA buffer on demand; a failure shows "Camera failed 0x101".
 static constexpr size_t CAMERA_DMA_RESERVE = 0;
-#endif
 static void* s_camDmaReserve = nullptr;
 
 void reserveCameraDma() {
@@ -167,7 +164,7 @@ static void deinitCamera() {
     if (cameraReady) {
         esp_camera_deinit();
         cameraReady = false;
-        reserveCameraDma();  // voice build only
+        reserveCameraDma();  // no-op while CAMERA_DMA_RESERVE is 0
         groveBusInvalidate();  // XCLK was on G2 (Grove port A SDA)
         Serial.println("[CAM] Deinitialized");
     }

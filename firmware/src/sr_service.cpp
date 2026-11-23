@@ -112,6 +112,10 @@ static constexpr uint32_t SR_SAMPLE_RATE = 16000;     // ESP-SR needs 16 kHz mon
 static constexpr size_t SR_STREAM_BYTES = SR_SAMPLE_RATE * 2;  // 1 s of audio
 static constexpr uint32_t COMMAND_WINDOW_MS = 6000;   // MultiNet timeout is 5760 ms
 static constexpr uint32_t WINDOW_FAILSAFE_MS = 15000;  // last resort without a TIMEOUT event
+// Shown from updateSrService(): during setup the boot splash drops overlays.
+static const char* s_pendingOverlay = nullptr;
+// Internal heap ESP-SR needs on top of what Wi-Fi keeps using at runtime.
+static constexpr size_t SR_MIN_INTERNAL_FREE = 64 * 1024;
 static constexpr size_t REC_SAMPLES = SR_SAMPLE_RATE * 5;  // "record a sound": 5 s
 
 enum class SrEventKind : uint8_t { WAKE, TIMEOUT, COMMAND };
@@ -198,6 +202,17 @@ bool initSrService() {
         Serial.println("[SR] No speech models in the \"model\" partition (flash with pio run -d firmware/sr -t upload); voice commands off");
         return false;
     }
+    // ESP-SR's tasks and buffers need internal RAM, and Wi-Fi keeps
+    // allocating it at runtime (the PHY calibration timer aborted with
+    // ESP_ERR_NO_MEM when this ran short). Without headroom, run without
+    // voice commands instead of crashing in a boot loop.
+    const size_t internalFree = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    Serial.printf("[SR] Internal heap before start: %u B\n", (unsigned)internalFree);
+    if (internalFree < SR_MIN_INTERNAL_FREE) {
+        Serial.println("[SR] Not enough internal RAM; voice commands off");
+        s_pendingOverlay = "Voice off: low memory";
+        return false;
+    }
     s_streamStorage = (uint8_t*)ps_malloc(SR_STREAM_BYTES + 1);
     s_events = xQueueCreate(8, sizeof(SrQueued));
     if (!s_streamStorage || !s_events) {
@@ -215,7 +230,7 @@ bool initSrService() {
                   s_running ? "Ready (say \"Hi ESP\")" : "Start FAILED", (unsigned long)(millis() - t0),
                   (unsigned)SR_COMMAND_COUNT, (unsigned)((s_psramBeforeStart - s_psramAfterStart) / 1024),
                   (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
-    if (!s_running) showTextOverlay("Voice", "Voice commands failed", 3000);
+    if (!s_running) s_pendingOverlay = "Voice commands failed";
     return s_running;
 }
 
@@ -405,6 +420,7 @@ static void runCommand(int id) {
 }
 
 void updateSrService() {
+    if (s_pendingOverlay && showTextOverlay("Voice", s_pendingOverlay, 3000)) s_pendingOverlay = nullptr;
     if (s_recActive && s_recPos >= REC_SAMPLES) finishRecording();
     if (s_recActive && !M5.Mic.isRunning()) finishRecording();  // mic stopped (playback)
 

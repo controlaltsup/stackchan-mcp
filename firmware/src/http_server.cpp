@@ -964,7 +964,8 @@ static void handleSdStatus() {
 // GET /sd/diag: SD debug (card, SPI registers left by the LCD, root count).
 static void handleSdDiag() {
     JsonDocument doc;
-    sdDiag(doc.to<JsonObject>());
+    const uint32_t hz = server.hasArg("hz") ? (uint32_t)server.arg("hz").toInt() : 0;
+    sdDiag(doc.to<JsonObject>(), hz);
     doc["success"] = true;
     String body;
     serializeJson(doc, body);

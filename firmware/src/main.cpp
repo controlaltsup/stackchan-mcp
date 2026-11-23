@@ -108,9 +108,11 @@ void setup() {
     }
     endBootSplash(1000);  // no-op if the Wi-Fi toast already did it
 #if STACKCHAN_SR_ENABLED
+    // Modem sleep powers the PHY up and down, and each power-up allocates
+    // internal RAM (phy_track_pll_init); ESP-SR leaves little of it.
+    WiFi.setSleep(false);
     // Offline voice commands ("Hi ESP" + English commands); fed by the mic.
     // Started after Wi-Fi so ESP-SR cannot starve its internal RAM buffers.
-    reserveCameraDma();  // after Wi-Fi, before ESP-SR (see camera_service.cpp)
     initSrService();
 #endif
 

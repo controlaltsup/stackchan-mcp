@@ -252,7 +252,10 @@ static void takePhoto() {
     uint8_t* jpg = nullptr;
     size_t len = 0;
     if (!captureJpeg(&jpg, &len, 80)) {
-        showTextOverlay("Photo", "Camera failed", 1500);
+        char msg[32];
+        if (lastCameraError() != 0) snprintf(msg, sizeof(msg), "Camera failed 0x%x", lastCameraError());
+        else snprintf(msg, sizeof(msg), "Camera busy");
+        showTextOverlay("Photo", msg, 1500);
         return;
     }
     showCameraPreview(jpg, len);

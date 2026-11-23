@@ -5,6 +5,7 @@
 #include "playback_service.h"
 #include "touch_service.h"
 #include "esp_camera.h"
+#include "driver/gpio.h"
 #include "img_converters.h"
 #include <M5Unified.h>
 #include <Arduino.h>
@@ -52,6 +53,27 @@ static void refreshCameraSessionDeadline() {
     }
 }
 
+// ESP-SR and Wi-Fi leave little contiguous internal DMA RAM, and the camera
+// needs one internal DMA buffer (up to 32 KB) even with the frame in PSRAM.
+// The voice build holds a block from boot and gives it to the camera just
+// before its init.
+#if STACKCHAN_SR_ENABLED
+static constexpr bool CAMERA_KEEP_DMA_RESERVE = true;
+#else
+static constexpr bool CAMERA_KEEP_DMA_RESERVE = false;
+#endif
+static constexpr size_t CAMERA_DMA_RESERVE = 40 * 1024;
+static void* s_camDmaReserve = nullptr;
+static int s_lastCameraError = 0;
+
+void reserveCameraDma() {
+    if (CAMERA_KEEP_DMA_RESERVE && !s_camDmaReserve) {
+        s_camDmaReserve = heap_caps_malloc(CAMERA_DMA_RESERVE, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    }
+}
+
+int lastCameraError() { return s_lastCameraError; }
+
 static bool initCamera() {
     camera_config_t config;
     memset(&config, 0, sizeof(config));
@@ -86,13 +108,25 @@ static bool initCamera() {
     config.fb_location  = CAMERA_FB_IN_PSRAM;
     config.grab_mode    = CAMERA_GRAB_WHEN_EMPTY;
 
+    // XCLK is G2 (Grove port A SDA): release Ex_I2C there first, or the pad
+    // stays open-drain and the 20 MHz clock barely toggles.
+    groveBusInvalidate();
+    const bool hadReserve = s_camDmaReserve != nullptr;
+    free(s_camDmaReserve);
+    s_camDmaReserve = nullptr;
+    Serial.printf("[CAM] Init: internal DMA largest block %u B (reserve %s)\n",
+                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL),
+                  hadReserve ? "released" : "none");
     esp_err_t err = esp_camera_init(&config);
+    s_lastCameraError = (int)err;
     if (err != ESP_OK) {
         Serial.printf("[CAM] Init failed: 0x%x\n", err);
+        if (hadReserve) reserveCameraDma();
         cameraReady = false;
         return false;
     }
 
+    gpio_set_direction((gpio_num_t)CAM_PIN_XCLK, GPIO_MODE_OUTPUT);  // push-pull, keeps the LEDC route
     cameraReady = true;
     Serial.println("[CAM] GC0308 ready (QVGA 320x240)");
     return true;
@@ -102,6 +136,7 @@ static void deinitCamera() {
     if (cameraReady) {
         esp_camera_deinit();
         cameraReady = false;
+        reserveCameraDma();  // voice build only; no-op otherwise
         groveBusInvalidate();  // XCLK was on G2 (Grove port A SDA)
         Serial.println("[CAM] Deinitialized");
     }
@@ -205,6 +240,7 @@ bool captureJpeg(uint8_t** outBuf, size_t* outLen, int quality) {
     }
     *outBuf = nullptr;
     *outLen = 0;
+    s_lastCameraError = 0;
 
     if (audioPlaybackOwnsRuntime()) {
         Serial.println("[CAM] Snapshot rejected while audio playback is active");
@@ -232,6 +268,7 @@ bool captureJpeg(uint8_t** outBuf, size_t* outLen, int quality) {
         camera_fb_t* fb = esp_camera_fb_get();
         if (!fb) {
             Serial.println("[CAM] Capture failed");
+            s_lastCameraError = ESP_FAIL;
         } else {
             captureOk = frame2jpg(fb, quality, outBuf, outLen);
             esp_camera_fb_return(fb);

@@ -3,6 +3,7 @@
 #include <M5Unified.h>
 #include <SD.h>
 #include <SPI.h>
+#include "soc/gpio_sig_map.h"
 #include <algorithm>
 #include "face_service.h"
 #include "music_player.h"
@@ -23,7 +24,15 @@ namespace {
 // Display lock for one SD transfer.
 struct BusLock {
     bool ok;
-    explicit BusLock(uint32_t timeoutMs = SD_LOCK_MS) : ok(lockDisplayBus(timeoutMs)) {}
+    explicit BusLock(uint32_t timeoutMs = SD_LOCK_MS) : ok(lockDisplayBus(timeoutMs)) {
+        // G35 is SD MISO and LCD D/C: M5GFX drives it as an output and never
+        // gives the SPI input back, so later SD reads see all zeros (empty
+        // folders). Route MISO back to the SPI host before every SD access.
+        if (ok) {
+            pinMode(SD_MISO, INPUT);
+            pinMatrixInAttach(SD_MISO, FSPIQ_IN_IDX, false);
+        }
+    }
     ~BusLock() {
         if (ok) unlockDisplayBus();
     }

@@ -1,4 +1,5 @@
 #include "status_service.h"
+#include "camera_service.h"
 #include <M5Unified.h>
 #include <M5StackChan.h>
 #include <WiFi.h>
@@ -206,6 +207,16 @@ void buildStatusJson(JsonDocument& doc) {
     }
 
     groveDiagCached(doc["grove"].to<JsonObject>());
+
+    size_t photoLen = 0;
+    uint32_t photoAgeMs = 0, photoSeq = 0;
+    JsonObject photo = doc["photo"].to<JsonObject>();
+    photo["available"] = lastPhoto(&photoLen, &photoAgeMs, &photoSeq) != nullptr;
+    if (photoLen) {
+        photo["bytes"] = (uint32_t)photoLen;
+        photo["age_s"] = photoAgeMs / 1000;
+        photo["seq"] = photoSeq;
+    }
 }
 
 const char STATUS_PAGE_HTML[] PROGMEM = R"HTML(<!doctype html>
@@ -255,6 +266,8 @@ function render(d){
  (g.ports||[]).forEach(o=>{const ack=a=>a&&a.length?a.map(x=>'0x'+x.toString(16).padStart(2,'0')).join(' '):'none';
   gr.push([esc(o.port),o.skipped?esc(o.skipped):`yellow G${o.yellow_sda_pin}=${o.idle_yellow} white G${o.white_scl_pin}=${o.idle_white}<br>I2C: ${ack(o.acks)}<br>swapped: ${ack(o.acks_swapped)}`]);});
  h+=card('Grove B / C',gr);
+ const ph=d.photo||{};
+ h+=`<section><h2>Last photo</h2>${ph.available?`<img id="ph" alt="last photo" style="width:100%;border-radius:6px;display:block" src="/status/last-photo.jpg?seq=${esc(ph.seq)}"><div style="color:var(--mute);margin-top:6px">${dur(ph.age_s)} ago · taken ${new Date(Date.now()-ph.age_s*1000).toLocaleTimeString()} · ${(ph.bytes/1024).toFixed(0)} KB</div>`:'No photo since boot'}</section>`;
  $('#m').innerHTML=h;
 }
 let busy=false;

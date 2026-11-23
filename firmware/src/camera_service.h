@@ -35,6 +35,9 @@ void reserveCameraDma();
 // esp_err_t of the last camera init (0 = ok).
 int lastCameraError();
 
+// Last captured JPEG (PSRAM copy, loop task only); nullptr if none yet.
+const uint8_t* lastPhoto(size_t* len, uint32_t* ageMs, uint32_t* seq);
+
 bool captureJpeg(uint8_t** outBuf, size_t* outLen, int quality = 80);
 
 #endif

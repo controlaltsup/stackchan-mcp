@@ -3,7 +3,10 @@
 #include <M5Unified.h>
 #include <SD.h>
 #include <SPI.h>
+#include <sys/stat.h>
+#include "driver/gpio.h"
 #include "soc/gpio_sig_map.h"
+#include "soc/spi_reg.h"
 #include <algorithm>
 #include "face_service.h"
 #include "music_player.h"
@@ -20,16 +23,32 @@ static bool s_mounted = false;
 static uint32_t s_lastMountTryMs = 0;
 static bool s_mountTried = false;
 
+// SPI2 USER / DMA_CONF / SLAVE as found at the last SD bus lock (GET /sd/diag).
+static uint32_t s_regsSeen[3] = {};
+
 namespace {
 // Display lock for one SD transfer.
 struct BusLock {
     bool ok;
     explicit BusLock(uint32_t timeoutMs = SD_LOCK_MS) : ok(lockDisplayBus(timeoutMs)) {
-        // G35 is SD MISO and LCD D/C: M5GFX drives it as an output and never
-        // gives the SPI input back, so later SD reads see all zeros (empty
-        // folders). Route MISO back to the SPI host before every SD access.
+        // The LCD (M5GFX) and the SD (Arduino SPI) share the SPI2 host, and
+        // the Arduino HAL only sets clock/mode per transfer: it relies on the
+        // USER/SLAVE/DMA registers spiStartBus() left at SPI.begin(). Any LCD
+        // state left there (DMA TX enable, a CONF phase after an SCT push,
+        // LCD-only USER bits) breaks SD reads after the mount: the FAT32 card
+        // mounted but folders listed empty. Defensive reset to the Arduino
+        // full-duplex setup; GET /sd/diag shows what was found (unconfirmed
+        // on the robot yet). G35 is SD MISO and LCD D/C: route it back too.
         if (ok) {
-            pinMode(SD_MISO, INPUT);
+            s_regsSeen[0] = REG_READ(SPI_USER_REG(2));
+            s_regsSeen[1] = REG_READ(SPI_DMA_CONF_REG(2));
+            s_regsSeen[2] = REG_READ(SPI_SLAVE_REG(2));
+            REG_CLR_BIT(SPI_DMA_CONF_REG(2), SPI_DMA_TX_ENA | SPI_DMA_RX_ENA);
+            REG_CLR_BIT(SPI_SLAVE_REG(2), SPI_USR_CONF);
+            REG_WRITE(SPI_USER_REG(2), SPI_USR_MOSI | SPI_USR_MISO | SPI_DOUTDIN);
+            // gpio_set_direction, not pinMode: on core 3.x pinMode would
+            // detach the pin from the SPI driver's bookkeeping.
+            gpio_set_direction((gpio_num_t)SD_MISO, GPIO_MODE_INPUT);
             pinMatrixInAttach(SD_MISO, FSPIQ_IN_IDX, false);
         }
     }
@@ -324,17 +343,25 @@ bool sdList(const String& dir, JsonArray arr, bool* busy) {
             if (busy) *busy = true;
             break;
         }
+        // getNextFileName() only reads the directory. openNextFile() also
+        // stat()s and fopen()s every entry, and one entry that fails to open
+        // looked like the end of the folder: the list came back empty.
         for (int n = 0; n < ENTRIES_PER_LOCK && count < MAX_ENTRIES; ++n, ++count) {
-            File f = root.openNextFile();
-            if (!f) {
+            bool isDir = false;
+            const String path = root.getNextFileName(&isDir);
+            if (!path.length()) {
                 done = true;
                 break;
             }
             JsonObject o = arr.add<JsonObject>();
-            o["name"] = String(baseName(String(f.name())));
-            o["dir"] = f.isDirectory();
-            if (!f.isDirectory()) o["size"] = (uint32_t)f.size();
-            f.close();
+            o["name"] = String(baseName(path));
+            o["dir"] = isDir;
+            if (!isDir) {
+                // getNextFileName() returns the path without the "/sd" mount.
+                struct stat st;
+                const String full = String("/sd") + (path.startsWith("/") ? "" : "/") + path;
+                if (stat(full.c_str(), &st) == 0) o["size"] = (uint32_t)st.st_size;
+            }
         }
     }
     sdClose(root);
@@ -430,4 +457,39 @@ bool sdSeek(File& file, uint32_t pos) {
 void sdClose(File& file) {
     BusLock lock(2000);
     if (lock.ok && file) file.close();
+}
+
+void sdDiag(JsonObject out) {
+    out["mounted"] = sdAvailable();
+    if (!s_mounted) return;
+    int rootEntries = -1;
+    {
+        BusLock lock;
+        out["lock"] = lock.ok;
+        if (!lock.ok) return;
+        char hex[11];
+        snprintf(hex, sizeof(hex), "0x%08x", (unsigned)s_regsSeen[0]);
+        out["spi_user_before"] = hex;
+        snprintf(hex, sizeof(hex), "0x%08x", (unsigned)s_regsSeen[1]);
+        out["spi_dma_conf_before"] = hex;
+        snprintf(hex, sizeof(hex), "0x%08x", (unsigned)s_regsSeen[2]);
+        out["spi_slave_before"] = hex;
+        out["card_type"] = (int)SD.cardType();
+        out["card_mb"] = (uint32_t)(SD.cardSize() / (1024ULL * 1024ULL));
+        File root = SD.open("/");
+        out["root_open"] = (bool)root;
+        if (root && root.isDirectory()) {
+            rootEntries = 0;
+            bool isDir = false;
+            String first;
+            for (String n = root.getNextFileName(&isDir); n.length() && rootEntries < 50;
+                 n = root.getNextFileName(&isDir)) {
+                if (!rootEntries) first = n;
+                ++rootEntries;
+            }
+            out["root_first"] = first;
+        }
+        if (root) root.close();
+    }
+    out["root_entries"] = rootEntries;
 }

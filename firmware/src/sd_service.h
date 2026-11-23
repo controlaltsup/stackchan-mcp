@@ -52,3 +52,5 @@ bool sdOpenRead(const String& path, File& file);
 int sdRead(File& file, uint8_t* buf, size_t len);
 bool sdSeek(File& file, uint32_t pos);
 void sdClose(File& file);
+// Debug: mount state, card, SPI2 registers seen at the last lock, root count.
+void sdDiag(JsonObject out);

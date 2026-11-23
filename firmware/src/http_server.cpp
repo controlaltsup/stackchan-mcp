@@ -741,6 +741,19 @@ static void handleSnapshot() {
     }
 }
 
+// GET /status/last-photo.jpg: the last JPEG the camera took (404 if none).
+static void handleLastPhoto() {
+    size_t len = 0;
+    const uint8_t* jpg = lastPhoto(&len, nullptr, nullptr);
+    if (!jpg) {
+        server.send(404, "application/json", "{\"success\":false,\"error\":\"no photo since boot\"}");
+        return;
+    }
+    // The page asks for ?seq=N, so a cached copy is always the right photo.
+    httpServer.sendHeader("Cache-Control", "max-age=86400");
+    server.send_P(200, "image/jpeg", (const char*)jpg, len);
+}
+
 // POST /camera/session {"idle_timeout_ms": 5000}
 // DELETE /camera/session
 // Keep the GC0308 initialized for a bounded burst of host-side CV frames.
@@ -946,6 +959,16 @@ static void handleSdShow() {
 
 static void handleSdStatus() {
     sendMusicStatus();
+}
+
+// GET /sd/diag: SD debug (card, SPI registers left by the LCD, root count).
+static void handleSdDiag() {
+    JsonDocument doc;
+    sdDiag(doc.to<JsonObject>());
+    doc["success"] = true;
+    String body;
+    serializeJson(doc, body);
+    server.send(200, "application/json", body);
 }
 
 static void handleSdPlay() {
@@ -1213,11 +1236,13 @@ void initHttpServer() {
     httpServer.on("/status",       HTTP_GET,  handleStatusPage);
     httpServer.on("/status.json",  HTTP_GET,  handleStatusJson);
     httpServer.on("/status/rescan-grove", HTTP_POST, handleGroveRescan);
+    httpServer.on("/status/last-photo.jpg", HTTP_GET, handleLastPhoto);
 #if STACKCHAN_SR_ENABLED
     httpServer.on("/sr/status",    HTTP_GET,  handleSrStatus);
 #endif
     httpServer.on("/sd/list",      HTTP_GET,  handleSdList);
     httpServer.on("/sd/status",    HTTP_GET,  handleSdStatus);
+    httpServer.on("/sd/diag",      HTTP_GET,  handleSdDiag);
     httpServer.on("/sd/play",      HTTP_POST, handleSdPlay);
     httpServer.on("/sd/stop",      HTTP_POST, handleSdStop);
     httpServer.on("/sd/next",      HTTP_POST, handleSdNext);

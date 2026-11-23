@@ -1,4 +1,6 @@
 #include "status_service.h"
+#include <esp_system.h>
+#include <esp_idf_version.h>
 #include "camera_service.h"
 #include <M5Unified.h>
 #include <M5StackChan.h>
@@ -65,6 +67,29 @@ static void hexColor(char* out, const uint8_t c[3]) {
     snprintf(out, 8, "#%02X%02X%02X", c[0], c[1], c[2]);
 }
 
+const char* resetReasonName() {
+    switch (esp_reset_reason()) {
+        case ESP_RST_POWERON: return "power-on";
+        case ESP_RST_EXT: return "external pin";
+        case ESP_RST_SW: return "software restart";
+        case ESP_RST_PANIC: return "panic";
+        case ESP_RST_INT_WDT: return "interrupt watchdog";
+        case ESP_RST_TASK_WDT: return "task watchdog";
+        case ESP_RST_WDT: return "other watchdog";
+        case ESP_RST_DEEPSLEEP: return "deep sleep";
+        case ESP_RST_BROWNOUT: return "brownout";
+        case ESP_RST_SDIO: return "sdio";
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 1, 0)
+        case ESP_RST_USB: return "usb";
+        case ESP_RST_JTAG: return "jtag";
+        case ESP_RST_EFUSE: return "efuse";
+        case ESP_RST_PWR_GLITCH: return "power glitch";
+        case ESP_RST_CPU_LOCKUP: return "cpu lockup";
+#endif
+        default: return "unknown";
+    }
+}
+
 void buildStatusJson(JsonDocument& doc) {
     const uint32_t now = millis();
     s_lastRequestMs = now;
@@ -77,6 +102,7 @@ void buildStatusJson(JsonDocument& doc) {
     fw["variant"] = "standard (arduino-esp32 2.0.x)";
 #endif
     fw["uptime_s"] = now / 1000;
+    fw["reset_reason"] = resetReasonName();
     fw["heap_free"] = ESP.getFreeHeap();
     fw["psram_free"] = ESP.getFreePsram();
 

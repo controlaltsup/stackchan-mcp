@@ -57,6 +57,37 @@ static int s_lastCameraError = 0;
 
 int lastCameraError() { return s_lastCameraError; }
 
+// Last captured JPEG, copied to PSRAM for GET /status/last-photo.jpg. Only
+// touched from the loop task (captureJpeg and the HTTP handlers run there).
+static uint8_t* s_lastPhoto = nullptr;
+static size_t s_lastPhotoLen = 0;
+static size_t s_lastPhotoCap = 0;
+static uint32_t s_lastPhotoMs = 0;
+static uint32_t s_lastPhotoSeq = 0;
+
+static void keepLastPhoto(const uint8_t* jpg, size_t len) {
+    if (!jpg || len == 0 || len > 512 * 1024) return;
+    if (len > s_lastPhotoCap) {
+        uint8_t* bigger = (uint8_t*)heap_caps_malloc(len, MALLOC_CAP_SPIRAM);
+        if (!bigger) return;  // keep the previous photo
+        heap_caps_free(s_lastPhoto);
+        s_lastPhoto = bigger;
+        s_lastPhotoCap = len;
+    }
+    memcpy(s_lastPhoto, jpg, len);
+    s_lastPhotoLen = len;
+    s_lastPhotoMs = millis();
+    // Random start per boot: the page caches by ?seq=, which must not repeat.
+    s_lastPhotoSeq = s_lastPhotoSeq ? s_lastPhotoSeq + 1 : (esp_random() & 0xFFFFFF) + 1;
+}
+
+const uint8_t* lastPhoto(size_t* len, uint32_t* ageMs, uint32_t* seq) {
+    if (len) *len = s_lastPhotoLen;
+    if (ageMs) *ageMs = s_lastPhotoLen ? millis() - s_lastPhotoMs : 0;
+    if (seq) *seq = s_lastPhotoSeq;
+    return s_lastPhotoLen ? s_lastPhoto : nullptr;
+}
+
 // ESP-SR leaves too little contiguous internal DMA RAM for the camera's DMA
 // buffer (up to 32 KB even with the frame in PSRAM). The voice build holds
 // one block, taken after Wi-Fi is up and before ESP-SR starts, and gives it
@@ -292,6 +323,7 @@ bool captureJpeg(uint8_t** outBuf, size_t* outLen, int quality) {
         return false;
     }
 
+    keepLastPhoto(*outBuf, *outLen);
     Serial.printf("[CAM] Captured JPEG: %u bytes\n", (unsigned)*outLen);
     return true;
 }

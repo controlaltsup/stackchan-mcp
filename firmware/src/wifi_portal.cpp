@@ -11,6 +11,8 @@
 #include <WiFi.h>
 #include <WebServer.h>
 #include <Preferences.h>
+#include <esp_heap_caps.h>
+#include <esp_attr.h>
 #include "face_service.h"
 
 static const char* PORTAL_AP_SSID     = "StackChan-Setup";
@@ -160,6 +162,9 @@ static const char SAVE_OK_PAGE[] =
 // Main portal entry point
 // ---------------------------------------------------------------------------
 
+// Reboots caused by an AP without IP (RTC RAM keeps it across ESP.restart()).
+RTC_NOINIT_ATTR static uint32_t s_noIpRestarts;
+
 void runWifiPortal() {
     Serial.println("[PORTAL] Starting WiFi captive portal");
 
@@ -174,6 +179,34 @@ void runWifiPortal() {
     }
     WiFi.softAPConfig(PORTAL_IP, PORTAL_IP, IPAddress(255, 255, 255, 0));
     delay(200);
+
+    // No AP address means the Wi-Fi driver could not start (usually out of
+    // internal RAM): say so and reboot instead of showing a dead portal.
+    if (s_noIpRestarts > 3) s_noIpRestarts = 0;  // garbage after power-on
+    if (!apOk || WiFi.softAPIP() == IPAddress(0, 0, 0, 0)) {
+        // Survives ESP.restart(): at most 3 reboots, then stay on the error.
+        const bool giveUp = ++s_noIpRestarts > 3;
+        Serial.printf("[PORTAL] AP has no IP (internal heap %u B); %s\n",
+                      (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                      giveUp ? "giving up" : "restarting in 5 s");
+        // Keep the display lock until the restart (the face must not draw).
+        if (lockDisplayBus(2000)) {
+            M5.Display.fillScreen(TFT_BLACK);
+            M5.Display.setTextSize(2);
+            M5.Display.setTextColor(TFT_RED, TFT_BLACK);
+            M5.Display.setCursor(10, 90);
+            M5.Display.println("Wi-Fi error: no memory?");
+            M5.Display.setCursor(10, 130);
+            M5.Display.println(giveUp ? "Power-cycle the robot" : "Restarting...");
+        }
+        if (giveUp) {
+            s_noIpRestarts = 0;  // a power cycle starts over
+            for (;;) delay(1000);
+        }
+        delay(5000);
+        ESP.restart();
+    }
+    s_noIpRestarts = 0;
 
     Serial.printf("[PORTAL] AP up: SSID=%s  IP=%s\n",
                   PORTAL_AP_SSID, WiFi.softAPIP().toString().c_str());
@@ -234,8 +267,15 @@ void runWifiPortal() {
     portalServer.begin();
     Serial.println("[PORTAL] HTTP server started on port 80");
 
-    // Block here — no other tasks running, so no scheduling conflicts
+    // Block here — no other tasks running, so no scheduling conflicts.
+    // After 5 min without a save, reboot and retry the saved network (the
+    // router may simply have come back later than the robot).
+    const uint32_t portalStartMs = millis();
     while (true) {
+        if (millis() - portalStartMs > 5UL * 60UL * 1000UL && portalServer.client().connected() == false) {
+            Serial.println("[PORTAL] No new credentials in 5 min; restarting to retry Wi-Fi");
+            ESP.restart();
+        }
         portalServer.handleClient();
         M5.update();
         delay(10);

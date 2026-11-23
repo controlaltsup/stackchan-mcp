@@ -215,6 +215,7 @@ bool initSrService() {
                   s_running ? "Ready (say \"Hi ESP\")" : "Start FAILED", (unsigned long)(millis() - t0),
                   (unsigned)SR_COMMAND_COUNT, (unsigned)((s_psramBeforeStart - s_psramAfterStart) / 1024),
                   (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+    if (!s_running) showTextOverlay("Voice", "Voice commands failed", 3000);
     return s_running;
 }
 

@@ -29,6 +29,11 @@ uint32_t cameraSessionIdleTimeoutMs();
 // initialized camera and leaves touch suspended for the next frame.
 // Returns true on success, sets outBuf and outLen
 // Caller must free(*outBuf) after use
+// Voice build: hold internal DMA RAM for the camera (call before ESP-SR starts).
+void reserveCameraDma();
+// esp_err_t of the last camera init (0 = ok).
+int lastCameraError();
+
 bool captureJpeg(uint8_t** outBuf, size_t* outLen, int quality = 80);
 
 #endif

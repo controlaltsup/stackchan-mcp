@@ -93,6 +93,7 @@ void setup() {
     initMotionService();
 #if STACKCHAN_SR_ENABLED
     // Offline voice commands ("Hi ESP" + English commands); fed by the mic.
+    reserveCameraDma();  // before ESP-SR takes the internal DMA RAM
     initSrService();
 #endif
 

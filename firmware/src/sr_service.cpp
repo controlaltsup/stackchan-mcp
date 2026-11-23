@@ -276,44 +276,26 @@ static esp_err_t startSrEngine() {
 }
 
 // The camera needs one contiguous internal DMA buffer (up to 32 KB). With
-// ESP-SR running only ~16 KB of internal RAM is left, so stop ESP-SR (it
-// frees its internal task stacks and buffers), take the photo and start it
-// again (about a second; the wake word is deaf meanwhile).
+// ESP-SR running only ~16 KB of internal RAM is left. Stopping ESP-SR to
+// free it is not possible: sr_stop() crashes inside the MultiNet library
+// (coredump: assert multi_heap_free <- model_destroy multinet7_quantized.c:346
+// <- sr_stop). So only try the camera when the buffer fits.
 static constexpr size_t CAMERA_DMA_NEEDED = 36 * 1024;
 
-static bool captureWithSrPaused(uint8_t** jpg, size_t* len) {
-    const bool pause = s_running &&
-        heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL) < CAMERA_DMA_NEEDED;
-    if (pause) {
-        s_running = false;  // srFeedMic drops audio while stopped
-        s_srStopping = true;
-        sr_stop();
-        s_srStopping = false;
-        vTaskDelay(pdMS_TO_TICKS(50));  // idle tasks free the self-deleted SR task stacks
-        if (s_events) xQueueReset(s_events);  // no stale WAKE from the old engine
-        s_windowOpen = false;
-        Serial.printf("[SR] Paused for the camera: internal DMA largest block %u B\n",
-                      (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
-    }
-    const bool ok = captureJpeg(jpg, len, 80);
-    if (pause) {
-        if (s_stream) xStreamBufferReset(s_stream);
-        // A failed restart inside the ESP-SR HAL can abort or delete the
-        // calling task, so only restart with the same headroom as at boot.
-        const size_t internalFree = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
-        s_running = internalFree >= SR_MIN_INTERNAL_FREE && startSrEngine() == ESP_OK;
-        Serial.printf("[SR] %s after the camera (internal heap before %u B, now %u B)\n",
-                      s_running ? "Restarted" : "NOT restarted", (unsigned)internalFree,
-                      (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
-        if (!s_running) s_pendingOverlay = "Voice off: low memory";
-    }
-    return ok;
+static bool cameraFitsNow() {
+    return heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL) >= CAMERA_DMA_NEEDED;
 }
 
 static void takePhoto() {
     uint8_t* jpg = nullptr;
     size_t len = 0;
-    if (!captureWithSrPaused(&jpg, &len)) {
+    if (!isCameraSessionActive() && !cameraFitsNow()) {  // a session already holds its buffer
+        Serial.printf("[SR] Photo skipped: internal DMA largest block %u B\n",
+                      (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+        showTextOverlay("Photo", "No memory: use normal FW", 2500);
+        return;
+    }
+    if (!captureJpeg(&jpg, &len, 80)) {
         char msg[32];
         if (lastCameraError() != 0) snprintf(msg, sizeof(msg), "Camera failed 0x%x", lastCameraError());
         else snprintf(msg, sizeof(msg), "Camera busy");

@@ -114,6 +114,9 @@ static constexpr uint32_t COMMAND_WINDOW_MS = 6000;   // MultiNet timeout is 576
 static constexpr uint32_t WINDOW_FAILSAFE_MS = 15000;  // last resort without a TIMEOUT event
 // Shown from updateSrService(): during setup the boot splash drops overlays.
 static const char* s_pendingOverlay = nullptr;
+// Set while sr_stop() runs, so srFill() returns instead of waiting for audio.
+static volatile bool s_srStopping = false;
+static esp_err_t startSrEngine();
 // Internal heap ESP-SR needs on top of what Wi-Fi keeps using at runtime.
 static constexpr size_t SR_MIN_INTERNAL_FREE = 64 * 1024;
 static constexpr size_t REC_SAMPLES = SR_SAMPLE_RATE * 5;  // "record a sound": 5 s
@@ -157,7 +160,11 @@ static esp_err_t srFill(void* arg, void* out, size_t len, size_t* bytesRead, uin
     (void)timeoutMs;  // the feed task always waits; it is idle while the mic is off
     size_t got = 0;
     while (got < len) {
-        got += xStreamBufferReceive(s_stream, (uint8_t*)out + got, len - got, portMAX_DELAY);
+        got += xStreamBufferReceive(s_stream, (uint8_t*)out + got, len - got, pdMS_TO_TICKS(50));
+        if (s_srStopping && got < len) {  // sr_stop() waits for this task: hand back silence
+            memset((uint8_t*)out + got, 0, len - got);
+            got = len;
+        }
     }
     *bytesRead = got;
     return ESP_OK;
@@ -222,8 +229,7 @@ bool initSrService() {
     s_stream = xStreamBufferCreateStatic(SR_STREAM_BYTES, 1, s_streamStorage, &s_streamStruct);
     s_psramBeforeStart = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
     const uint32_t t0 = millis();
-    const esp_err_t err = sr_start(srFill, nullptr, SR_CHANNELS_MONO, SR_MODE_WAKEWORD, "M",
-                                   SR_COMMANDS, SR_COMMAND_COUNT, srEvent, nullptr);
+    const esp_err_t err = startSrEngine();
     s_psramAfterStart = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
     s_running = err == ESP_OK;
     Serial.printf("[SR] %s in %lu ms: %u phrases, PSRAM used %u KB, internal heap free %u\n",
@@ -264,10 +270,50 @@ static void restoreLeds() {
 }
 
 // ── Actions ─────────────────────────────────────────────────────────────────
+static esp_err_t startSrEngine() {
+    return sr_start(srFill, nullptr, SR_CHANNELS_MONO, SR_MODE_WAKEWORD, "M",
+                    SR_COMMANDS, SR_COMMAND_COUNT, srEvent, nullptr);
+}
+
+// The camera needs one contiguous internal DMA buffer (up to 32 KB). With
+// ESP-SR running only ~16 KB of internal RAM is left, so stop ESP-SR (it
+// frees its internal task stacks and buffers), take the photo and start it
+// again (about a second; the wake word is deaf meanwhile).
+static constexpr size_t CAMERA_DMA_NEEDED = 36 * 1024;
+
+static bool captureWithSrPaused(uint8_t** jpg, size_t* len) {
+    const bool pause = s_running &&
+        heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL) < CAMERA_DMA_NEEDED;
+    if (pause) {
+        s_running = false;  // srFeedMic drops audio while stopped
+        s_srStopping = true;
+        sr_stop();
+        s_srStopping = false;
+        vTaskDelay(pdMS_TO_TICKS(50));  // idle tasks free the self-deleted SR task stacks
+        if (s_events) xQueueReset(s_events);  // no stale WAKE from the old engine
+        s_windowOpen = false;
+        Serial.printf("[SR] Paused for the camera: internal DMA largest block %u B\n",
+                      (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+    }
+    const bool ok = captureJpeg(jpg, len, 80);
+    if (pause) {
+        if (s_stream) xStreamBufferReset(s_stream);
+        // A failed restart inside the ESP-SR HAL can abort or delete the
+        // calling task, so only restart with the same headroom as at boot.
+        const size_t internalFree = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+        s_running = internalFree >= SR_MIN_INTERNAL_FREE && startSrEngine() == ESP_OK;
+        Serial.printf("[SR] %s after the camera (internal heap before %u B, now %u B)\n",
+                      s_running ? "Restarted" : "NOT restarted", (unsigned)internalFree,
+                      (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+        if (!s_running) s_pendingOverlay = "Voice off: low memory";
+    }
+    return ok;
+}
+
 static void takePhoto() {
     uint8_t* jpg = nullptr;
     size_t len = 0;
-    if (!captureJpeg(&jpg, &len, 80)) {
+    if (!captureWithSrPaused(&jpg, &len)) {
         char msg[32];
         if (lastCameraError() != 0) snprintf(msg, sizeof(msg), "Camera failed 0x%x", lastCameraError());
         else snprintf(msg, sizeof(msg), "Camera busy");

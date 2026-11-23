@@ -35,7 +35,7 @@ static size_t s_fileCount = 0;
 static int s_index = -1;
 static uint8_t s_volume = SPEAKER_VOLUME;
 
-static uint8_t* s_in = nullptr;      // MP3 input buffer (internal RAM)
+static uint8_t* s_in = nullptr;      // MP3 input buffer (internal RAM, PSRAM if short)
 static size_t s_inLen = 0;           // valid bytes from s_in
 static size_t s_inPos = 0;           // decode position
 static bool s_eof = false;
@@ -53,8 +53,12 @@ static bool allocBuffers() {
         return false;
     }
     if (!s_decoder) s_decoder = MP3InitDecoder();
-    if (!s_in) s_in = (uint8_t*)heap_caps_malloc(IN_BUF_SIZE, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    if (!s_pcm) s_pcm = (int16_t*)heap_caps_malloc(1152 * 2 * sizeof(int16_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    // Internal RAM decodes faster; with ESP-SR running little is left, and
+    // Wi-Fi must keep its share, so fall back to PSRAM below 48 KB free.
+    const bool internalOk = heap_caps_get_free_size(MALLOC_CAP_INTERNAL) > 48 * 1024;
+    const uint32_t caps = internalOk ? (MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) : MALLOC_CAP_SPIRAM;
+    if (!s_in) s_in = (uint8_t*)heap_caps_malloc(IN_BUF_SIZE, caps);
+    if (!s_pcm) s_pcm = (int16_t*)heap_caps_malloc(1152 * 2 * sizeof(int16_t), caps);
     for (int i = 0; i < CHUNK_COUNT; ++i) {
         if (!s_chunks[i]) s_chunks[i] = (int16_t*)ps_malloc(CHUNK_SAMPLES * sizeof(int16_t));
         if (!s_chunks[i]) return false;

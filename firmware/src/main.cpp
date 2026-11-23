@@ -24,6 +24,7 @@
 #include "camera_service.h"
 #include "env_overlay.h"
 #include "status_service.h"
+#include <esp_system.h>
 #include "fw_version.h"
 #include "led_service.h"
 #include "outbound_service.h"
@@ -56,6 +57,7 @@ void setup() {
     }
 
     Serial.println("\n=== Stack-chan firmware ===");
+    Serial.printf("[BOOT] Reset reason: %d (%s)\n", (int)esp_reset_reason(), resetReasonName());
 
     auto spk_cfg = M5.Speaker.config();
     M5.Speaker.config(spk_cfg);

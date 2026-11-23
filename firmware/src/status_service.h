@@ -9,3 +9,6 @@ void updateStatusCache();
 void buildStatusJson(JsonDocument& doc);
 // The HTML page (static, inline CSS/JS, no external resources).
 extern const char STATUS_PAGE_HTML[];
+
+// Why the chip last reset (esp_reset_reason), e.g. "brownout", "panic".
+const char* resetReasonName();

@@ -1178,6 +1178,13 @@ static void handleEnv() {
     JsonObject sensors = doc["sensors"].to<JsonObject>();
     sensors["sht31"]   = isEnvAvailable() && !isnan(humidity);   // humidity only from SHT31
     sensors["qmp6988"] = isEnvAvailable() && !isnan(pressure);   // pressure only from QMP6988
+    doc["model"] = envModelName();
+    float gasOhm = NAN;
+    uint32_t gasAge = 0;
+    if (envGasResistance(gasOhm, gasAge) && !isnan(gasOhm)) {
+        doc["gas_resistance"] = (uint32_t)roundf(gasOhm);  // ohms, BME688 heater at 320 °C
+        doc["gas_age_s"] = gasAge / 1000;
+    }
 
     // An AM2302 next to the ENV unit: reported as a second reading.
     float amT = NAN, amH = NAN;

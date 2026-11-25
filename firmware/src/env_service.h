@@ -34,6 +34,8 @@ const char* envModelName();
 // ENV Pro only: last BME688 gas resistance in ohms (heater 320 °C, sampled at
 // most once a minute inside readEnv()). False if there is no reading yet.
 bool envGasResistance(float& ohms, uint32_t& ageMs);
+// Result of the last gas attempt ("ok", "not valid (0x2D=..)", ...), for /status.
+const char* envGasState();
 // Looks for an ENV unit on the free Grove ports if none was found yet.
 bool rescanEnvService();
 

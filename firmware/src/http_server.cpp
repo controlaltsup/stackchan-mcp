@@ -1179,6 +1179,7 @@ static void handleEnv() {
     sensors["sht31"]   = isEnvAvailable() && !isnan(humidity);   // humidity only from SHT31
     sensors["qmp6988"] = isEnvAvailable() && !isnan(pressure);   // pressure only from QMP6988
     doc["model"] = envModelName();
+    doc["gas_state"] = envGasState();
     float gasOhm = NAN;
     uint32_t gasAge = 0;
     if (envGasResistance(gasOhm, gasAge) && !isnan(gasOhm)) {

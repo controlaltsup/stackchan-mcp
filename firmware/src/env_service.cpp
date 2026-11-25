@@ -297,6 +297,9 @@ static int8_t  s_bmeHeatVal   = 0;
 static float   s_gasOhm       = NAN;   // last good gas resistance
 static uint32_t s_gasMs       = 0;     // millis() of that reading (0 = none)
 static uint32_t s_gasTryMs    = 0;     // last gas attempt, good or bad
+static char     s_gasState[48] = "waiting for first reading";  // shown on /status
+static uint8_t  s_gasReg2D    = 0;     // last raw 0x2D (gas LSBs + valid/stable flags)
+static constexpr uint32_t GAS_RETRY_MS = 10000;     // after a failed attempt
 static constexpr uint32_t GAS_INTERVAL_MS = 60000;  // heater self-heating stays negligible
 static constexpr float    GAS_HEATER_C    = 320.0f; // Bosch's usual target
 static constexpr uint16_t GAS_HEAT_MS     = 150;
@@ -359,6 +362,7 @@ static bool bmeInit(uint8_t addr) {
     s_bmeHeatRange = (heatRange & 0x30) >> 4;
     if (!s_bmeGasOk) {
         Serial.printf("[ENV] 0x%02X: variant 0x%02X, gas reading disabled (BME688 only)\n", addr, variant);
+        snprintf(s_gasState, sizeof(s_gasState), "off: variant 0x%02X (not a BME688)", variant);
     }
     if (k.t1 == 0 || k.p1 == 0) {
         Serial.printf("[ENV] BME688 @ 0x%02X: calibration looks empty\n", addr);
@@ -422,14 +426,25 @@ static bool bmeMeasure(uint8_t addr, float& temp, float& hum, float& press,
         return false;
     }
     // About 20 ms at these settings; poll new_data for up to 200 ms.
+    // Wait the nominal time first (Bosch API: TPH duration + heater time), then
+    // poll until new_data is set AND measuring/gas_measuring (0x60) are clear,
+    // so a stale new_data flag cannot end the wait before the gas step.
+    delay(20 + (withGas ? GAS_HEAT_MS : 0));
     uint8_t st = 0;
     const uint32_t t0 = millis();
-    do {
-        delay(10);
+    while (true) {
         if (!bmeRead(addr, BME_REG_STATUS, &st, 1)) st = 0;
-    } while (!(st & 0x80) && millis() - t0 < (withGas ? 500u : 200u));
-    if (!(st & 0x80)) {
+        if ((st & 0x80) && !(st & 0x60)) break;
+        if (millis() - t0 >= (withGas ? 500u : 200u)) break;
+        delay(10);
+    }
+    if (!(st & 0x80) || (st & 0x60)) {
         snprintf(s_lastError, sizeof(s_lastError), "BME688 no new data");
+        if (withGas) {
+            snprintf(s_gasState, sizeof(s_gasState), "no new data (status 0x%02X)", st);
+            bmeWrite(addr, BME_REG_CTRL_GAS_1, 0x00);
+            bmeWrite(addr, BME_REG_CTRL_GAS_0, 0x08);
+        }
         return false;
     }
     uint8_t d[8];
@@ -483,14 +498,23 @@ static bool bmeMeasure(uint8_t addr, float& temp, float& hum, float& press,
     if (withGas) {
         // Field 0 gas_r for the BME688: 0x2C (MSB), 0x2D (2 LSBs<7:6>,
         // gas_valid<5>, heat_stab<4>, gas_range<3:0>).
-        uint8_t g[2];
-        if (bmeRead(addr, 0x2C, g, 2) && (g[1] & 0x20) && (g[1] & 0x10)) {
+        // A value with gas_valid but no heat_stab is still reported (the
+        // heater did not quite reach 320 °C), flagged in the state string.
+        uint8_t g[2] = { 0, 0 };
+        if (!bmeRead(addr, 0x2C, g, 2)) {
+            snprintf(s_gasState, sizeof(s_gasState), "gas register read failed");
+        } else if (!(g[1] & 0x20)) {
+            snprintf(s_gasState, sizeof(s_gasState), "not valid (0x2D=0x%02X)", g[1]);
+        } else {
             const uint16_t adcG = (uint16_t)(((uint16_t)g[0] << 2) | (g[1] >> 6));
             const uint8_t range = g[1] & 0x0F;
             const float var1 = (float)(262144u >> range);
             const float var2 = 4096.0f + ((float)adcG - 512.0f) * 3.0f;
             gasOhm = 1000000.0f * var1 / var2;
+            if (g[1] & 0x10) snprintf(s_gasState, sizeof(s_gasState), "ok");
+            else snprintf(s_gasState, sizeof(s_gasState), "ok, heater not stable (0x2D=0x%02X)", g[1]);
         }
+        s_gasReg2D = g[1];
         // Heater off again for the plain readings.
         bmeWrite(addr, BME_REG_CTRL_GAS_1, 0x00);
         bmeWrite(addr, BME_REG_CTRL_GAS_0, 0x08);
@@ -640,6 +664,11 @@ bool isEnvAvailable() {
     return s_sht31Found || s_qmpFound || s_bmeFound;
 }
 
+const char* envGasState() {
+    if (!s_bmeFound) return "no ENV Pro";
+    return s_gasState;
+}
+
 bool envGasResistance(float& ohms, uint32_t& ageMs) {
     if (!s_bmeFound || s_gasMs == 0) return false;
     ohms = s_gasOhm;
@@ -692,7 +721,9 @@ bool readEnv(float& temperature, float& humidity, float& pressure) {
     if (s_bmeFound) {
         float t = NAN, h = NAN, p = NAN, g = NAN;
         const uint32_t now = millis();
-        const bool withGas = s_bmeGasOk && (s_gasTryMs == 0 || now - s_gasTryMs >= GAS_INTERVAL_MS);
+        // Once a minute; every 10 s until the first good value.
+        const uint32_t gasEvery = s_gasMs ? GAS_INTERVAL_MS : GAS_RETRY_MS;
+        const bool withGas = s_bmeGasOk && (s_gasTryMs == 0 || now - s_gasTryMs >= gasEvery);
         if (withGas) s_gasTryMs = now ? now : 1;
         if (bmeMeasure(s_bmeAddr, t, h, p, withGas, g)) {
             temperature = t;
@@ -703,6 +734,7 @@ bool readEnv(float& temperature, float& humidity, float& pressure) {
                 s_gasMs = millis();
                 if (s_gasMs == 0) s_gasMs = 1;
             }
+            if (withGas) Serial.printf("[ENV] BME688 gas: %s\n", s_gasState);
         } else {
             Serial.println("[ENV] BME688 read failed");
         }

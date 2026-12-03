@@ -928,6 +928,14 @@ void initPcmStreamService() {
     if (s_streamTask) {
         return;
     }
+#if STACKCHAN_SR_ENABLED
+    // Voice build: ESP-SR leaves almost no internal RAM (the camera and the
+    // MP3 decoder need a few KB of it), so this 8 KB stack lives in PSRAM.
+    // Safe because this task never touches flash (no SPIFFS/NVS/OTA): a
+    // PSRAM stack must not be in use while the flash cache is disabled.
+    xTaskCreatePinnedToCoreWithCaps(pcmStreamTask, "pcmStream", 8192, nullptr, 1, &s_streamTask, 1,
+                                    MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#else
     xTaskCreatePinnedToCore(
         pcmStreamTask,
         "pcmStream",
@@ -937,6 +945,7 @@ void initPcmStreamService() {
         &s_streamTask,
         1
     );
+#endif
 }
 
 bool isPcmStreamActive() {

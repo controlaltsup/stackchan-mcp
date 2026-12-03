@@ -122,6 +122,12 @@ void setup() {
     initPcmStreamService();
     initHttpServer();
     initOutboundService();
+#if STACKCHAN_SR_ENABLED
+    Serial.printf("[MEM] After setup: internal DMA free %u B, largest block %u B; internal free %u B\n",
+                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
+                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
+                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+#endif
 }
 
 void loop() {

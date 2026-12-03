@@ -74,6 +74,7 @@ bool connectWiFi() {
     WiFi.mode(WIFI_STA);
 
     // ── 1. NVS 保存的用户凭证（优先）────────────────────────────────────────
+    String deferredSsid, deferredPass;  // NVS network tried after config.h
     {
         Preferences prefs;
         prefs.begin("wifi", true);   // read-only
@@ -81,7 +82,24 @@ bool connectWiFi() {
         String nvsPass = prefs.getString("pass", "");
         prefs.end();
 
-        if (nvsSsid.length() > 0) {
+        // Same SSID as a network in config.h: try config.h's password first and
+        // the saved one only if that fails (an outdated or empty saved password
+        // cost 15 s at every boot, reason 210).
+        bool inConfig = false;
+#if WIFI_NETWORK_COUNT >= 1
+        if (nvsSsid == WIFI_SSID_0) inConfig = true;
+#endif
+#if WIFI_NETWORK_COUNT >= 2
+        if (nvsSsid == WIFI_SSID_1) inConfig = true;
+#endif
+#if WIFI_NETWORK_COUNT >= 3
+        if (nvsSsid == WIFI_SSID_2) inConfig = true;
+#endif
+        if (inConfig) {
+            Serial.printf("[WIFI] NVS SSID %s is also in config.h; trying config.h first\n", nvsSsid.c_str());
+            deferredSsid = nvsSsid;
+            deferredPass = nvsPass;
+        } else if (nvsSsid.length() > 0) {
             Serial.printf("[WIFI] NVS credentials found: %s\n", nvsSsid.c_str());
             if (tryConnect(nvsSsid.c_str(), nvsPass.c_str())) {
                 return true;
@@ -111,6 +129,10 @@ bool connectWiFi() {
         if (tryConnect(NETWORKS[i].ssid, NETWORKS[i].pass)) {
             return true;
         }
+    }
+
+    if (deferredSsid.length() > 0 && tryConnect(deferredSsid.c_str(), deferredPass.c_str())) {
+        return true;
     }
 
     // ── 全部失败 ──────────────────────────────────────────────────────────────

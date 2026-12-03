@@ -3,6 +3,7 @@
 #include <string.h>
 #include "idle_face.h"
 #include "grove_bus.h"
+#include "grove_i2c.h"
 #include "camera_service.h"
 #include "env_service.h"
 #include "mic_service.h"
@@ -57,8 +58,8 @@ uint32_t getLastUnitEventSeq() {
 static bool probe(uint8_t addr) {
     // M5's start() only queues the address; the ACK/NACK is reported by
     // stop() (I2C_Class::scanID() is start() && stop()).
-    const bool started = M5.Ex_I2C.start(addr, false, UNIT_I2C_FREQ);
-    const bool acked = M5.Ex_I2C.stop();
+    const bool started = GroveI2C.start(addr, false, UNIT_I2C_FREQ);
+    const bool acked = GroveI2C.stop();
     return started && acked;
 }
 
@@ -111,11 +112,11 @@ static GrovePort s_gesturePort = GROVE_NONE;
 static uint32_t s_lastGesturePollMs = 0;
 
 static bool pajWrite(uint8_t reg, uint8_t val) {
-    return M5.Ex_I2C.writeRegister8(PAJ_ADDR, reg, val, UNIT_I2C_FREQ);
+    return GroveI2C.writeRegister8(PAJ_ADDR, reg, val, UNIT_I2C_FREQ);
 }
 
 static bool pajRead(uint8_t reg, uint8_t& val) {
-    return M5.Ex_I2C.readRegister(PAJ_ADDR, reg, &val, 1, UNIT_I2C_FREQ);
+    return GroveI2C.readRegister(PAJ_ADDR, reg, &val, 1, UNIT_I2C_FREQ);
 }
 
 static bool initGesture() {
@@ -193,12 +194,12 @@ static char s_lastUid[24] = "";
 static uint8_t s_missedPolls = 0;
 
 static bool rcWrite(uint8_t reg, uint8_t val) {
-    return M5.Ex_I2C.writeRegister8(RFID_ADDR, reg, val, UNIT_I2C_FREQ);
+    return GroveI2C.writeRegister8(RFID_ADDR, reg, val, UNIT_I2C_FREQ);
 }
 
 static uint8_t rcRead(uint8_t reg) {
     uint8_t v = 0;
-    M5.Ex_I2C.readRegister(RFID_ADDR, reg, &v, 1, UNIT_I2C_FREQ);
+    GroveI2C.readRegister(RFID_ADDR, reg, &v, 1, UNIT_I2C_FREQ);
     return v;
 }
 

@@ -12,7 +12,7 @@
 #include "playback_service.h"
 #include "servo_service.h"
 
-static constexpr uint32_t OVERLAY_SHOW_MS = 2000;  // same as card/gesture style, 2 s
+static constexpr uint32_t OVERLAY_SHOW_MS = 4000;  // up to 4 lines: T/H, pressure, gas, AM2302
 static constexpr uint32_t BLOCKED_RETRY_MS = 4000;
 static uint32_t s_nextMs = 0;
 
@@ -32,11 +32,22 @@ void updateEnvOverlay() {
     }
     s_nextMs = now + STACKCHAN_ENV_OVERLAY_MS;
 
-    char body[96] = "";
+    char body[160] = "";
     float t = NAN, h = NAN, p = NAN;
-    if (isEnvAvailable() && readEnv(t, h, p) && !isnan(t)) {
-        if (!isnan(h)) snprintf(body, sizeof(body), "%.1f\xC2\xB0" "C %.0f%%", t, h);
-        else snprintf(body, sizeof(body), "%.1f\xC2\xB0" "C", t);
+    if (isEnvAvailable() && readEnv(t, h, p)) {
+        size_t len = 0;
+        if (!isnan(t) && !isnan(h)) len = snprintf(body, sizeof(body), "%.1f\xC2\xB0" "C  %.0f%%", t, h);
+        else if (!isnan(t)) len = snprintf(body, sizeof(body), "%.1f\xC2\xB0" "C", t);
+        if (!isnan(p) && len < sizeof(body)) {
+            len += snprintf(body + len, sizeof(body) - len, "%s%.1f hPa", len ? "\n" : "", p);
+        }
+        // ENV Pro gas resistance (last value, refreshed once a minute).
+        float gas = NAN;
+        uint32_t gasAge = 0;
+        if (envGasResistance(gas, gasAge) && !isnan(gas) && len < sizeof(body)) {
+            len += snprintf(body + len, sizeof(body) - len, "%sGas %.1f k\xCE\xA9", len ? "\n" : "", gas / 1000.0f);
+        }
+        if (len >= sizeof(body)) body[sizeof(body) - 1] = '\0';
     }
     // AM2302: only its cached reading once found (never the pin search here).
     float at = NAN, ah = NAN;

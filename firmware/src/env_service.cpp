@@ -1,5 +1,6 @@
 #include "env_service.h"
 #include "grove_bus.h"
+#include "grove_i2c.h"
 #include "camera_service.h"
 #include <Arduino.h>
 #include <Wire.h>
@@ -25,12 +26,17 @@ static constexpr uint8_t SHT31_ADDR_PRIMARY   = 0x44;
 static constexpr uint8_t SHT31_ADDR_ALTERNATE = 0x45;
 static constexpr uint8_t QMP_ADDR_PRIMARY      = 0x70;
 static constexpr uint8_t QMP_ADDR_ALTERNATE    = 0x56;
+// BME688 (M5Stack ENV Pro): 0x77 (SDO high, the ENV Pro default) or 0x76
+static constexpr uint8_t BME_ADDR_PRIMARY      = 0x77;
+static constexpr uint8_t BME_ADDR_ALTERNATE    = 0x76;
 
 // ── Module state ─────────────────────────────────────────────────────────────
 static bool    s_sht31Found   = false;
 static bool    s_qmpFound     = false;
 static uint8_t s_sht31Addr   = 0;
 static uint8_t s_qmpAddr     = 0;
+static bool    s_bmeFound    = false;  // BME688 (ENV Pro)
+static uint8_t s_bmeAddr     = 0;
 static float s_cacheT = NAN, s_cacheH = NAN, s_cacheP = NAN;  // last good readEnv()
 static uint32_t s_cacheMs = 0;
 static GrovePort s_envPort = GROVE_NONE;  // Grove port where the ENV III was found
@@ -67,8 +73,8 @@ static uint32_t s_dbgRawP = 0, s_dbgRawT = 0;
 static bool i2cProbe(uint8_t addr) {
     // M5's start() only queues the address; the ACK/NACK is reported by
     // stop() (I2C_Class::scanID() is start() && stop()).
-    const bool started = M5.Ex_I2C.start(addr, false, I2C_FREQ);
-    const bool acked = M5.Ex_I2C.stop();
+    const bool started = GroveI2C.start(addr, false, I2C_FREQ);
+    const bool acked = GroveI2C.stop();
     return started && acked;
 }
 
@@ -76,9 +82,9 @@ static bool i2cProbe(uint8_t addr) {
 // Issue a soft-reset so the sensor starts from a known state.
 static void sht31SoftReset(uint8_t addr) {
     const uint8_t cmd[2] = { 0x30, 0xA2 };
-    M5.Ex_I2C.start(addr, false, I2C_FREQ);
-    M5.Ex_I2C.write(cmd, 2);
-    M5.Ex_I2C.stop();
+    GroveI2C.start(addr, false, I2C_FREQ);
+    GroveI2C.write(cmd, 2);
+    GroveI2C.stop();
     delay(15);
 }
 
@@ -88,22 +94,22 @@ static bool sht31Read(uint8_t addr, float& temp, float& hum) {
     // 0x2C06 = 单次测量、高重复度、开启 clock stretching。
     // 比 0x2400 更稳：由传感器拉住时钟线直到数据就绪，不依赖主机 delay。
     const uint8_t cmd[2] = { 0x2C, 0x06 };
-    if (!M5.Ex_I2C.start(addr, false, I2C_FREQ) || !M5.Ex_I2C.write(cmd, 2)) {
-        M5.Ex_I2C.stop();
+    if (!GroveI2C.start(addr, false, I2C_FREQ) || !GroveI2C.write(cmd, 2)) {
+        GroveI2C.stop();
         snprintf(s_lastError, sizeof(s_lastError), "cmd write failed");
         return false;
     }
-    M5.Ex_I2C.stop();
+    GroveI2C.stop();
 
     delay(20);
 
     uint8_t raw[6];
-    if (!M5.Ex_I2C.start(addr, true, I2C_FREQ) || !M5.Ex_I2C.read(raw, 6)) {
-        M5.Ex_I2C.stop();
+    if (!GroveI2C.start(addr, true, I2C_FREQ) || !GroveI2C.read(raw, 6)) {
+        GroveI2C.stop();
         snprintf(s_lastError, sizeof(s_lastError), "read failed");
         return false;
     }
-    M5.Ex_I2C.stop();
+    GroveI2C.stop();
 
     // CRC-8 check (polynomial 0x31, init 0xFF)
     auto crc8 = [](const uint8_t* data, int len) -> uint8_t {
@@ -144,35 +150,35 @@ static constexpr uint8_t QMP_REG_CALIB     = 0xA0;  // calibration block start
 
 static uint8_t qmpReadReg(uint8_t addr, uint8_t reg) {
     uint8_t val = 0;
-    if (M5.Ex_I2C.start(addr, false, I2C_FREQ) && M5.Ex_I2C.write(&reg, 1)) {
-        M5.Ex_I2C.stop();
-        if (M5.Ex_I2C.start(addr, true, I2C_FREQ)) {
-            M5.Ex_I2C.read(&val, 1);
+    if (GroveI2C.start(addr, false, I2C_FREQ) && GroveI2C.write(&reg, 1)) {
+        GroveI2C.stop();
+        if (GroveI2C.start(addr, true, I2C_FREQ)) {
+            GroveI2C.read(&val, 1);
         }
     }
-    M5.Ex_I2C.stop();
+    GroveI2C.stop();
     return val;
 }
 
 static bool qmpReadBurst(uint8_t addr, uint8_t reg, uint8_t* buf, uint8_t len) {
-    if (!M5.Ex_I2C.start(addr, false, I2C_FREQ) || !M5.Ex_I2C.write(&reg, 1)) {
-        M5.Ex_I2C.stop();
+    if (!GroveI2C.start(addr, false, I2C_FREQ) || !GroveI2C.write(&reg, 1)) {
+        GroveI2C.stop();
         return false;
     }
-    M5.Ex_I2C.stop();
-    if (!M5.Ex_I2C.start(addr, true, I2C_FREQ) || !M5.Ex_I2C.read(buf, len)) {
-        M5.Ex_I2C.stop();
+    GroveI2C.stop();
+    if (!GroveI2C.start(addr, true, I2C_FREQ) || !GroveI2C.read(buf, len)) {
+        GroveI2C.stop();
         return false;
     }
-    M5.Ex_I2C.stop();
+    GroveI2C.stop();
     return true;
 }
 
 static void qmpWriteReg(uint8_t addr, uint8_t reg, uint8_t val) {
-    M5.Ex_I2C.start(addr, false, I2C_FREQ);
-    { uint8_t _b = (reg); M5.Ex_I2C.write(&_b, 1); }
-    { uint8_t _b = (val); M5.Ex_I2C.write(&_b, 1); }
-    (M5.Ex_I2C.stop(), 0);
+    GroveI2C.start(addr, false, I2C_FREQ);
+    { uint8_t _b = (reg); GroveI2C.write(&_b, 1); }
+    { uint8_t _b = (val); GroveI2C.write(&_b, 1); }
+    (GroveI2C.stop(), 0);
 }
 
 // Convert two consecutive bytes (big-endian) to a signed 16-bit integer.
@@ -258,6 +264,265 @@ static bool qmpRead(uint8_t addr, float& pressure, float& tempOut) {
     return true;
 }
 
+
+// ── BME688 (M5Stack ENV Pro) ─────────────────────────────────────────────────
+// Temperature, humidity and pressure in forced mode, gas heater off (it would
+// warm the sensor and bias the temperature). Register map and float
+// compensation from the Bosch BME68x datasheet / BME68x-Sensor-API.
+static constexpr uint8_t BME_REG_CHIP_ID    = 0xD0;  // reads 0x61 (BME680/BME688)
+static constexpr uint8_t BME_CHIP_ID        = 0x61;
+static constexpr uint8_t BME_REG_RESET      = 0xE0;  // write 0xB6
+static constexpr uint8_t BME_REG_CTRL_GAS_0 = 0x70;  // bit 3 heat_off
+static constexpr uint8_t BME_REG_CTRL_GAS_1 = 0x71;  // run_gas / nb_conv
+static constexpr uint8_t BME_REG_CTRL_HUM   = 0x72;  // osrs_h<2:0>
+static constexpr uint8_t BME_REG_CTRL_MEAS  = 0x74;  // osrs_t<7:5> osrs_p<4:2> mode<1:0>
+static constexpr uint8_t BME_REG_CONFIG     = 0x75;  // filter<4:2>
+static constexpr uint8_t BME_REG_STATUS     = 0x1D;  // field 0: bit 7 new_data, bit 5 measuring
+static constexpr uint8_t BME_REG_DATA       = 0x1F;  // press(3) temp(3) hum(2)
+
+struct BmeCal {
+    uint16_t t1; int16_t t2; int8_t t3;
+    uint16_t p1; int16_t p2; int8_t p3; int16_t p4; int16_t p5;
+    int8_t p6; int8_t p7; int16_t p8; int16_t p9; uint8_t p10;
+    uint16_t h1; uint16_t h2; int8_t h3; int8_t h4; int8_t h5; uint8_t h6; int8_t h7;
+};
+static BmeCal s_bmeCal = {};
+static bool s_bmeCalOk = false;
+// Gas heater calibration (BME688 / "high" variant only; a BME680 has a
+// different gas formula and is read without gas).
+static bool    s_bmeGasOk     = false;
+static uint8_t s_bmeGh1 = 0, s_bmeGh3 = 0;  // gh1, gh3 are int8 in the API
+static int16_t s_bmeGh2 = 0;
+static uint8_t s_bmeHeatRange = 0;
+static int8_t  s_bmeHeatVal   = 0;
+static float   s_gasOhm       = NAN;   // last good gas resistance
+static uint32_t s_gasMs       = 0;     // millis() of that reading (0 = none)
+static uint32_t s_gasTryMs    = 0;     // last gas attempt, good or bad
+static char     s_gasState[48] = "waiting for first reading";  // shown on /status
+static uint8_t  s_gasReg2D    = 0;     // last raw 0x2D (gas LSBs + valid/stable flags)
+static constexpr uint32_t GAS_RETRY_MS = 10000;     // after a failed attempt
+static constexpr uint32_t GAS_INTERVAL_MS = 60000;  // heater self-heating stays negligible
+static constexpr float    GAS_HEATER_C    = 320.0f; // Bosch's usual target
+static constexpr uint16_t GAS_HEAT_MS     = 150;
+
+static bool bmeRead(uint8_t addr, uint8_t reg, uint8_t* buf, size_t len) {
+    return GroveI2C.readRegister(addr, reg, buf, len, I2C_FREQ);
+}
+
+static bool bmeWrite(uint8_t addr, uint8_t reg, uint8_t val) {
+    return GroveI2C.writeRegister8(addr, reg, val, I2C_FREQ);
+}
+
+static bool bmeInit(uint8_t addr) {
+    uint8_t id = 0;
+    if (!bmeRead(addr, BME_REG_CHIP_ID, &id, 1) || id != BME_CHIP_ID) {
+        Serial.printf("[ENV] 0x%02X: chip ID 0x%02X, not a BME688 (expected 0x61)\n", addr, id);
+        return false;
+    }
+    bmeWrite(addr, BME_REG_RESET, 0xB6);
+    delay(10);
+
+    // Calibration: 23 bytes at 0x8A, 14 bytes at 0xE1 (BME68x API coeff1/coeff2).
+    uint8_t c1[23], c2[14];
+    if (!bmeRead(addr, 0x8A, c1, sizeof(c1)) || !bmeRead(addr, 0xE1, c2, sizeof(c2))) {
+        Serial.printf("[ENV] BME688 @ 0x%02X: calibration read failed\n", addr);
+        return false;
+    }
+    BmeCal& k = s_bmeCal;
+    k.t2  = (int16_t)(((uint16_t)c1[1] << 8) | c1[0]);
+    k.t3  = (int8_t)c1[2];
+    k.p1  = (uint16_t)(((uint16_t)c1[5] << 8) | c1[4]);
+    k.p2  = (int16_t)(((uint16_t)c1[7] << 8) | c1[6]);
+    k.p3  = (int8_t)c1[8];
+    k.p4  = (int16_t)(((uint16_t)c1[11] << 8) | c1[10]);
+    k.p5  = (int16_t)(((uint16_t)c1[13] << 8) | c1[12]);
+    k.p7  = (int8_t)c1[14];
+    k.p6  = (int8_t)c1[15];
+    k.p8  = (int16_t)(((uint16_t)c1[19] << 8) | c1[18]);
+    k.p9  = (int16_t)(((uint16_t)c1[21] << 8) | c1[20]);
+    k.p10 = c1[22];
+    // 0xE1 h2 MSB, 0xE2 h2 LSB<7:4> / h1 LSB<3:0>, 0xE3 h1 MSB, 0xE4..0xE8 h3..h7,
+    // 0xE9/0xEA t1.
+    k.h2  = (uint16_t)(((uint16_t)c2[0] << 4) | (c2[1] >> 4));
+    k.h1  = (uint16_t)(((uint16_t)c2[2] << 4) | (c2[1] & 0x0F));
+    k.h3  = (int8_t)c2[3];
+    k.h4  = (int8_t)c2[4];
+    k.h5  = (int8_t)c2[5];
+    k.h6  = c2[6];
+    k.h7  = (int8_t)c2[7];
+    k.t1  = (uint16_t)(((uint16_t)c2[9] << 8) | c2[8]);
+    // Gas heater: gh2 0xEC:0xEB, gh1 0xED, gh3 0xEE; res_heat_val 0x00,
+    // res_heat_range 0x02<5:4>; variant 0xF0 (0x01 = BME688).
+    s_bmeGh2 = (int16_t)(((uint16_t)c2[11] << 8) | c2[10]);
+    s_bmeGh1 = c2[12];
+    s_bmeGh3 = c2[13];
+    uint8_t heatVal = 0, heatRange = 0, variant = 0;
+    s_bmeGasOk = bmeRead(addr, 0x00, &heatVal, 1) && bmeRead(addr, 0x02, &heatRange, 1) &&
+                 bmeRead(addr, 0xF0, &variant, 1) && variant == 0x01;
+    s_bmeHeatVal = (int8_t)heatVal;
+    s_bmeHeatRange = (heatRange & 0x30) >> 4;
+    if (!s_bmeGasOk) {
+        Serial.printf("[ENV] 0x%02X: variant 0x%02X, gas reading disabled (BME688 only)\n", addr, variant);
+        snprintf(s_gasState, sizeof(s_gasState), "off: variant 0x%02X (not a BME688)", variant);
+    }
+    if (k.t1 == 0 || k.p1 == 0) {
+        Serial.printf("[ENV] BME688 @ 0x%02X: calibration looks empty\n", addr);
+        return false;
+    }
+
+    // Gas off, humidity x2, IIR filter 3; T x2 / P x4 are set on each trigger.
+    bmeWrite(addr, BME_REG_CTRL_GAS_1, 0x00);
+    bmeWrite(addr, BME_REG_CTRL_GAS_0, 0x08);
+    bmeWrite(addr, BME_REG_CTRL_HUM, 0x02);
+    bmeWrite(addr, BME_REG_CONFIG, 0x02 << 2);
+    s_bmeCalOk = true;
+    return true;
+}
+
+// Heater resistance code for a target temperature (BME68x API calc_res_heat, float).
+static uint8_t bmeHeaterCode(float targetC, float ambientC) {
+    if (targetC > 400.0f) targetC = 400.0f;
+    const float v1 = ((float)(int8_t)s_bmeGh1 / 16.0f) + 49.0f;
+    const float v2 = (((float)s_bmeGh2 / 32768.0f) * 0.0005f) + 0.00235f;
+    const float v3 = (float)(int8_t)s_bmeGh3 / 1024.0f;
+    const float v4 = v1 * (1.0f + v2 * targetC);
+    const float v5 = v4 + v3 * ambientC;
+    const float r = 3.4f * ((v5 * (4.0f / (4.0f + (float)s_bmeHeatRange)) *
+                             (1.0f / (1.0f + (float)s_bmeHeatVal * 0.002f))) - 25.0f);
+    if (r <= 0.0f) return 0;
+    if (r >= 255.0f) return 255;
+    return (uint8_t)r;
+}
+
+// gas_wait code: 6-bit value times a 1/4/16/64 multiplier (BME68x API calc_gas_wait).
+static uint8_t bmeGasWaitCode(uint16_t ms) {
+    if (ms >= 0xFC0) return 0xFF;
+    uint8_t factor = 0;
+    while (ms > 0x3F) { ms /= 4; ++factor; }
+    return (uint8_t)(ms + factor * 64);
+}
+
+// withGas: also run the heater and fill gasOhm (NAN if the result is not valid).
+static bool bmeMeasure(uint8_t addr, float& temp, float& hum, float& press,
+                       bool withGas, float& gasOhm) {
+    gasOhm = NAN;
+    if (!s_bmeCalOk) return false;
+    // Re-send humidity/filter settings each time: a unit re-plugged at runtime
+    // powers up with humidity sampling off.
+    bmeWrite(addr, BME_REG_CTRL_HUM, 0x02);
+    bmeWrite(addr, BME_REG_CONFIG, 0x02 << 2);
+    if (withGas) {
+        const float ambient = isnan(s_cacheT) ? 25.0f : s_cacheT;
+        bmeWrite(addr, 0x5A, bmeHeaterCode(GAS_HEATER_C, ambient));  // res_heat_0
+        bmeWrite(addr, 0x64, bmeGasWaitCode(GAS_HEAT_MS));            // gas_wait_0
+        bmeWrite(addr, BME_REG_CTRL_GAS_0, 0x00);                     // heater on
+        bmeWrite(addr, BME_REG_CTRL_GAS_1, 0x20);                     // run_gas (BME688), profile 0
+    } else {
+        bmeWrite(addr, BME_REG_CTRL_GAS_1, 0x00);
+        bmeWrite(addr, BME_REG_CTRL_GAS_0, 0x08);
+    }
+    // osrs_t = x2 (010), osrs_p = x4 (011), mode = forced (01)
+    if (!bmeWrite(addr, BME_REG_CTRL_MEAS, (0x02 << 5) | (0x03 << 2) | 0x01)) {
+        snprintf(s_lastError, sizeof(s_lastError), "BME688 trigger failed");
+        return false;
+    }
+    // About 20 ms at these settings; poll new_data for up to 200 ms.
+    // Wait the nominal time first (Bosch API: TPH duration + heater time), then
+    // poll until new_data is set AND measuring/gas_measuring (0x60) are clear,
+    // so a stale new_data flag cannot end the wait before the gas step.
+    delay(20 + (withGas ? GAS_HEAT_MS : 0));
+    uint8_t st = 0;
+    const uint32_t t0 = millis();
+    while (true) {
+        if (!bmeRead(addr, BME_REG_STATUS, &st, 1)) st = 0;
+        if ((st & 0x80) && !(st & 0x60)) break;
+        if (millis() - t0 >= (withGas ? 500u : 200u)) break;
+        delay(10);
+    }
+    if (!(st & 0x80) || (st & 0x60)) {
+        snprintf(s_lastError, sizeof(s_lastError), "BME688 no new data");
+        if (withGas) {
+            snprintf(s_gasState, sizeof(s_gasState), "no new data (status 0x%02X)", st);
+            bmeWrite(addr, BME_REG_CTRL_GAS_1, 0x00);
+            bmeWrite(addr, BME_REG_CTRL_GAS_0, 0x08);
+        }
+        return false;
+    }
+    uint8_t d[8];
+    if (!bmeRead(addr, BME_REG_DATA, d, sizeof(d))) {
+        snprintf(s_lastError, sizeof(s_lastError), "BME688 read failed");
+        return false;
+    }
+    const uint32_t adcP = ((uint32_t)d[0] << 12) | ((uint32_t)d[1] << 4) | (d[2] >> 4);
+    const uint32_t adcT = ((uint32_t)d[3] << 12) | ((uint32_t)d[4] << 4) | (d[5] >> 4);
+    const uint16_t adcH = (uint16_t)(((uint16_t)d[6] << 8) | d[7]);
+    const BmeCal& k = s_bmeCal;
+
+    // Temperature
+    float v1 = ((float)adcT / 16384.0f - (float)k.t1 / 1024.0f) * (float)k.t2;
+    float v2 = (float)adcT / 131072.0f - (float)k.t1 / 8192.0f;
+    v2 = v2 * v2 * ((float)k.t3 * 16.0f);
+    const float tFine = v1 + v2;
+    temp = tFine / 5120.0f;
+
+    // Pressure (Pa)
+    v1 = tFine / 2.0f - 64000.0f;
+    v2 = v1 * v1 * ((float)k.p6 / 131072.0f);
+    v2 = v2 + v1 * (float)k.p5 * 2.0f;
+    v2 = v2 / 4.0f + (float)k.p4 * 65536.0f;
+    v1 = (((float)k.p3 * v1 * v1) / 16384.0f + (float)k.p2 * v1) / 524288.0f;
+    v1 = (1.0f + v1 / 32768.0f) * (float)k.p1;
+    float p = 1048576.0f - (float)adcP;
+    if (v1 != 0.0f) {
+        p = ((p - v2 / 4096.0f) * 6250.0f) / v1;
+        const float a = (float)k.p9 * p * p / 2147483648.0f;
+        const float b = p * ((float)k.p8 / 32768.0f);
+        const float c = (p / 256.0f) * (p / 256.0f) * (p / 256.0f) * ((float)k.p10 / 131072.0f);
+        p = p + (a + b + c + (float)k.p7 * 128.0f) / 16.0f;
+    } else {
+        p = NAN;
+    }
+    press = p / 100.0f;  // Pa → hPa
+
+    // Humidity (%)
+    const float tc = temp;
+    v1 = (float)adcH - ((float)k.h1 * 16.0f + ((float)k.h3 / 2.0f) * tc);
+    v2 = v1 * (((float)k.h2 / 262144.0f) *
+               (1.0f + ((float)k.h4 / 16384.0f) * tc + ((float)k.h5 / 1048576.0f) * tc * tc));
+    const float v3 = (float)k.h6 / 16384.0f;
+    const float v4 = (float)k.h7 / 2097152.0f;
+    float h = v2 + (v3 + v4 * tc) * v2 * v2;
+    if (h > 100.0f) h = 100.0f;
+    if (h < 0.0f) h = 0.0f;
+    hum = h;
+
+    if (withGas) {
+        // Field 0 gas_r for the BME688: 0x2C (MSB), 0x2D (2 LSBs<7:6>,
+        // gas_valid<5>, heat_stab<4>, gas_range<3:0>).
+        // A value with gas_valid but no heat_stab is still reported (the
+        // heater did not quite reach 320 °C), flagged in the state string.
+        uint8_t g[2] = { 0, 0 };
+        if (!bmeRead(addr, 0x2C, g, 2)) {
+            snprintf(s_gasState, sizeof(s_gasState), "gas register read failed");
+        } else if (!(g[1] & 0x20)) {
+            snprintf(s_gasState, sizeof(s_gasState), "not valid (0x2D=0x%02X)", g[1]);
+        } else {
+            const uint16_t adcG = (uint16_t)(((uint16_t)g[0] << 2) | (g[1] >> 6));
+            const uint8_t range = g[1] & 0x0F;
+            const float var1 = (float)(262144u >> range);
+            const float var2 = 4096.0f + ((float)adcG - 512.0f) * 3.0f;
+            gasOhm = 1000000.0f * var1 / var2;
+            if (g[1] & 0x10) snprintf(s_gasState, sizeof(s_gasState), "ok");
+            else snprintf(s_gasState, sizeof(s_gasState), "ok, heater not stable (0x2D=0x%02X)", g[1]);
+        }
+        s_gasReg2D = g[1];
+        // Heater off again for the plain readings.
+        bmeWrite(addr, BME_REG_CTRL_GAS_1, 0x00);
+        bmeWrite(addr, BME_REG_CTRL_GAS_0, 0x08);
+    }
+    return true;
+}
+
 // ── QMP6988 initialisation ────────────────────────────────────────────────────
 static bool qmpInit(uint8_t addr) {
     // Verify chip ID (should be 0x5C)
@@ -321,9 +586,10 @@ bool initEnvService() {
         return false;
     }
 
-    Serial.printf("[ENV] Ready — SHT31:%s QMP6988:%s (bus: %s)\n",
+    Serial.printf("[ENV] Ready — SHT31:%s QMP6988:%s BME688:%s (bus: %s)\n",
                   s_sht31Found ? "yes" : "no",
                   s_qmpFound ? "yes" : "no",
+                  s_bmeFound ? "yes" : "no",
                   s_usingPortA ? "PortA" : "internal");
     return true;
 }
@@ -377,16 +643,49 @@ static bool scanCurrentBus() {
         }
     }
 
-    return s_sht31Found || s_qmpFound;
+    // ENV Pro (BME688). Only looked for when no ENV III answered on this port.
+    s_bmeFound = false;
+    s_bmeAddr  = 0;
+    if (!s_sht31Found && !s_qmpFound) {
+        const uint8_t bmeCandidates[] = { BME_ADDR_PRIMARY, BME_ADDR_ALTERNATE };
+        for (uint8_t candidate : bmeCandidates) {
+            if (i2cProbe(candidate) && bmeInit(candidate)) {
+                s_bmeAddr  = candidate;
+                s_bmeFound = true;
+                Serial.printf("[ENV] BME688 (ENV Pro) found @ 0x%02X\n", candidate);
+                break;
+            }
+        }
+    }
+
+    return s_sht31Found || s_qmpFound || s_bmeFound;
 }
 
 bool isEnvAvailable() {
-    return s_sht31Found || s_qmpFound;
+    return s_sht31Found || s_qmpFound || s_bmeFound;
+}
+
+const char* envGasState() {
+    if (!s_bmeFound) return "no ENV Pro";
+    return s_gasState;
+}
+
+bool envGasResistance(float& ohms, uint32_t& ageMs) {
+    if (!s_bmeFound || s_gasMs == 0) return false;
+    ohms = s_gasOhm;
+    ageMs = millis() - s_gasMs;
+    return true;
+}
+
+const char* envModelName() {
+    if (s_bmeFound) return "ENV Pro";
+    if (s_sht31Found || s_qmpFound) return "ENV III";
+    return "none";
 }
 
 
 bool readEnv(float& temperature, float& humidity, float& pressure) {
-    if (!s_sht31Found && !s_qmpFound) return false;
+    if (!s_sht31Found && !s_qmpFound && !s_bmeFound) return false;
     // Camera XCLK shares G2 with port A: no Grove I2C during a camera session.
     if (isCameraSessionActive()) return false;
     if (!selectGrovePort(s_envPort)) return false;
@@ -417,6 +716,28 @@ bool readEnv(float& temperature, float& humidity, float& pressure) {
             if (!s_sht31Found) temperature = tQmp;
         } else {
             Serial.println("[ENV] QMP6988 read failed");
+        }
+    }
+
+    if (s_bmeFound) {
+        float t = NAN, h = NAN, p = NAN, g = NAN;
+        const uint32_t now = millis();
+        // Once a minute; every 10 s until the first good value.
+        const uint32_t gasEvery = s_gasMs ? GAS_INTERVAL_MS : GAS_RETRY_MS;
+        const bool withGas = s_bmeGasOk && (s_gasTryMs == 0 || now - s_gasTryMs >= gasEvery);
+        if (withGas) s_gasTryMs = now ? now : 1;
+        if (bmeMeasure(s_bmeAddr, t, h, p, withGas, g)) {
+            temperature = t;
+            humidity    = h;
+            pressure    = p;
+            if (!isnan(g)) {
+                s_gasOhm = g;
+                s_gasMs = millis();
+                if (s_gasMs == 0) s_gasMs = 1;
+            }
+            if (withGas) Serial.printf("[ENV] BME688 gas: %s\n", s_gasState);
+        } else {
+            Serial.println("[ENV] BME688 read failed");
         }
     }
 

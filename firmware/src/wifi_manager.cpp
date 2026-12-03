@@ -19,8 +19,20 @@
 
 // 内部：尝试连接一个 SSID，超时 WIFI_CONNECT_TIMEOUT_MS。
 // 返回 true = 连上。
+// Last reason the station dropped or failed to join (WIFI_REASON_*), logged
+// on a timeout so a wrong password (15 / 204) can be told from a radio problem.
+static volatile int s_lastDiscReason = 0;
+
 static bool tryConnect(const char* ssid, const char* password) {
     if (!ssid || strlen(ssid) == 0) return false;
+    static bool eventHooked = false;
+    if (!eventHooked) {
+        eventHooked = true;
+        WiFi.onEvent([](WiFiEvent_t, WiFiEventInfo_t info) {
+            s_lastDiscReason = info.wifi_sta_disconnected.reason;
+        }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+    }
+    s_lastDiscReason = 0;
 
     Serial.printf("[WIFI] Trying: %s\n", ssid);
     WiFi.begin(ssid, (password && strlen(password) > 0) ? password : nullptr);
@@ -28,8 +40,9 @@ static bool tryConnect(const char* ssid, const char* password) {
     unsigned long start = millis();
     while (WiFi.status() != WL_CONNECTED) {
         if (millis() - start >= WIFI_CONNECT_TIMEOUT_MS) {
+            const int reason = s_lastDiscReason;
             WiFi.disconnect(false);
-            Serial.printf("[WIFI] Timeout: %s\n", ssid);
+            Serial.printf("[WIFI] Timeout: %s (last disconnect reason %d)\n", ssid, reason);
             return false;
         }
         delay(250);

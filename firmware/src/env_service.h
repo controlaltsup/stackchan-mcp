@@ -4,7 +4,8 @@
 
 /**
  * Stack-chan Environment Sensor Service
- * Supports SHT31 (temp/humidity) and QMP6988 (barometric pressure)
+ * Supports SHT31 (temp/humidity) and QMP6988 (barometric pressure) = ENV III,
+ * and BME688 (temp/humidity/pressure, gas sensor unused) = ENV Pro
  * Wired via pin headers to the CoreS3 internal I2C bus (SDA=12, SCL=11)
  *
  * Auto-detects sensors at startup via I2C bus scan.
@@ -28,6 +29,13 @@ bool isEnvAvailable();
 // Last successful readEnv() values (no bus access). False if none yet.
 bool envLastReading(float& temperature, float& humidity, float& pressure, uint32_t& ageMs);
 const char* envPortName();
+// Which unit was found: "ENV III" (SHT30 + QMP6988), "ENV Pro" (BME688) or "none".
+const char* envModelName();
+// ENV Pro only: last BME688 gas resistance in ohms (heater 320 °C, sampled at
+// most once a minute inside readEnv()). False if there is no reading yet.
+bool envGasResistance(float& ohms, uint32_t& ageMs);
+// Result of the last gas attempt ("ok", "not valid (0x2D=..)", ...), for /status.
+const char* envGasState();
 // Looks for an ENV unit on the free Grove ports if none was found yet.
 bool rescanEnvService();
 

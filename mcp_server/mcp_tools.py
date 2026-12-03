@@ -799,7 +799,9 @@ def register_tools(mcp, client: Any, config: StackchanConfig, image_cls):
     @mcp.tool()
     def stackchan_sense() -> str:
         """Read environmental sensor data from the robot: temperature, humidity, and barometric
-        pressure (pressure only with an ENV III unit; an AM2302 gives temperature and humidity,
+        pressure (pressure with an ENV III or ENV Pro unit; the ENV Pro also gives a raw gas
+        resistance in kΩ, higher = cleaner air, compare it only with earlier readings of the same
+        unit; an AM2302 gives temperature and humidity,
         shown as a second reading when both are connected). Use this to understand the physical conditions around Stack-chan. A falling
         barometric pressure reading often precedes weather changes and headaches — worth noting
         when someone reports feeling unwell. Values are returned only for sensors that report
@@ -829,6 +831,13 @@ def register_tools(mcp, client: Any, config: StackchanConfig, image_cls):
                 try:
                     if pressure == pressure:
                         parts.append(f"🔽 {float(pressure):.1f} hPa")
+                except (TypeError, ValueError):
+                    pass
+            gas = data.get("gas_resistance")
+            if gas is not None:
+                try:
+                    if gas == gas:
+                        parts.append(f"🧪 gas {float(gas) / 1000:.1f} kΩ")
                 except (TypeError, ValueError):
                     pass
             # A second sensor (AM2302) next to an ENV III unit.

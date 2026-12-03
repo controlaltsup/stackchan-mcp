@@ -187,6 +187,7 @@ void buildStatusJson(JsonDocument& doc) {
     JsonObject env = sensors["env3"].to<JsonObject>();
     env["present"] = isEnvAvailable();
     env["port"] = envPortName();
+    env["model"] = envModelName();
     float t, h, p;
     uint32_t age;
     if (envLastReading(t, h, p, age)) {
@@ -194,6 +195,12 @@ void buildStatusJson(JsonDocument& doc) {
         setNum(env, "humidity", h);
         setNum(env, "pressure", p);
         env["age_s"] = age / 1000;
+    }
+    env["gas_state"] = envGasState();
+    float gas;
+    if (envGasResistance(gas, age)) {
+        setNum(env, "gas_ohm", gas);
+        env["gas_age_s"] = age / 1000;
     }
     JsonObject am = sensors["am2302"].to<JsonObject>();
     am["search_enabled"] = isDhtAvailable();
@@ -285,7 +292,7 @@ function render(d){
  h+=card('LEDs & audio',[['LED colour',sw(l.color)+(l.uniform?'':' (per-LED)')],['Glow',l.effect?sw(l.effect):'none'],['Mic',esc(a.mic)],['Playing',yn(a.playing)],a.music!==undefined?['Music',esc(a.music)]:null]);
  if(d.voice){const v=d.voice;h+=card('Voice commands',[['Enabled',yn(v.enabled)],['Wake word',esc(v.wake_word)],['Listening',yn(v.listening_for_command)],['Last wake',v.last_wake_age_ms!=null?dur(Math.floor(v.last_wake_age_ms/1000))+' ago':'—'],['Last command',v.last_command?esc(v.last_command)+' ('+dur(Math.floor(v.last_command_age_ms/1000))+' ago)':'—'],['Wakes / commands',esc(v.wake_count)+' / '+esc(v.command_count)]]);}
  const e=se.env3,m=se.am2302,ge=se.gesture,c=se.cards;
- h+=card('ENV III',[['Present',yn(e.present)],['Port',esc(e.port)],['Temperature',e.temperature!=null?esc(e.temperature)+' °C':'—'],['Humidity',e.humidity!=null?esc(e.humidity)+' %':'—'],['Pressure',e.pressure!=null?esc(e.pressure)+' hPa':'—'],['Read',e.age_s!=null?dur(e.age_s)+' ago':'—']]);
+ h+=card('ENV',[['Present',yn(e.present)],['Model',esc(e.model)],['Port',esc(e.port)],['Temperature',e.temperature!=null?esc(e.temperature)+' °C':'—'],['Humidity',e.humidity!=null?esc(e.humidity)+' %':'—'],['Pressure',e.pressure!=null?esc(e.pressure)+' hPa':'—'],['Gas',e.gas_ohm!=null?esc((e.gas_ohm/1000).toFixed(1))+' kΩ':'—'],['Gas state',esc(e.gas_state)],['Read',e.age_s!=null?dur(e.age_s)+' ago':'—']]);
  h+=card('AM2302',[['Found',yn(m.found)+(m.found?' — GPIO '+esc(m.pin)+', port '+esc(m.port):'')],['Search',m.search_enabled?'on':'off'],['Temperature',m.temperature!=null?esc(m.temperature)+' °C':'—'],['Humidity',m.humidity!=null?esc(m.humidity)+' %':'—'],['Read',m.age_s!=null?dur(m.age_s)+' ago':'—']]);
  h+=card('Gesture & cards',[['Gesture unit',yn(ge.present)+(ge.present?' — port '+esc(ge.port):'')],['Last gesture',ge.last?esc(ge.last)+' ('+dur(ge.age_s)+' ago)':'—'],['Built-in NFC',yn(c.nfc_present)],['Unit RFID2',yn(c.rfid2_present)+(c.rfid2_present?' — port '+esc(c.rfid2_port):'')],['Last card',c.last_uid?'<code>'+esc(c.last_uid)+'</code>'+(c.last_text?' “'+esc(c.last_text)+'”':'')+' ('+dur(c.age_s)+' ago)':'—']]);
  const gr=[['5 V out',yn(g.ext_5v_output)],['VBUS / battery',esc(g.vbus_mv)+' / '+esc(g.battery_mv)+' mV'],['Scanned',g.age_ms!=null?dur(Math.floor(g.age_ms/1000))+' ago':'—']];

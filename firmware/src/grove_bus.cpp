@@ -1,4 +1,5 @@
 #include "grove_bus.h"
+#include "grove_i2c.h"
 #include <M5Unified.h>
 #include <driver/gpio.h>
 #include <ArduinoJson.h>
@@ -15,6 +16,11 @@ static bool s_isGpio[GROVE_PORT_COUNT] = { false, false, false };
 
 static void floatPins(GrovePort port) {
     if (port == GROVE_NONE) return;
+#if STACKCHAN_SR_ENABLED
+    // GroveI2C.release() already left the pins as floating inputs; pinMode()
+    // here would make the peripheral manager free Wire's I2C bus.
+    return;
+#endif
     // Stop driving the old port so it is not toggled together with the new one.
     pinMode(PINS[port].sda, INPUT);
     pinMode(PINS[port].scl, INPUT);
@@ -24,10 +30,10 @@ bool selectGrovePort(GrovePort port) {
     if (port == GROVE_NONE) return false;
     if (port == s_current) return true;
     if (s_current != GROVE_NONE) {
-        M5.Ex_I2C.release();
+        GroveI2C.release();
         floatPins(s_current);
     }
-    const bool ok = M5.Ex_I2C.begin(I2C_NUM_0, PINS[port].sda, PINS[port].scl);
+    const bool ok = GroveI2C.begin(I2C_NUM_0, PINS[port].sda, PINS[port].scl);
     if (ok) {
         // Port A has pull-ups on the board; ports B and C do not. Enable the
         // ESP32 internal ones so units without their own pull-ups still work.
@@ -48,7 +54,7 @@ bool isGrovePortI2C(GrovePort port) {
 
 void releaseUnusedGroveBus() {
     if (s_current != GROVE_NONE && !s_isI2C[s_current]) {
-        M5.Ex_I2C.release();
+        GroveI2C.release();
         floatPins(s_current);
         s_current = GROVE_NONE;
     }
@@ -74,7 +80,7 @@ uint32_t groveI2cFreq() {
 }
 
 void groveBusInvalidate() {
-    if (s_current != GROVE_NONE) M5.Ex_I2C.release();
+    if (s_current != GROVE_NONE) GroveI2C.release();
     s_current = GROVE_NONE;
 }
 
@@ -100,16 +106,16 @@ const char* grovePortName(GrovePort port) {
 // reads 1/1; 0/0 means no 5 V or no pull-ups), then an I2C scan of
 // 0x08..0x77 at 50 kHz with the documented pin order and with SDA/SCL swapped.
 static void scanPort(int sda, int scl, JsonArray acks) {
-    if (!M5.Ex_I2C.begin(I2C_NUM_0, sda, scl)) return;
+    if (!GroveI2C.begin(I2C_NUM_0, sda, scl)) return;
     gpio_pullup_en((gpio_num_t)sda);
     gpio_pullup_en((gpio_num_t)scl);
     for (uint8_t addr = 0x08; addr <= 0x77; ++addr) {
         // The ACK is reported by stop(), not start() (see I2C_Class::scanID).
-        const bool started = M5.Ex_I2C.start(addr, false, 50000);
-        const bool acked = M5.Ex_I2C.stop();
+        const bool started = GroveI2C.start(addr, false, 50000);
+        const bool acked = GroveI2C.stop();
         if (started && acked) acks.add(addr);
     }
-    M5.Ex_I2C.release();
+    GroveI2C.release();
     pinMode(sda, INPUT);
     pinMode(scl, INPUT);
 }

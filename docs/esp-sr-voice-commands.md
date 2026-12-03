@@ -140,21 +140,30 @@ pitch 10..80°).
   with ESP-SR running). The decoder keeps ~3.5 KB in internal RAM (its
   small structs) and is freed when music stops. HTTP reports a refusal
   as the usual 409 "cannot play". `musicPlay()` refuses with "Low memory, try
-  later" below 16 KB free / 8 KB largest block of DMA-capable internal
-  RAM (the same floor as the camera). While music plays the mic is off,
+  later" below 10 KB free / 6 KB largest block of DMA-capable internal
+  RAM (12 KB for the camera). While music plays the mic is off,
   so "Hi ESP" is not heard: stop it with a head tap or `POST /sd/stop`.
   A photo stops the music first; music does not start during a camera
   session. Not yet checked on the robot (gaps while decoding from PSRAM).
 - Photos work again: the camera runs in esp32-camera's PSRAM DMA mode
   (`esp_camera_set_psram_mode(true)` before `esp_camera_init`), so the
   frame goes straight to PSRAM and the driver no longer needs its 32 KB
-  internal DMA bounce buffer; only the DMA descriptors (<1 KB) and the
-  4 KB `cam_task` stack stay internal. `initCamera()` refuses with
-  `ESP_ERR_NO_MEM` (screen: "Low memory, try later", HTTP 500) when less
-  than 16 KB of internal RAM is free or the largest block is under 8 KB,
-  so Wi-Fi keeps its share. Voice photos are saved to SD `/photos`;
-  `GET /snapshot` and `/camera/session` work as in the normal build.
-- The normal build is unchanged (internal DMA buffer, esp32-camera 2.x).
+  internal DMA bounce buffer; ~7 KB stays internal (cam_task stack, DMA
+  descriptors, driver state). XCLK is 10 MHz in this build because DMA
+  into PSRAM runs without burst and torn frames are not detectable.
+- `initCamera()` refuses with `ESP_ERR_NO_MEM` (screen: "Low memory, try
+  later", HTTP 500 "capture failed") when less than 12 KB of DMA-capable
+  internal RAM is free or its largest block is under 6 KB. First set to
+  16/8 KB; on the robot with Grove NFC, gesture and ENV units 16,164 B
+  were free and the camera was refused for 220 B. A capture is refused
+  while the mic records (it blocks `loop()`).
+- Voice photos are saved to SD `/photos` ("Not saved: no SD card"
+  without a card); `GET /snapshot` works. `POST /camera/session` stays
+  503 in the voice build (it would hold the camera's RAM for up to 15 s).
+- To make room, the voice build puts the pcmStream and downloadTask
+  stacks (8 KB each) in PSRAM. Boot log on the robot with Grove units:
+  `[MEM] After setup: internal DMA free 17588 B, largest block 13300 B`.
+- The normal build is unchanged (arduino-esp32 2.x, internal DMA buffer).
 
 ## HTTP
 

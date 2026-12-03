@@ -156,8 +156,8 @@ static bool initCamera() {
     // little is left. MALLOC_CAP_INTERNAL alone would also count the RTC
     // fast-memory heap, which Wi-Fi and DMA cannot use.
     static constexpr uint32_t CAM_INTERNAL_CAPS = MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA;
-    static constexpr size_t CAMERA_MIN_INTERNAL_FREE = 16 * 1024;
-    static constexpr size_t CAMERA_MIN_INTERNAL_BLOCK = 8 * 1024;  // cam_task stack + TCB
+    static constexpr size_t CAMERA_MIN_INTERNAL_FREE = 12 * 1024;  // camera takes ~6.5 KB (robot log)
+    static constexpr size_t CAMERA_MIN_INTERNAL_BLOCK = 6 * 1024;  // cam_task 4 KB stack + TCB
     if (heap_caps_get_free_size(CAM_INTERNAL_CAPS) < CAMERA_MIN_INTERNAL_FREE ||
         heap_caps_get_largest_free_block(CAM_INTERNAL_CAPS) < CAMERA_MIN_INTERNAL_BLOCK) {
         Serial.printf("[CAM] Init skipped: internal DMA free %u B, largest block %u B\n",

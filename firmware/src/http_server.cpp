@@ -703,14 +703,12 @@ static void handleFace() {
     server.send(200, "application/json", "{\"success\":true}");
 }
 
-// ────────────────────────────────────────────
-// GET /snapshot
-// → Capture JPEG from camera and return it
-// ────────────────────────────────────────────
 #if STACKCHAN_SR_ENABLED
-// Voice build: ESP-SR leaves too little internal RAM for the camera DMA
-// buffer and the MP3 decoder, and it cannot be stopped (sr_stop() crashes in
-// MultiNet). Photos and SD playback are only in the normal firmware.
+// Voice build: ESP-SR leaves too little internal RAM for the MP3 decoder, and
+// it cannot be stopped (sr_stop() crashes in MultiNet). SD playback is only in
+// the normal firmware. Single photos work (PSRAM DMA mode, camera_service.cpp);
+// camera sessions stay off: they would hold ~7 KB of internal RAM for up to
+// 15 s while Wi-Fi streams frames.
 static bool rejectInVoiceBuild(const char* what) {
     String body = String("{\"success\":false,\"error\":\"") + what +
                   " is not available in the voice firmware (not enough internal RAM with ESP-SR); use the normal firmware\"}";
@@ -722,8 +720,11 @@ static bool rejectInVoiceBuild(const char* what) {
 #define VOICE_BUILD_REJECT(what) do { } while (0)
 #endif
 
+// ────────────────────────────────────────────
+// GET /snapshot
+// → Capture JPEG from camera and return it
+// ────────────────────────────────────────────
 static void handleSnapshot() {
-    VOICE_BUILD_REJECT("camera");
     noteActivity(3000);
     const bool sessionRequired = server.hasArg("session") && server.arg("session") == "1";
     if (sessionRequired && !isCameraSessionActive()) {
@@ -774,7 +775,7 @@ static void handleLastPhoto() {
 // DELETE /camera/session
 // Keep the GC0308 initialized for a bounded burst of host-side CV frames.
 static void handleCameraSessionStart() {
-    VOICE_BUILD_REJECT("camera");
+    VOICE_BUILD_REJECT("camera session");
     noteActivity(0);
     uint32_t idleTimeoutMs = 5000;
     if (server.hasArg("plain") && !server.arg("plain").isEmpty()) {

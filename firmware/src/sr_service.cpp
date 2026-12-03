@@ -275,29 +275,16 @@ static esp_err_t startSrEngine() {
                     SR_COMMANDS, SR_COMMAND_COUNT, srEvent, nullptr);
 }
 
-// The camera needs one contiguous internal DMA buffer (up to 32 KB). With
-// ESP-SR running only ~16 KB of internal RAM is left. Stopping ESP-SR to
-// free it is not possible: sr_stop() crashes inside the MultiNet library
-// (coredump: assert multi_heap_free <- model_destroy multinet7_quantized.c:346
-// <- sr_stop). So only try the camera when the buffer fits.
-static constexpr size_t CAMERA_DMA_NEEDED = 36 * 1024;
-
-static bool cameraFitsNow() {
-    return heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL) >= CAMERA_DMA_NEEDED;
-}
-
-[[maybe_unused]] static void takePhoto() {
+// The camera runs in PSRAM DMA mode in this build (camera_service.cpp), so
+// it no longer needs a 32 KB internal DMA buffer and ESP-SR keeps running.
+// initCamera() itself refuses with ESP_ERR_NO_MEM when internal RAM is short.
+static void takePhoto() {
     uint8_t* jpg = nullptr;
     size_t len = 0;
-    if (!isCameraSessionActive() && !cameraFitsNow()) {  // a session already holds its buffer
-        Serial.printf("[SR] Photo skipped: internal DMA largest block %u B\n",
-                      (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
-        showTextOverlay("Photo", "No memory: use normal FW", 2500);
-        return;
-    }
     if (!captureJpeg(&jpg, &len, 80)) {
         char msg[32];
-        if (lastCameraError() != 0) snprintf(msg, sizeof(msg), "Camera failed 0x%x", lastCameraError());
+        if (lastCameraError() == (int)ESP_ERR_NO_MEM) snprintf(msg, sizeof(msg), "Low memory, try later");
+        else if (lastCameraError() != 0) snprintf(msg, sizeof(msg), "Camera failed 0x%x", lastCameraError());
         else snprintf(msg, sizeof(msg), "Camera busy");
         showTextOverlay("Photo", msg, 1500);
         return;
@@ -309,6 +296,7 @@ static bool cameraFitsNow() {
         Serial.printf("[SR] Photo saved: %s (%u bytes)\n", path.c_str(), (unsigned)len);
     } else {
         Serial.println("[SR] Photo not saved (no SD card)");
+        showTextOverlay("Photo", "Not saved: no SD card", 1500);
     }
     free(jpg);
 }
@@ -417,10 +405,7 @@ bool srShowSdCard() {
 
 static void runCommand(int id) {
     switch (id) {
-        // With ESP-SR running too little internal RAM is left for the camera
-        // DMA buffer and the MP3 decoder (and ESP-SR cannot be stopped:
-        // sr_stop() crashes in MultiNet). Photos and music: normal firmware.
-        case CMD_TAKE_PHOTO: showTextOverlay("Photo", "Use normal firmware", 2500); break;
+        case CMD_TAKE_PHOTO: takePhoto(); break;
         // All moves go through servo_service (clamped to yaw -128..128 and
         // pitch 10..80 degrees).
         case CMD_LOOK_LEFT: servoMove(-40.0f, 25.0f, 40); break;
@@ -437,6 +422,8 @@ static void runCommand(int id) {
         case CMD_LIGHTS_BLUE: setUserLeds(0, 0, 255); break;
         case CMD_RECORD: startRecording(); break;
         case CMD_PLAY_RECORDING: playRecording(); break;
+        // Music stays off in this build: the MP3 decoder does not fit
+        // reliably next to ESP-SR (sr_stop() crashes, so it cannot make room).
         case CMD_PLAY_MUSIC:
         case CMD_NEXT_SONG:
         case CMD_VOLUME_UP:

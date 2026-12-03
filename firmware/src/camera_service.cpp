@@ -1,5 +1,6 @@
 #include "camera_service.h"
 #include "music_player.h"
+#include "mic_service.h"
 #include "grove_bus.h"
 #include "pcm_stream_service.h"
 #include "playback_service.h"
@@ -143,8 +144,43 @@ static bool initCamera() {
     const bool hadReserve = s_camDmaReserve != nullptr;
     free(s_camDmaReserve);
     s_camDmaReserve = nullptr;
-    Serial.printf("[CAM] Init: internal DMA largest block %u B\n",
-                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+#if STACKCHAN_SR_ENABLED
+    // Voice build: ESP-SR leaves ~20 KB of internal RAM, too little for the
+    // driver's 32 KB internal DMA bounce buffer. PSRAM DMA mode makes the
+    // GDMA write the frame straight into the PSRAM frame buffer; what stays
+    // internal is ~6-8 KB (cam_task 4 KB stack + TCB, cam_obj, 40 DMA
+    // descriptors, queues, interrupts, SCCB driver).
+    //
+    // Leave Wi-Fi its share of DMA-capable internal RAM (it allocates at
+    // runtime and aborts on ESP_ERR_NO_MEM): refuse the camera when too
+    // little is left. MALLOC_CAP_INTERNAL alone would also count the RTC
+    // fast-memory heap, which Wi-Fi and DMA cannot use.
+    static constexpr uint32_t CAM_INTERNAL_CAPS = MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA;
+    static constexpr size_t CAMERA_MIN_INTERNAL_FREE = 16 * 1024;
+    static constexpr size_t CAMERA_MIN_INTERNAL_BLOCK = 8 * 1024;  // cam_task stack + TCB
+    if (heap_caps_get_free_size(CAM_INTERNAL_CAPS) < CAMERA_MIN_INTERNAL_FREE ||
+        heap_caps_get_largest_free_block(CAM_INTERNAL_CAPS) < CAMERA_MIN_INTERNAL_BLOCK) {
+        Serial.printf("[CAM] Init skipped: internal DMA free %u B, largest block %u B\n",
+                      (unsigned)heap_caps_get_free_size(CAM_INTERNAL_CAPS),
+                      (unsigned)heap_caps_get_largest_free_block(CAM_INTERNAL_CAPS));
+        s_lastCameraError = (int)ESP_ERR_NO_MEM;
+        if (hadReserve) reserveCameraDma();
+        cameraReady = false;
+        return false;
+    }
+    // Only sets the mode flag (the camera is not initialized here), so its
+    // ESP_ERR_INVALID_STATE return is expected. The driver's cache
+    // invalidation relies on the 32-byte data cache line of this sdkconfig
+    // (frame buffer = 16-aligned alloc + 16); a 64-byte line would break it.
+    esp_camera_set_psram_mode(true);
+    // Half the pixel clock: without DMA burst into PSRAM, and with ESP-SR,
+    // Wi-Fi and the display sharing PSRAM, 20 MHz risks camera FIFO
+    // overruns (torn frames that the driver cannot detect in this mode).
+    config.xclk_freq_hz = 10000000;
+#endif
+    Serial.printf("[CAM] Init: internal DMA largest block %u B, internal free %u B\n",
+                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL),
+                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     esp_err_t err = esp_camera_init(&config);
     s_lastCameraError = (int)err;
     if (err != ESP_OK) {
@@ -156,6 +192,11 @@ static bool initCamera() {
 
     gpio_set_direction((gpio_num_t)CAM_PIN_XCLK, GPIO_MODE_OUTPUT);  // push-pull, keeps the LEDC route
     cameraReady = true;
+#if STACKCHAN_SR_ENABLED
+    Serial.printf("[CAM] After init: internal DMA free %u B, largest block %u B\n",
+                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
+                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
+#endif
     Serial.println("[CAM] GC0308 ready (QVGA 320x240)");
     return true;
 }
@@ -274,6 +315,14 @@ bool captureJpeg(uint8_t** outBuf, size_t* outLen, int quality) {
         Serial.println("[CAM] Snapshot rejected while audio playback is active");
         return false;
     }
+#if STACKCHAN_SR_ENABLED
+    // A capture blocks loop() (up to ~8 s if the camera stalls); the mic is
+    // read from loop(), so a recording in progress would get a gap.
+    if (isMicRecordingActive()) {
+        Serial.println("[CAM] Snapshot rejected while the microphone is recording");
+        return false;
+    }
+#endif
 
     const bool ownsCamera = !cameraSessionActive;
     if (ownsCamera && !acquireCameraBus()) {
@@ -290,6 +339,7 @@ bool captureJpeg(uint8_t** outBuf, size_t* outLen, int quality) {
     camera_fb_t* stale = esp_camera_fb_get();
     if (!stale) {
         Serial.println("[CAM] Stale flush failed");
+        s_lastCameraError = ESP_ERR_TIMEOUT;
     } else {
         esp_camera_fb_return(stale);
 

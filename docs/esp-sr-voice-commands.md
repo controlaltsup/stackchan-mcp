@@ -128,6 +128,27 @@ pitch 10..80°).
 - Since 2026-11-21 the SD card, music and WAV playback are in BOTH firmwares
   (normal and voice). Only `/sr/status` and the voice commands are SR-only.
 
+## Photos and music in the voice build (2026-12-03)
+
+- With ESP-SR running only ~20 KB of internal RAM is free, and ESP-SR
+  cannot be stopped to make room (`sr_stop()` crashes in MultiNet
+  `model_destroy`).
+- Music (`play music`, `next song`, `volume up/down`, `POST /sd/play`,
+  `/sd/next`, `/sd/volume`) stays off in the voice build: the voice
+  command shows "Use normal firmware" and HTTP answers 503. `stop`,
+  `/sd/stop`, SD listing, `/sd/show`, recordings and WAV playback of the
+  recording are unchanged.
+- Photos work again: the camera runs in esp32-camera's PSRAM DMA mode
+  (`esp_camera_set_psram_mode(true)` before `esp_camera_init`), so the
+  frame goes straight to PSRAM and the driver no longer needs its 32 KB
+  internal DMA bounce buffer; only the DMA descriptors (<1 KB) and the
+  4 KB `cam_task` stack stay internal. `initCamera()` refuses with
+  `ESP_ERR_NO_MEM` (screen: "Low memory, try later", HTTP 500) when less
+  than 16 KB of internal RAM is free or the largest block is under 8 KB,
+  so Wi-Fi keeps its share. Voice photos are saved to SD `/photos`;
+  `GET /snapshot` and `/camera/session` work as in the normal build.
+- The normal build is unchanged (internal DMA buffer, esp32-camera 2.x).
+
 ## HTTP
 
 - `GET /sr/status` (SR build only): enabled, wake word, listening, last

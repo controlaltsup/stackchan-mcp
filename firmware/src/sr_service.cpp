@@ -422,13 +422,13 @@ static void runCommand(int id) {
         case CMD_LIGHTS_BLUE: setUserLeds(0, 0, 255); break;
         case CMD_RECORD: startRecording(); break;
         case CMD_PLAY_RECORDING: playRecording(); break;
-        // Music stays off in this build: the MP3 decoder does not fit
-        // reliably next to ESP-SR (sr_stop() crashes, so it cannot make room).
-        case CMD_PLAY_MUSIC:
-        case CMD_NEXT_SONG:
-        case CMD_VOLUME_UP:
-        case CMD_VOLUME_DOWN: showTextOverlay("Music", "Use normal firmware", 2500); break;
+        // Decode buffers go to PSRAM; musicPlay() refuses below the same
+        // internal-RAM floor as the camera (music_player.cpp).
+        case CMD_PLAY_MUSIC: musicPlay(); break;
+        case CMD_NEXT_SONG: musicNext(); break;
         case CMD_STOP: musicStop(); break;
+        case CMD_VOLUME_UP: musicVolumeStep(+1); break;
+        case CMD_VOLUME_DOWN: musicVolumeStep(-1); break;
         case CMD_SHOW_SD: srShowSdCard(); break;
         case CMD_MESSAGE:
             if (!requestTouchRecording()) showTextOverlay("Message", "Microphone busy", 1500);

@@ -704,11 +704,11 @@ static void handleFace() {
 }
 
 #if STACKCHAN_SR_ENABLED
-// Voice build: ESP-SR leaves too little internal RAM for the MP3 decoder, and
-// it cannot be stopped (sr_stop() crashes in MultiNet). SD playback is only in
-// the normal firmware. Single photos work (PSRAM DMA mode, camera_service.cpp);
-// camera sessions stay off: they would hold ~7 KB of internal RAM for up to
-// 15 s while Wi-Fi streams frames.
+// Voice build: ESP-SR leaves ~20 KB of internal RAM and cannot be stopped
+// (sr_stop() crashes in MultiNet). Single photos (PSRAM DMA mode,
+// camera_service.cpp) and SD music (PSRAM decode buffers, music_player.cpp)
+// work; camera sessions stay off: they would hold ~7 KB of internal RAM for
+// up to 15 s while Wi-Fi streams frames.
 static bool rejectInVoiceBuild(const char* what) {
     String body = String("{\"success\":false,\"error\":\"") + what +
                   " is not available in the voice firmware (not enough internal RAM with ESP-SR); use the normal firmware\"}";
@@ -991,7 +991,6 @@ static void handleSdDiag() {
 }
 
 static void handleSdPlay() {
-    VOICE_BUILD_REJECT("SD playback");
     noteActivity(0);
     JsonDocument req;
     if (!readJsonBody(req)) {
@@ -1050,7 +1049,6 @@ static void handleSdStop() {
 }
 
 static void handleSdNext() {
-    VOICE_BUILD_REJECT("SD playback");
     noteActivity(0);
     if (!musicNext()) {
         sendJsonError(409, "cannot play (no MP3 files, speaker busy, or microphone recording)");
@@ -1060,7 +1058,6 @@ static void handleSdNext() {
 }
 
 static void handleSdVolume() {
-    VOICE_BUILD_REJECT("SD playback");
     JsonDocument req;
     if (!readJsonBody(req)) {
         sendJsonError(400, "json parse error");

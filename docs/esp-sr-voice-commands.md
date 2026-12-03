@@ -133,11 +133,18 @@ pitch 10..80°).
 - With ESP-SR running only ~20 KB of internal RAM is free, and ESP-SR
   cannot be stopped to make room (`sr_stop()` crashes in MultiNet
   `model_destroy`).
-- Music (`play music`, `next song`, `volume up/down`, `POST /sd/play`,
-  `/sd/next`, `/sd/volume`) stays off in the voice build: the voice
-  command shows "Use normal firmware" and HTTP answers 503. `stop`,
-  `/sd/stop`, SD listing, `/sd/show`, recordings and WAV playback of the
-  recording are unchanged.
+- Music works again (since 2026-12-03, second change): voice commands
+  `play music`, `next song`, `volume up/down` and `POST /sd/play`,
+  `/sd/next`, `/sd/volume`. The 0.5 s chunks are always in PSRAM; the
+  input and PCM buffers go to PSRAM below 48 KB of internal free (always,
+  with ESP-SR running). The decoder keeps ~3.5 KB in internal RAM (its
+  small structs) and is freed when music stops. HTTP reports a refusal
+  as the usual 409 "cannot play". `musicPlay()` refuses with "Low memory, try
+  later" below 16 KB free / 8 KB largest block of DMA-capable internal
+  RAM (the same floor as the camera). While music plays the mic is off,
+  so "Hi ESP" is not heard: stop it with a head tap or `POST /sd/stop`.
+  A photo stops the music first; music does not start during a camera
+  session. Not yet checked on the robot (gaps while decoding from PSRAM).
 - Photos work again: the camera runs in esp32-camera's PSRAM DMA mode
   (`esp_camera_set_psram_mode(true)` before `esp_camera_init`), so the
   frame goes straight to PSRAM and the driver no longer needs its 32 KB

@@ -46,6 +46,21 @@ static float s_phase = 0.0f;         // resampler position between two input sam
 static int16_t s_prev = 0;           // last mono input sample
 
 static bool allocBuffers() {
+#if STACKCHAN_SR_ENABLED
+    // Voice build: ESP-SR leaves ~20 KB of internal RAM and Wi-Fi aborts on
+    // ESP_ERR_NO_MEM. The big buffers go to PSRAM (below), but the decoder's
+    // small structs (< 4 KB each, CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL) land in
+    // internal RAM: same floor as the camera (camera_service.cpp).
+    if (!s_decoder) {
+        static constexpr uint32_t CAPS = MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA;
+        if (heap_caps_get_free_size(CAPS) < 16 * 1024 || heap_caps_get_largest_free_block(CAPS) < 8 * 1024) {
+            Serial.printf("[MUSIC] Not starting: internal DMA free %u B, largest block %u B\n",
+                          (unsigned)heap_caps_get_free_size(CAPS), (unsigned)heap_caps_get_largest_free_block(CAPS));
+            showTextOverlay("Music", "Low memory, try later", 2000);
+            return false;
+        }
+    }
+#endif
     // libhelix's allocator (normal build) spins forever when a malloc fails,
     // so check there is room for the ~23 KB decoder state first.
     if (!s_decoder && heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < 32 * 1024 &&

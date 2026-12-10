@@ -93,7 +93,12 @@ def require_executable(name: str) -> str:
 
 
 def tts_edge(text: str, lang: str, config: StackchanConfig) -> Path:
-    voice = EDGE_VOICES.get(lang, EDGE_VOICES["zh"])
+    # lang can also be a full edge-tts voice name (e.g. "es-ES-ElviraNeural"),
+    # so each Stack-chan in a duo can have its own voice.
+    if lang.endswith("Neural") and lang.count("-") >= 2:
+        voice = lang
+    else:
+        voice = EDGE_VOICES.get(lang, EDGE_VOICES["zh"])
     stem = new_tts_stem()
     mp3_path = TEMP_AUDIO_DIR / f"{stem}.mp3"
     temp_wav_path = TEMP_AUDIO_DIR / f"{stem}.wav"

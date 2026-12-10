@@ -10,6 +10,7 @@ from pydantic import StrictBool
 
 from . import audio_processing
 from .audio_publish import publish_wav
+from .activity import note_activity
 from .audio_server import AUDIO_DIR, audio_url, start_audio_server
 from .face_tracking import signal_face_tracking
 from .listening import capture_ready_recording, format_listen_result
@@ -102,6 +103,7 @@ def speech_tracking_duration(text: str) -> float:
 
 
 def audit_tool_call(name: str, **attributes: object) -> None:
+    note_activity()  # any tool call counts as "someone is using the robots"
     parts = []
     for key, value in attributes.items():
         if value is not None:
@@ -221,8 +223,8 @@ def post_preferred_pcm_stream(
 
 
 def register_tools(mcp, client: Any, config: StackchanConfig, image_cls):
-    @mcp.tool()
-    def stackchan_say(text: str, lang: str = "zh") -> str:
+    def _say_on(client, text: str, lang: str, track_face: bool = True) -> str:
+        """Speak on a given robot client (shared by stackchan_say and the duo tools)."""
         request_id = new_request_id()
         say_started = time.perf_counter()
         audit_tool_call(
@@ -230,7 +232,7 @@ def register_tools(mcp, client: Any, config: StackchanConfig, image_cls):
             lang=lang,
             text_len=len(text),
         )
-        if config.transport == "direct":
+        if config.transport == "direct" and track_face:
             signal_face_tracking(
                 "stackchan_say",
                 duration=speech_tracking_duration(text),
@@ -433,6 +435,10 @@ def register_tools(mcp, client: Any, config: StackchanConfig, image_cls):
                 },
             )
             return f"❌ Error: {exc}"
+
+    @mcp.tool()
+    def stackchan_say(text: str, lang: str = "zh") -> str:
+        return _say_on(client, text, lang)
 
     @mcp.tool()
     def stackchan_listen(lang: str = "zh") -> str:
@@ -878,3 +884,8 @@ def register_tools(mcp, client: Any, config: StackchanConfig, image_cls):
             return "Stack-chan voice inbox cleared."
         except Exception as exc:
             return f"❌ Error: {exc}"
+
+    # Two-robot coordination tools (robot A = this client, robot B = STACKCHAN_IP_B).
+    from .duo import register_duo_tools
+
+    register_duo_tools(mcp, client, config, image_cls, _say_on)

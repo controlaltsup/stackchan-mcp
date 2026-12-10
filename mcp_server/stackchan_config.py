@@ -173,6 +173,7 @@ VALID_FACES = ("calm", "thinking", "happy", "sleepy", "shy", "smug", "pouty")
 EDGE_VOICES = {
     "zh": "zh-CN-YunxiNeural",
     "en": "en-US-GuyNeural",
+    "es": "es-ES-AlvaroNeural",
 }
 
 

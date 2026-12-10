@@ -238,6 +238,17 @@ void buildStatusJson(JsonDocument& doc) {
         if (lastCard->text[0]) card["last_text"] = lastCard->text;
         card["age_s"] = (now - lastCard->ms) / 1000;
     }
+    // Every gesture / card still in the inbox, newest first (max 6, internal RAM): the screen no
+    // longer shows them, the status page does ("Avisos").
+    JsonArray evs = sensors["events"].to<JsonArray>();
+    for (size_t i = n, k = 0; i-- > 0 && k < 6; ++k) {
+        JsonObject e = evs.add<JsonObject>();
+        e["seq"] = events[i].seq;
+        e["type"] = events[i].type;
+        e["value"] = events[i].value;
+        if (events[i].text[0]) e["text"] = events[i].text;
+        e["age_s"] = (now - events[i].ms) / 1000;
+    }
 
     groveDiagCached(doc["grove"].to<JsonObject>());
 
@@ -269,7 +280,8 @@ table{width:100%;border-collapse:collapse}td{padding:3px 0;vertical-align:top}td
 td:last-child{word-break:break-word}.ok{color:var(--ok)}.bad{color:var(--bad)}
 .sw{display:inline-block;width:12px;height:12px;border-radius:3px;border:1px solid var(--line);vertical-align:-1px;margin-right:6px}
 button{background:var(--acc);color:#fff;border:0;border-radius:8px;padding:7px 12px;font:inherit;cursor:pointer}button:disabled{opacity:.5}
-code{font-size:12px}
+code{font-size:12px}small{color:var(--mute)}
+section.new{animation:hl 1.8s ease-out}@keyframes hl{from{box-shadow:0 0 0 3px var(--acc)}to{box-shadow:0 0 0 0 transparent}}
 </style></head><body>
 <header><h1>Stack-chan</h1><span id="st">loading…</span><button id="rs">Rescan Grove</button></header>
 <main id="m"></main>
@@ -283,6 +295,18 @@ function card(t,rows){return `<section><h2>${t}</h2><table>${rows.filter(Boolean
 function render(d){
  const f=d.firmware,w=d.wifi,fa=d.face,s=d.servo,i=d.imu,p=d.power,l=d.led,a=d.audio,se=d.sensors,g=d.grove||{};
  let h='';
+ {const e=se.env3,m=se.am2302,rows=[];
+  if(e.present){rows.push(['Temperatura',e.temperature!=null?'<b>'+esc(e.temperature)+' °C</b>':'—'],['Humedad',e.humidity!=null?'<b>'+esc(e.humidity)+' %</b>':'—'],['Presión',e.pressure!=null?esc(e.pressure)+' hPa':'—'],e.model==='ENV Pro'?['Gases',e.gas_ohm!=null?esc((e.gas_ohm/1000).toFixed(1))+' kΩ'+(e.gas_age_s!=null?' <small>(hace '+dur(e.gas_age_s)+')</small>':''):'— <small>('+esc(e.gas_state)+')</small>']:null,['Leído',e.age_s!=null?'hace '+dur(e.age_s):'—']);}
+  if(m.found)rows.push(['AM2302',m.temperature!=null?esc(m.temperature)+' °C · '+esc(m.humidity)+' %':'—']);
+  if(!rows.length)rows.push(['Sensor','ninguno conectado']);
+  h+=card('Ambiente',rows);}
+ {const GL={right:'Derecha',left:'Izquierda',up:'Arriba',down:'Abajo',forward:'Acercar',backward:'Alejar',clockwise:'Giro horario',counterclockwise:'Giro antihorario',wave:'Saludo'};
+  const ev=se.events||[];
+  const rows=ev.slice(0,6).map(x=>x.type==='gesture'?['✋ Gesto <small>hace '+dur(x.age_s)+'</small>',esc(GL[x.value]||x.value)]:['💳 Tarjeta <small>hace '+dur(x.age_s)+'</small>',(x.text?'“'+esc(x.text)+'” ':'')+'<code>'+esc(x.value)+'</code>']);
+  if(!rows.length)rows.push(['—','Sin gestos ni tarjetas desde el arranque']);
+  const top=ev.length?ev[0].seq:0;
+  h+=`<section${top>lastSeq&&lastSeq>=0?' class="new"':''}><h2>Avisos (gestos y NFC)</h2><table>${rows.map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</table></section>`;
+  lastSeq=top;}
  h+=card('Firmware',[['Variant',esc(f.variant)],['Version',esc(f.version)],['Built',esc(f.built)],['Uptime',dur(f.uptime_s)],['Heap free',(f.heap_free/1024).toFixed(0)+' KB'],['PSRAM free',(f.psram_free/1048576).toFixed(2)+' MB']]);
  h+=card('Wi-Fi',[['Connected',yn(w.connected)],['SSID',esc(w.ssid)],['RSSI',esc(w.rssi)+' dBm'],['IP',esc(w.ip)]]);
  h+=card('Face',[['Face',esc(fa.name)],['State',esc(fa.state)],['Since activity',dur(fa.s_since_activity)],['Overlay',yn(fa.overlay)]]);
@@ -303,7 +327,7 @@ function render(d){
  h+=`<section><h2>Last photo</h2>${ph.available?`<img id="ph" alt="last photo" style="width:100%;border-radius:6px;display:block" src="/status/last-photo.jpg?seq=${esc(ph.seq)}"><div style="color:var(--mute);margin-top:6px">${dur(ph.age_s)} ago · taken ${new Date(Date.now()-ph.age_s*1000).toLocaleTimeString()} · ${(ph.bytes/1024).toFixed(0)} KB</div>`:'No photo since boot'}</section>`;
  $('#m').innerHTML=h;
 }
-let busy=false;
+let busy=false,lastSeq=-1;
 async function tick(){if(busy)return;busy=true;try{const r=await fetch('/status.json',{cache:'no-store'});render(await r.json());$('#st').textContent='updated '+new Date().toLocaleTimeString();}catch(e){$('#st').textContent='offline: '+e.message}busy=false}
 $('#rs').onclick=async()=>{const b=$('#rs');b.disabled=true;try{const r=await fetch('/status/rescan-grove',{method:'POST'});if(!r.ok)$('#st').textContent='rescan refused ('+r.status+')';await tick();}finally{b.disabled=false}};
 tick();setInterval(tick,2000);

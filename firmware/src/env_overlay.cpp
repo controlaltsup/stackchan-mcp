@@ -17,8 +17,14 @@ static constexpr uint32_t BLOCKED_RETRY_MS = 4000;
 static uint32_t s_nextMs = 0;
 
 static bool blocked() {
-    return isDeepSleep() || isCameraSessionActive() || isFaceOverlayActive() || isPlaybackActive() ||
-           isPcmStreamActive() || strcmp(getMicStateName(), "idle") != 0 || servoBusyRecently(3000);
+#if STACKCHAN_ENV_OVERLAY_SCREEN
+    // Only matters when the box is drawn: never cover another overlay, and
+    // keep the old "not while asleep" behaviour.
+    if (isDeepSleep() || isFaceOverlayActive()) return true;
+#endif
+    // The sensors share buses and time with these, so the reading waits.
+    return isCameraSessionActive() || isPlaybackActive() || isPcmStreamActive() ||
+           strcmp(getMicStateName(), "idle") != 0 || servoBusyRecently(3000);
 }
 
 void updateEnvOverlay() {
@@ -56,6 +62,10 @@ void updateEnvOverlay() {
         snprintf(body + len, sizeof(body) - len, "%s%.1f\xC2\xB0" "C %.0f%%", len ? "\nAM2302 " : "", at, ah);
     }
     if (!body[0]) return;  // no sensor or the read failed
+#if STACKCHAN_ENV_OVERLAY_SCREEN
     showTextOverlay("Ambiente", body, OVERLAY_SHOW_MS);
+#else
+    (void)OVERLAY_SHOW_MS;  // values stay in the env/AM2302 caches for /status
+#endif
 #endif
 }

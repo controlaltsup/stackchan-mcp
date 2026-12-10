@@ -16,6 +16,21 @@
 
 #define UNIT_I2C_FREQ (groveI2cFreq())  // 100 kHz on A, 50 kHz on B/C
 
+// Gestures and cards used to pop up on the LCD ("Gesto" / "Tarjeta"). Now
+// they only go to the status page (/status) and /units/events; set
+// STACKCHAN_UNIT_OVERLAY to 1 in config.h to see them on screen again.
+#include "config_loader.h"
+#ifndef STACKCHAN_UNIT_OVERLAY
+#define STACKCHAN_UNIT_OVERLAY 0
+#endif
+static void unitOverlay(const char* title, const char* body, uint32_t ms) {
+#if STACKCHAN_UNIT_OVERLAY
+    showTextOverlay(title, body, ms);
+#else
+    (void)title; (void)body; (void)ms;
+#endif
+}
+
 // ── Event inbox ─────────────────────────────────────────────────────────────
 static constexpr size_t EVENT_CAPACITY = 16;
 static UnitEvent s_events[EVENT_CAPACITY];
@@ -167,13 +182,13 @@ static void pollGesture() {
     for (int bit = 0; bit < 8; ++bit) {
         if (f0 & (1 << bit)) {
             pushEvent("gesture", NAMES[bit]);
-            showTextOverlay("Gesto", LABELS[bit], 2000);
+            unitOverlay("Gesto", LABELS[bit], 2000);
             return;  // one gesture per poll
         }
     }
     if (f1 & 0x01) {
         pushEvent("gesture", "wave");
-        showTextOverlay("Gesto", "Saludo", 2000);
+        unitOverlay("Gesto", "Saludo", 2000);
     }
 }
 
@@ -404,7 +419,7 @@ static void pollRfid() {
             strncpy(s_lastUid, uid, sizeof(s_lastUid) - 1);
             s_lastUid[sizeof(s_lastUid) - 1] = '\0';
             pushEvent("card", uid, text);
-            showTextOverlay("Tarjeta", text[0] ? text : uid, 2500);
+            unitOverlay("Tarjeta", text[0] ? text : uid, 2500);
         }
     } else if (s_lastUid[0] && ++s_missedPolls >= 3) {
         // Card gone for ~1 s: the same card counts again next time.
@@ -507,7 +522,7 @@ static void pollNfc() {
             strncpy(s_nfcLastUid, uid, sizeof(s_nfcLastUid) - 1);
             s_nfcLastUid[sizeof(s_nfcLastUid) - 1] = '\0';
             pushEvent("card", uid, text);
-            showTextOverlay("Tarjeta", text[0] ? text : uid, 2500);
+            unitOverlay("Tarjeta", text[0] ? text : uid, 2500);
         }
     } else if (s_nfcLastUid[0] && ++s_nfcMissedPolls >= 3) {
         // Card gone for ~1 s: the same card counts again next time.

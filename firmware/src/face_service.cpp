@@ -1,10 +1,22 @@
 // face_service.cpp
-// AnimatedGIF-based face expression system
-// Replaces static PNG display with looping GIF animations
+// Face on the LCD. Default: Stack-chan's own face (eyes, mouth, blinking,
+// stickers) ported from the official M5Stack StackChan firmware, see
+// avatar_face.h. With STACKCHAN_FACE_GIF=1 the old pixel-art GIF faces of
+// stackchan-mcp come back instead.
 
 #include "face_service.h"
+#include "config_loader.h"  // so config.h can set STACKCHAN_FACE_GIF
+#ifndef STACKCHAN_FACE_GIF
+#define STACKCHAN_FACE_GIF 0
+#endif
+#if STACKCHAN_FACE_GIF
 #include "gif_assets.h"
 #include <AnimatedGIF.h>
+#else
+#include "avatar_face.h"
+#include "pcm_stream_service.h"
+#include "playback_service.h"
+#endif
 #include <M5Unified.h>
 #include <SPIFFS.h>
 #include <atomic>
@@ -12,13 +24,16 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 
-// ── GIF engine state ───────────────────────────────────────────────────────
+// ── Engine state ───────────────────────────────────────────────────────────
+// gif_changed = "draw the whole face again" (kept its old name for both styles).
+static volatile bool  gif_changed        = false;
+#if STACKCHAN_FACE_GIF
 static AnimatedGIF gif;
 static const uint8_t* current_gif_data   = nullptr;
 static size_t         current_gif_len    = 0;
-static volatile bool  gif_changed        = false;
 static int            gif_src_width      = 0;
 static int            gif_src_height     = 0;
+#endif
 static SemaphoreHandle_t display_mutex    = nullptr;
 
 // The HTTP server runs on the Arduino loop task while GIF rendering runs on
@@ -48,10 +63,11 @@ void endBootSplash(uint32_t delayMs) {
 }
 
 // ── Face tracking ──────────────────────────────────────────────────────────
-static WhaleFace currentFace = WHALE_CALM;
-static bool      isTalking   = false;
+static volatile WhaleFace currentFace = WHALE_CALM;
+static volatile bool      isTalking   = false;
 static uint32_t  faceCommandRevision = 0;
 
+#if STACKCHAN_FACE_GIF
 // ── GIF asset table ────────────────────────────────────────────────────────
 struct GifAsset { const uint8_t* data; size_t len; };
 
@@ -86,6 +102,8 @@ static const int NUM_GIF_ASSETS = 7;
 #define SCALE_NUM 5
 #define SCALE_DEN 4
 
+#endif  // STACKCHAN_FACE_GIF
+
 static bool previewDeadlineReached(uint32_t now, uint32_t deadline) {
     return static_cast<int32_t>(now - deadline) >= 0;
 }
@@ -118,6 +136,7 @@ void unlockDisplayBus() {
     releaseDisplay();
 }
 
+#if STACKCHAN_FACE_GIF
 static void GIFDraw(GIFDRAW* pDraw) {
     int srcW = pDraw->iWidth;
     int srcH = gif_src_height;
@@ -168,7 +187,9 @@ static void GIFDraw(GIFDRAW* pDraw) {
     }
     M5.Display.setSwapBytes(false);
 }
+#endif  // STACKCHAN_FACE_GIF
 
+#if STACKCHAN_FACE_GIF
 // ── Animation task ─────────────────────────────────────────────────────────
 static void faceTask(void* param) {
     // GIF_PALETTE_RGB565_LE: palette entries are standard little-endian RGB565.
@@ -259,14 +280,109 @@ static void faceTask(void* param) {
         }
     }
 }
+#else
+// ── Stack-chan face task ───────────────────────────────────────────────────
+// Draws into a full-screen sprite in PSRAM and pushes it only when something
+// changed (blink, breathing, glance, mouth, sticker): a few times a second.
+static void applyFaceToAvatar(avatar::Face& f, WhaleFace face, bool talking) {
+    using avatar::Deco;
+    using avatar::Emotion;
+    f.talking = talking;
+    f.mouthTilt = 0;
+    if (talking) {  // speaking: calm eyes, moving mouth, no sticker
+        f.setEmotion(Emotion::Neutral);
+        f.setDeco(Deco::None);
+        return;
+    }
+    switch (face) {
+        case WHALE_THINKING: f.setEmotion(Emotion::Doubt);   f.setDeco(Deco::Sweat); break;
+        case WHALE_HAPPY:    f.setEmotion(Emotion::Happy);   f.setDeco(Deco::Heart); break;
+        case WHALE_SLEEPY:   f.setEmotion(Emotion::Sleepy);  f.setDeco(Deco::None);  break;
+        case WHALE_SHY:      f.setEmotion(Emotion::Happy);   f.setDeco(Deco::Shy);   break;
+        case WHALE_SMUG:     f.setEmotion(Emotion::Doubt);   f.setDeco(Deco::None);  f.mouthTilt = -60; break;
+        case WHALE_POUTY:    f.setEmotion(Emotion::Angry);   f.setDeco(Deco::Angry); break;
+        case WHALE_CALM:
+        default:             f.setEmotion(Emotion::Neutral); f.setDeco(Deco::None);  break;
+    }
+}
+
+static void faceTask(void* param) {
+    (void)param;
+    static avatar::Face face;
+    face.seed = (uint32_t)esp_random() | 1u;
+    M5Canvas canvas(&M5.Display);
+    canvas.setColorDepth(16);
+    canvas.setPsram(true);
+    if (canvas.createSprite(M5.Display.width(), M5.Display.height()) == nullptr) {
+        Serial.println("[FACE] No memory for the face sprite; face disabled");
+        vTaskDelete(nullptr);
+        return;
+    }
+    WhaleFace shownFace = WHALE_CALM;
+    bool shownTalking = false;
+    bool first = true;
+
+    while (true) {
+        if (bootSplashHolding()) {  // Wi-Fi toast / portal own the screen
+            vTaskDelay(pdMS_TO_TICKS(50));
+            continue;
+        }
+        if (camera_preview_active.load()) {
+            const uint32_t deadline = camera_preview_until_ms.load();
+            if (!previewDeadlineReached(millis(), deadline)) {
+                vTaskDelay(pdMS_TO_TICKS(25));
+                continue;
+            }
+            camera_preview_active.store(false);
+            gif_changed = true;
+        }
+
+        const WhaleFace wanted = currentFace;
+        const bool talking = isTalking || isPlaybackActive() || isPcmStreamActive();
+        bool dirty = false;
+        if (first || wanted != shownFace || talking != shownTalking) {
+            applyFaceToAvatar(face, wanted, talking);
+            shownFace = wanted;
+            shownTalking = talking;
+            first = false;
+            dirty = true;
+        }
+        if (gif_changed) {
+            gif_changed = false;
+            dirty = true;
+        }
+        if (face.tick(millis())) dirty = true;
+
+        if (dirty) {
+            avatar::draw(canvas, face, canvas.width(), canvas.height());
+            if (takeDisplay(pdMS_TO_TICKS(200))) {
+                // A preview may have started while this task was waiting.
+                if (!camera_preview_active.load()) {
+                    canvas.pushSprite(&M5.Display, 0, 0);
+                    M5.Display.waitDMA();
+                } else {
+                    gif_changed = true;
+                }
+                releaseDisplay();
+            } else {
+                gif_changed = true;  // try again next round
+            }
+        }
+        vTaskDelay(pdMS_TO_TICKS(33));
+    }
+}
+#endif  // STACKCHAN_FACE_GIF
 
 // ── Internal helpers ───────────────────────────────────────────────────────
 static void switchToFace(WhaleFace face) {
-    if (face < 0 || face >= NUM_GIF_ASSETS) face = WHALE_CALM;
+    if (face < 0 || face > WHALE_POUTY) face = WHALE_CALM;
     currentFace      = face;
+#if STACKCHAN_FACE_GIF
     current_gif_data = GIF_ASSETS[face].data;
     current_gif_len  = GIF_ASSETS[face].len;
     gif_changed      = true;
+#endif
+    // The Stack-chan face task notices the change by itself.
 }
 
 // ── Public API ─────────────────────────────────────────────────────────────
@@ -286,9 +402,11 @@ void initFace() {
         Serial.println("[FACE] SPIFFS mounted");
     }
 
-    // Set the initial GIF asset before starting the task.
+    // Set the initial face before starting the task.
+#if STACKCHAN_FACE_GIF
     current_gif_data = GIF_ASSETS[WHALE_CALM].data;
     current_gif_len  = GIF_ASSETS[WHALE_CALM].len;
+#endif
     gif_changed      = true;
     currentFace      = WHALE_CALM;
 
@@ -300,7 +418,11 @@ void initFace() {
     // Spawn animation task on core 1 (core 0 handles WiFi/BT).
     xTaskCreatePinnedToCore(faceTask, "face_gif", 8192, nullptr, 1, nullptr, 1);
 
+#if STACKCHAN_FACE_GIF
     Serial.println("[FACE] GIF face service started");
+#else
+    Serial.println("[FACE] Stack-chan face service started");
+#endif
     Serial.printf("[FACE] Free heap: %u  Free PSRAM: %u\n",
                   ESP.getFreeHeap(), ESP.getFreePsram());
 }

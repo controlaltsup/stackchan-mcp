@@ -694,7 +694,7 @@ static void handleFace() {
     WhaleFace wf;
 
     if (!whaleFaceFromName(face, &wf)) {
-        server.send(400, "application/json", "{\"success\":false,\"error\":\"face must be calm/thinking/happy/sleepy/shy/smug/pouty\"}");
+        server.send(400, "application/json", "{\"success\":false,\"error\":\"face must be calm/thinking/happy/sleepy/shy/smug/pouty/sad/dizzy\"}");
         return;
     }
 

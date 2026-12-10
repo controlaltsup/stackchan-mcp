@@ -27,6 +27,7 @@ import logging
 import math
 import os
 import random
+import re
 import struct
 import threading
 import time
@@ -75,7 +76,47 @@ MOODS = {
     "tranquilo": ("calm", None, "green"),
     "de acuerdo": ("happy", "nod", "green"),
     "en desacuerdo": ("pouty", "shake", "orange"),
+    "triste": ("sad", None, "blue"),
+    "mareado": ("dizzy", None, "white"),
+    "confundido": ("dizzy", None, "white"),
 }
+
+# When a line has no mood, guess it from the words and punctuation so the
+# face (Stack-chan face: heart, anger mark, sweat, blush...) follows the tone.
+# Whole words only; a trailing "*" means "starts with" (aburr* = aburro,
+# aburrido...). A guessed mood only changes the face, never LEDs or gestures.
+TONE_WORDS = [
+    ("enfadado", ("odio", "harto", "harta", "fastidio", "qué rabia", "que rabia", "basta ya", "déjame", "dejame",
+                  "tonto", "tonta", "grr*", "me enfada*", "enfadad*")),
+    ("triste", ("triste*", "qué pena", "que pena", "lo siento", "llor*", "echo de menos", "qué lástima",
+                "que lastima", "snif*")),
+    ("vergüenza", ("vergüenza", "verguenza", "gracias", "qué mono", "que mono", "guapa", "guapo",
+                   "estupend*", "me sonrojo", "jiji*", "te quiero")),
+    ("mareado", ("mare*", "no entiendo", "qué lío", "que lio", "vueltas")),
+    ("aburrido", ("aburr*", "qué sueño", "que sueño", "tengo sueño", "dormir", "bostez*", "cansad*", "zzz*")),
+    ("chulo", ("claro que sí", "claro que si", "obvio", "pues claro", "soy el mejor", "soy la mejor", "trampa*",
+               "ya te dije", "lo sabía", "lo sabia")),
+    ("contento", ("genial", "qué bien", "que bien", "muy bien", "guay", "me encanta", "jaja*", "hola",
+                  "bailamos", "perfecto", "fantástico", "fantastico", "yupi", "bravo", "viva")),
+]
+_TONE_RE = [
+    (mood, re.compile("|".join(
+        r"\b" + re.escape(w.rstrip("*")) + ("" if w.endswith("*") else r"\b") for w in words)))
+    for mood, words in TONE_WORDS
+]
+
+
+def guess_mood(text: str) -> str:
+    """Rough tone of a Spanish line -> a MOODS key."""
+    t = (text or "").lower()
+    for mood, rx in _TONE_RE:
+        if rx.search(t):
+            return mood
+    if "?" in t:
+        return "pensativo"
+    if "!" in t:
+        return "contento"
+    return "tranquilo"
 
 
 def clamp(value: float, low: float, high: float) -> float:
@@ -279,6 +320,20 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
         except Exception as exc:
             return f"❌ Error: {exc}"
 
+    def show_tone(robot: str, mood: str, text: str) -> tuple[str, bool]:
+        """Face for one spoken line. An explicit mood also sets LEDs/gesture; a
+        guessed one only the face. Never raises: a robot on older firmware
+        (no "sad"/"dizzy") or a timeout must not stop a dialogue."""
+        guessed = not mood
+        try:
+            if guessed:
+                duo.face(robot, MOODS[guess_mood(text)][0])
+            else:
+                apply_mood(robot, mood)
+            return "", guessed
+        except Exception as exc:
+            return f"cara: {exc}", guessed
+
     def apply_mood(robot: str, mood: str) -> str | None:
         if not mood:
             return None
@@ -318,17 +373,29 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
     @mcp.tool()
     def stackchan_duo_say(robot: str, text: str, mood: str = "", wait: bool = True) -> str:
         """Hace hablar a un robot ("A" o "B") en castellano con su propia voz.
-        mood (opcional): contento, sorprendido, pensativo, enfadado, vergüenza, chulo,
-        aburrido, tranquilo, de acuerdo, en desacuerdo, o una cara directa
-        (calm, thinking, happy, sleepy, shy, smug, pouty).
+        mood: el tono con el que habla; la cara del robot lo muestra mientras habla
+        (contento = corazón, enfadado = símbolo de enfado, pensativo = gota de sudor,
+        vergüenza = rubor, triste, chulo, aburrido, mareado, tranquilo, sorprendido,
+        de acuerdo, en desacuerdo), o una cara directa
+        (calm, thinking, happy, sleepy, shy, smug, pouty, sad, dizzy).
+        Pon siempre el mood que encaje con el tono; si falta, se adivina por el texto.
         wait=True espera a que termine de hablar antes de devolver."""
         def run() -> str:
             r = duo.name(robot)
             with duo.lock:
-                apply_mood(r, mood)
+                if mood:
+                    apply_mood(r, mood)  # explicit mood: a wrong name is reported
+                    guessed = False
+                else:
+                    _, guessed = show_tone(r, "", text)
                 result = say(r, text)
                 if wait and not result.startswith("❌"):
                     duo.wait_playback_end(r, len(text))
+                    if guessed:  # do not leave a guessed face on afterwards
+                        try:
+                            duo.face(r, "calm")
+                        except Exception:
+                            pass
             return f"{r}: {result}"
         return safe(run)
 
@@ -337,7 +404,9 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
                                pause_ms: int = 300) -> str:
         """Diálogo por turnos entre los dos robots. Cada línea es un objeto con:
         robot ("A" o "B"), text (lo que dice, en castellano) y opcionalmente
-        mood (como en stackchan_duo_say) y gesture (nod o shake, al terminar de hablar).
+        mood (como en stackchan_duo_say; pon en CADA línea el tono con el que se habla,
+        porque la cara del que habla lo muestra; si falta se adivina por el texto)
+        y gesture (nod o shake, al terminar de hablar).
         El que habla enciende sus LEDs; el que escucha los atenúa y le mira.
         Máximo 30 líneas."""
         def run() -> str:
@@ -363,17 +432,18 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
                         robot: lambda r=robot: duo.led(r, duo.colour[r]),
                         listener: lambda r=listener: duo.led(r, dim(duo.colour[r])),
                     })
-                    if mood:
-                        apply_mood(robot, mood)
+                    face_err, _ = show_tone(robot, mood, text)
                     result = say(robot, text)
                     ok = not result.startswith("❌")
                     if ok:
                         duo.wait_playback_end(robot, len(text))
                     if gesture in {"nod", "shake"}:
                         duo.gesture(robot, gesture)
-                    log.append(f"{robot}: {text}" + ("" if ok else f"  [{result}]"))
+                    log.append(f"{robot}: {text}" + ("" if ok else f"  [{result}]")
+                               + (f"  [{face_err}]" if face_err else ""))
                     time.sleep(clamp(pause_ms, 0, 3000) / 1000)
-                duo.both({r: (lambda r=r: duo.led(r, dim(duo.colour[r], 0.3))) for r in ("A", "B")})
+                duo.both({r: (lambda r=r: (duo.led(r, dim(duo.colour[r], 0.3)), duo.face(r, "calm")))
+                          for r in ("A", "B")})
             return "🎭 Diálogo terminado:\n" + "\n".join(log)
         return safe(run)
 
@@ -412,7 +482,7 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
     @mcp.tool()
     def stackchan_duo_pose(face_a: str = "", face_b: str = "", led_a: str = "", led_b: str = "") -> str:
         """Pone a la vez caras y/o LEDs de los dos robots. Deja vacío lo que no quieras cambiar.
-        Caras: calm, thinking, happy, sleepy, shy, smug, pouty. LEDs: nombre (rojo, azul,
+        Caras: calm, thinking, happy, sleepy, shy, smug, pouty, sad, dizzy. LEDs: nombre (rojo, azul,
         verde, rosa...) o código hex."""
         def run() -> str:
             jobs: dict[str, Callable[[], Any]] = {}

@@ -497,6 +497,8 @@ def register_tools(mcp, client: Any, config: StackchanConfig, image_cls):
                     "shy": "😳",
                     "smug": "😏",
                     "pouty": "😤",
+                    "sad": "😢",
+                    "dizzy": "😵",
                 }
                 return f"{faces.get(expression, '🤖')} Face: {expression}"
             return f"❌ Face change failed: {result}"

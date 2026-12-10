@@ -57,6 +57,8 @@ struct Face {
     uint32_t breathStartMs = 0, nextBreathMs = 0;
     int decoFrame = 0;
     uint32_t nextDecoMs = 0;
+    bool decoRestart = true;
+    bool wasTalking = false;
     uint32_t seed = 12345;
 
     int rnd(int lo, int hi) {  // inclusive
@@ -76,7 +78,7 @@ struct Face {
         }
     }
     void setDeco(Deco d) {
-        if (d != deco) { deco = d; decoFrame = 0; nextDecoMs = 0; }
+        if (d != deco) { deco = d; decoFrame = 0; decoRestart = true; }
     }
 
     // Advances the animations. Returns true when the picture changed.
@@ -120,6 +122,7 @@ struct Face {
         if (lipSync >= 0.0f) {
             mw = (int)(lipSync * 100.0f);
         } else if (talking) {
+            if (!wasTalking) nextMouthMs = now;  // no stale timestamps (millis wrap)
             if ((int32_t)(now - nextMouthMs) >= 0) {
                 nextMouthMs = now + 180;
                 mouthOpen = !mouthOpen;
@@ -128,10 +131,12 @@ struct Face {
             }
             mw = mouthWeight;
         }
+        wasTalking = talking && lipSync < 0.0f;
         if (mw < 0) mw = 0;
         if (mw > 100) mw = 100;
         if (mw != mouthWeight) { mouthWeight = mw; dirty = true; }
         // Stickers.
+        if (decoRestart) { nextDecoMs = now; decoRestart = false; }
         if (deco != Deco::None && (int32_t)(now - nextDecoMs) >= 0) {
             const uint32_t step = deco == Deco::Sweat ? 700 : (deco == Deco::Dizzy ? 100 : 500);
             nextDecoMs = now + step;
@@ -193,15 +198,15 @@ static void draw(C& c, const Face& f, int screenW = 320, int screenH = 240) {
     // weight% of the eye, the whole eye rotated by the emotion.
     const int d = mapRange(0, -100, 100, 8, 32);
     const int weight = f.blinkClosed ? 25 : f.eyeWeight;
-    for (int side = 0; side < 2; ++side) {
+    for (int side = 0; side < 2 && f.deco != Deco::Dizzy; ++side) {  // dizzy: swirls replace the eyes
         const bool left = side == 0;
         const int ex = CX + (left ? -70 : 70) + mapRange(f.lookX, -100, 100, -16, 16);
         const int ey = CY - 16 + mapRange(f.lookY, -100, 100, -16, 16) + by;
         c.fillCircle(ex, ey, d / 2, FG);
         const float lidY = -(float)mapRange(weight, 0, 100, 0, d);
         const int rot = left ? f.eyeRot : -f.eyeRot;
-        // a little bigger than the eye so no white edge survives rounding
-        fillRotRect(c, (float)ex, (float)ey, 0.0f, lidY, d / 2.0f + 1, d / 2.0f + 1, rot, BG);
+        // a little wider than the eye so no white edge survives rounding
+        fillRotRect(c, (float)ex, (float)ey, 0.0f, lidY, d / 2.0f + 1, d / 2.0f, rot, BG);
     }
 
     // Mouth (DefaultMouth): 90x6 line when closed, up to 60x50 with
@@ -243,7 +248,7 @@ static void draw(C& c, const Face& f, int screenW = 320, int screenH = 240) {
             drawMask(c, DECO_SHY, DECO_SHY_W, DECO_SHY_H, CX + 108, CY + 28 + by, 0, 0xF7, 0xA5, 0x9E);
             break;
         case Deco::Dizzy: {  // white swirls over the eyes, turning 30 deg per step
-            const int rot = -((f.decoFrame * 300) % 3600);
+            const int rot = -((f.decoFrame % 12) * 300);
             drawMask(c, DECO_DIZZY, DECO_DIZZY_W, DECO_DIZZY_H, CX - 70, CY - 16 + by, rot, 0xFF, 0xFF, 0xFF);
             drawMask(c, DECO_DIZZY, DECO_DIZZY_W, DECO_DIZZY_H, CX + 70, CY - 16 + by, (rot + 450) % 3600, 0xFF, 0xFF, 0xFF);
             break;

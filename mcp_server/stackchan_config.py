@@ -169,7 +169,7 @@ PCM_UDP_FRAME_BYTES = (PCM_SAMPLE_RATE * PCM_UDP_FRAME_MS // 1000) * PCM_SAMPLE_
 PCM_STREAM_INITIAL_BUFFER_BYTES = 96 * 1024
 FISH_STREAM_CHUNK_BYTES = 4096
 DEFAULT_AUDIO_DIR = str(Path(tempfile.gettempdir()) / "stackchan_audio")
-VALID_FACES = ("calm", "thinking", "happy", "sleepy", "shy", "smug", "pouty")
+VALID_FACES = ("calm", "thinking", "happy", "sleepy", "shy", "smug", "pouty", "sad", "dizzy")
 EDGE_VOICES = {
     "zh": "zh-CN-YunxiNeural",
     "en": "en-US-GuyNeural",

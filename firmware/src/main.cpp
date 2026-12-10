@@ -98,7 +98,7 @@ void setup() {
 #if STACKCHAN_SR_ENABLED
     showBootBanner("Firmware", "Voz (Hi ESP)", FW_VERSION, 2000);
 #else
-    showBootBanner("Firmware", "Normal", FW_VERSION, 2000);
+    showBootBanner("Firmware", "Claude", FW_VERSION, 2000);
 #endif
 
     // ── WiFi 接続シーケンス ────────────────────────────────────────────────

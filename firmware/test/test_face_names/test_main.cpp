@@ -12,6 +12,8 @@ void test_whale_face_name_returns_stable_api_names() {
     TEST_ASSERT_EQUAL_STRING("shy", whaleFaceName(WHALE_SHY));
     TEST_ASSERT_EQUAL_STRING("smug", whaleFaceName(WHALE_SMUG));
     TEST_ASSERT_EQUAL_STRING("pouty", whaleFaceName(WHALE_POUTY));
+    TEST_ASSERT_EQUAL_STRING("sad", whaleFaceName(WHALE_SAD));
+    TEST_ASSERT_EQUAL_STRING("dizzy", whaleFaceName(WHALE_DIZZY));
 }
 
 void test_whale_face_name_returns_unknown_for_invalid_value() {
@@ -26,6 +28,12 @@ void test_whale_face_from_name_parses_valid_names() {
 
     TEST_ASSERT_TRUE(whaleFaceFromName("pouty", &face));
     TEST_ASSERT_EQUAL(WHALE_POUTY, face);
+
+    TEST_ASSERT_TRUE(whaleFaceFromName("sad", &face));
+    TEST_ASSERT_EQUAL(WHALE_SAD, face);
+
+    TEST_ASSERT_TRUE(whaleFaceFromName("dizzy", &face));
+    TEST_ASSERT_EQUAL(WHALE_DIZZY, face);
 }
 
 void test_whale_face_from_name_rejects_invalid_input() {

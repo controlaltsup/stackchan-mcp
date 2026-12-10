@@ -2,6 +2,9 @@
 #include <Arduino.h>
 #include <math.h>
 #include <M5StackChan.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+#include <freertos/task.h>
 
 // StackChan-BSP uses 0.1 degree units for motion commands.
 // Limits (docs.m5stack.com/en/arduino/stackchan/servo + StackChan-BSP):
@@ -25,8 +28,22 @@ static_assert(PITCH_MIN_DEG >= 10.0f, "tilt must stay 5 deg inside the 5-85 doc 
 static_assert(YAW_MAX_DEG <= 128.0f && YAW_MIN_DEG >= -128.0f,
               "yaw must stay inside the StackChan-BSP limits");
 
-// Boot homing speed on the BSP 0..1000 scale (spring stiffness; 0 = slowest).
-static constexpr int BOOT_HOME_SPEED_BSP = 100;
+// Boot homing: a slow eased glide from wherever the head is to home, run by
+// a small task (setup() keeps going meanwhile). The head follows a
+// smoothstep path at about 20 deg/s on average (30 deg/s at most), between
+// 1.5 and 7 s, with targets every 40 ms. Before, one spring move (critically
+// damped, k=16) went home in ~1 s whatever the distance: up to ~150 deg/s
+// right after power-on.
+static constexpr float BOOT_GLIDE_DEG_PER_S = 20.0f;
+static constexpr uint32_t BOOT_GLIDE_MIN_MS = 1500;
+static constexpr uint32_t BOOT_GLIDE_MAX_MS = 7000;
+static constexpr uint32_t BOOT_GLIDE_STEP_MS = 40;
+// Spring stiffness used to follow the 40 ms targets (stiff enough to track,
+// the path itself is what keeps it slow).
+static constexpr int BOOT_TRACK_SPEED_BSP = 700;
+static SemaphoreHandle_t s_glideLock = nullptr;
+static volatile bool s_bootGlideActive = false;
+static volatile bool s_bootGlideCancel = false;
 static bool servoReady = false;
 static bool lastCommandOk = false;
 static int lastYawAngle = 0;
@@ -47,7 +64,7 @@ static unsigned long nextGestureStepMs = 0;
 bool isServoReady() { return servoReady; }
 
 bool servoBusyRecently(uint32_t windowMs) {
-    return activeGesture != GESTURE_NONE || (lastCommandMs != 0 && millis() - lastCommandMs < windowMs);
+    return s_bootGlideActive || activeGesture != GESTURE_NONE || (lastCommandMs != 0 && millis() - lastCommandMs < windowMs);
 }
 
 static float clampf(float v, float lo, float hi) {
@@ -82,8 +99,18 @@ static const char* gestureName() {
     }
 }
 
+// Any other servo command ends the boot glide first. Under the lock, so the
+// glide task can never send one more step after the new command.
+static void cancelBootGlide() {
+    if (!s_bootGlideActive || s_glideLock == nullptr) return;
+    xSemaphoreTake(s_glideLock, portMAX_DELAY);
+    s_bootGlideCancel = true;
+    xSemaphoreGive(s_glideLock);
+}
+
 static bool startGesture(GestureKind gesture) {
     if (!servoReady || activeGesture != GESTURE_NONE) return false;
+    cancelBootGlide();
     activeGesture = gesture;
     gestureStep = 0;
     nextGestureStepMs = 0;
@@ -91,45 +118,120 @@ static bool startGesture(GestureKind gesture) {
 }
 
 static void cancelGesture() {
+    cancelBootGlide();
     activeGesture = GESTURE_NONE;
     gestureStep = 0;
     nextGestureStepMs = 0;
+}
+
+struct BootGlide {
+    int yaw0, pitch0;  // start, BSP 0.1 degree units
+    uint32_t durationMs;
+};
+static BootGlide s_glide;
+
+static void bootGlideTask(void* arg) {
+    (void)arg;
+    const uint32_t start = millis();
+    const float dy = (float)(HOME_YAW_BSP - s_glide.yaw0);
+    const float dp = (float)(HOME_PITCH_BSP - s_glide.pitch0);
+    while (true) {
+        const uint32_t elapsed = millis() - start;
+        float t = (float)elapsed / (float)s_glide.durationMs;
+        if (t > 1.0f) t = 1.0f;
+        const float e = t * t * (3.0f - 2.0f * t);  // smoothstep: soft start and stop
+        int yaw = s_glide.yaw0 + (int)lroundf(dy * e);
+        int pitch = s_glide.pitch0 + (int)lroundf(dp * e);
+        // Never above 80 deg, except while still coming down from a measured
+        // start that was already higher (the path only goes down from there).
+        const int pitchCap = s_glide.pitch0 > (int)(PITCH_MAX_DEG * 10.0f) ? s_glide.pitch0 : (int)(PITCH_MAX_DEG * 10.0f);
+        if (pitch > pitchCap) pitch = pitchCap;
+        if (t >= 1.0f) {  // exact home on the last step
+            yaw = HOME_YAW_BSP;
+            pitch = HOME_PITCH_BSP;
+        }
+        xSemaphoreTake(s_glideLock, portMAX_DELAY);
+        const bool cancelled = s_bootGlideCancel;
+        if (!cancelled) {
+            M5StackChan.Motion.move(yaw, pitch, BOOT_TRACK_SPEED_BSP);
+            noteCommand(yaw, pitch, BOOT_TRACK_SPEED_BSP);
+        }
+        if (cancelled || t >= 1.0f) {
+            // Back to normal: torque off again once the head is at rest.
+            M5StackChan.Motion.setAutoTorqueReleaseEnabled(true);
+            s_bootGlideActive = false;
+            xSemaphoreGive(s_glideLock);
+            break;
+        }
+        xSemaphoreGive(s_glideLock);
+        vTaskDelay(pdMS_TO_TICKS(BOOT_GLIDE_STEP_MS));
+    }
+    Serial.printf("[SERVO] Boot glide %s after %lu ms\n", s_bootGlideCancel ? "interrupted" : "done",
+                  (unsigned long)(millis() - start));
+    vTaskDelete(nullptr);
 }
 
 bool initServo() {
     // M5StackChan.begin() performs the official hardware initialization,
     // including servo VM_EN power control through the IO expander.
     M5StackChan.Motion.setAutoTorqueReleaseEnabled(true);
-    // Gentle boot homing. The BSP drives each servo through a software spring
-    // animation (50 Hz); "speed" 0..1000 only sets the spring stiffness
-    // (0 = slowest, never "max" as on raw SCS servos). 100 glides home in
-    // ~1.5 s in the background without blocking setup().
-    // Read where the head really is (0.1 degree units; works with torque off,
-    // a failed read comes back clamped to the servo limit).
-    // A failed UART read comes back as exactly the BSP limit (yaw +/-1280,
-    // pitch 0 or 900), which would make the glide start at 0 degrees tilt.
+    // Read where the head really is (0.1 degree units; works with torque off).
+    // A failed UART read gives raw -1, which the BSP turns into exactly
+    // yaw -1280 / pitch 0, so a yaw at +/-1280 (or a pitch at 900) is not
+    // trusted. A pitch of 0 with a good yaw is real: the head resting down.
+    // Right after power-on the servos can take a moment to answer, so keep
+    // asking for up to ~1 s before giving up.
     auto plausible = [](int yaw, int pitch) {
-        return yaw > -1280 && yaw < 1280 && pitch > 0 && pitch < 900;
+        return yaw > -1280 && yaw < 1280 && pitch >= 0 && pitch < 900;
     };
     int yaw0 = M5StackChan.Motion.getCurrentYawAngle();
     int pitch0 = M5StackChan.Motion.getCurrentPitchAngle();
-    for (int retry = 0; retry < 2 && !plausible(yaw0, pitch0); ++retry) {
-        delay(20);
+    for (int retry = 0; retry < 10 && !plausible(yaw0, pitch0); ++retry) {
+        delay(100);
         yaw0 = M5StackChan.Motion.getCurrentYawAngle();
         pitch0 = M5StackChan.Motion.getCurrentPitchAngle();
     }
     const bool readOk = plausible(yaw0, pitch0);
-    // With a good reading, let this first move start its animation from the
-    // measured angle (no jump). The target is always home (inside 10..80
-    // degrees), so the glide stays between the current pose and home.
-    // Without one, keep the start the BSP took at init and just move home.
-    M5StackChan.Motion.setAutoAngleSyncEnabled(readOk);
-    M5StackChan.Motion.move(HOME_YAW_BSP, HOME_PITCH_BSP, BOOT_HOME_SPEED_BSP);
-    M5StackChan.Motion.setAutoAngleSyncEnabled(false);
-    noteCommand(HOME_YAW_BSP, HOME_PITCH_BSP, BOOT_HOME_SPEED_BSP);
     servoReady = true;
-    Serial.printf("[SERVO] Ready via StackChan-BSP Motion; gliding home from yaw=%d pitch=%d (%s) speed=%d\n",
-                  yaw0, pitch0, readOk ? "measured" : "read failed, init start", BOOT_HOME_SPEED_BSP);
+    if (!readOk) {
+        // Unknown pose: do not move at boot. The BSP's own start value came
+        // from the same failed read, so any move now could whip the head to a
+        // limit at full speed. Instead every later command first re-reads
+        // the real angle (auto sync), so it starts from where the head is.
+        M5StackChan.Motion.setAutoAngleSyncEnabled(true);
+        Serial.printf("[SERVO] Ready via StackChan-BSP Motion; position read failed (yaw=%d pitch=%d): "
+                      "no boot move, later moves start from a fresh reading\n", yaw0, pitch0);
+        return true;
+    }
+    // The glide starts exactly where the head is: this first move resyncs the
+    // BSP animation with the measured angle (no jump). Torque stays on for the
+    // whole glide (no sag at the slow ends of the path).
+    M5StackChan.Motion.setAutoTorqueReleaseEnabled(false);
+    M5StackChan.Motion.setAutoAngleSyncEnabled(true);
+    M5StackChan.Motion.move(yaw0, pitch0, BOOT_TRACK_SPEED_BSP);
+    M5StackChan.Motion.setAutoAngleSyncEnabled(false);
+    noteCommand(yaw0, pitch0, BOOT_TRACK_SPEED_BSP);
+
+    const float dist = fmaxf(fabsf((float)(HOME_YAW_BSP - yaw0)), fabsf((float)(HOME_PITCH_BSP - pitch0))) / 10.0f;
+    uint32_t ms = (uint32_t)(dist / BOOT_GLIDE_DEG_PER_S * 1000.0f);
+    if (ms < BOOT_GLIDE_MIN_MS) ms = BOOT_GLIDE_MIN_MS;
+    if (ms > BOOT_GLIDE_MAX_MS) ms = BOOT_GLIDE_MAX_MS;
+    s_glide = {yaw0, pitch0, ms};
+
+    if (s_glideLock == nullptr) s_glideLock = xSemaphoreCreateMutex();
+    s_bootGlideCancel = false;
+    s_bootGlideActive = s_glideLock != nullptr &&
+                        xTaskCreatePinnedToCore(bootGlideTask, "servo_glide", 3072, nullptr, 2, nullptr, 1) == pdPASS;
+    if (!s_bootGlideActive) {  // no task: one slow spring move as before
+        M5StackChan.Motion.setAutoTorqueReleaseEnabled(true);
+        M5StackChan.Motion.move(HOME_YAW_BSP, HOME_PITCH_BSP, 100);
+        noteCommand(HOME_YAW_BSP, HOME_PITCH_BSP, 100);
+        Serial.printf("[SERVO] Ready via StackChan-BSP Motion; no glide task, slow spring home from yaw=%d pitch=%d\n",
+                      yaw0, pitch0);
+        return true;
+    }
+    Serial.printf("[SERVO] Ready via StackChan-BSP Motion; gliding home from yaw=%d pitch=%d in %lu ms\n",
+                  yaw0, pitch0, (unsigned long)ms);
     return true;
 }
 

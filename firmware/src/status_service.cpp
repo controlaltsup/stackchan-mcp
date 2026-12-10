@@ -97,9 +97,9 @@ void buildStatusJson(JsonDocument& doc) {
     fw["version"] = FW_VERSION;
     fw["built"] = __DATE__ " " __TIME__;
 #if STACKCHAN_SR_ENABLED
-    fw["variant"] = "voice commands (ESP-SR, arduino-esp32 3.x)";
+    fw["variant"] = "voz (ESP-SR, arduino-esp32 3.x)";
 #else
-    fw["variant"] = "standard (arduino-esp32 2.0.x)";
+    fw["variant"] = "Claude (arduino-esp32 2.0.x)";
 #endif
     fw["uptime_s"] = now / 1000;
     fw["reset_reason"] = resetReasonName();

@@ -72,7 +72,8 @@ void startPetting(uint32_t nowMs, bool notifyHost = true, bool shakeHead = true)
             // sleepy/thinking/pouty/happy are automatic or temporary faces: after petting go back to calm.
             faceBeforePetting =
                 (current == WHALE_SLEEPY || current == WHALE_THINKING ||
-                 current == WHALE_POUTY || current == WHALE_HAPPY) ? WHALE_CALM : current;
+                 current == WHALE_POUTY || current == WHALE_HAPPY ||
+                 current == WHALE_SAD || current == WHALE_DIZZY) ? WHALE_CALM : current;
         }
     }
 

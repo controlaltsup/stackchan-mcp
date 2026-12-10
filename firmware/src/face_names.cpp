@@ -2,7 +2,7 @@
 
 #include <string.h>
 
-static const int NUM_FACES = 7;
+static const int NUM_FACES = 9;
 
 const char* whaleFaceName(WhaleFace face) {
     switch (face) {
@@ -13,6 +13,8 @@ const char* whaleFaceName(WhaleFace face) {
         case WHALE_SHY:      return "shy";
         case WHALE_SMUG:     return "smug";
         case WHALE_POUTY:    return "pouty";
+        case WHALE_SAD:      return "sad";
+        case WHALE_DIZZY:    return "dizzy";
         default:             return "unknown";
     }
 }

@@ -289,11 +289,10 @@ static void applyFaceToAvatar(avatar::Face& f, WhaleFace face, bool talking) {
     using avatar::Emotion;
     f.talking = talking;
     f.mouthTilt = 0;
-    if (talking) {  // speaking: calm eyes, moving mouth, no sticker
-        f.setEmotion(Emotion::Neutral);
-        f.setDeco(Deco::None);
-        return;
-    }
+    // Speaking keeps the face it was given (so the duo dialogue can speak
+    // happy, angry, sad...) and only adds the moving mouth. "thinking" is the
+    // automatic busy face, so while talking it becomes plain calm eyes.
+    if (talking && face == WHALE_THINKING) face = WHALE_CALM;
     switch (face) {
         case WHALE_THINKING: f.setEmotion(Emotion::Doubt);   f.setDeco(Deco::Sweat); break;
         case WHALE_HAPPY:    f.setEmotion(Emotion::Happy);   f.setDeco(Deco::Heart); break;
@@ -301,6 +300,8 @@ static void applyFaceToAvatar(avatar::Face& f, WhaleFace face, bool talking) {
         case WHALE_SHY:      f.setEmotion(Emotion::Happy);   f.setDeco(Deco::Shy);   break;
         case WHALE_SMUG:     f.setEmotion(Emotion::Doubt);   f.setDeco(Deco::None);  f.mouthTilt = -60; break;
         case WHALE_POUTY:    f.setEmotion(Emotion::Angry);   f.setDeco(Deco::Angry); break;
+        case WHALE_SAD:      f.setEmotion(Emotion::Sad);     f.setDeco(Deco::None);  break;
+        case WHALE_DIZZY:    f.setEmotion(Emotion::Neutral); f.setDeco(Deco::Dizzy); break;
         case WHALE_CALM:
         default:             f.setEmotion(Emotion::Neutral); f.setDeco(Deco::None);  break;
     }
@@ -375,11 +376,14 @@ static void faceTask(void* param) {
 
 // ── Internal helpers ───────────────────────────────────────────────────────
 static void switchToFace(WhaleFace face) {
-    if (face < 0 || face > WHALE_POUTY) face = WHALE_CALM;
+    if (face < 0 || face > WHALE_DIZZY) face = WHALE_CALM;
     currentFace      = face;
 #if STACKCHAN_FACE_GIF
-    current_gif_data = GIF_ASSETS[face].data;
-    current_gif_len  = GIF_ASSETS[face].len;
+    WhaleFace gifFace = face;
+    if (gifFace == WHALE_SAD) gifFace = WHALE_POUTY;        // no GIF for these two
+    if (gifFace == WHALE_DIZZY) gifFace = WHALE_THINKING;
+    current_gif_data = GIF_ASSETS[gifFace].data;
+    current_gif_len  = GIF_ASSETS[gifFace].len;
     gif_changed      = true;
 #endif
     // The Stack-chan face task notices the change by itself.

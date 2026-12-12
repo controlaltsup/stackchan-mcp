@@ -292,14 +292,42 @@ const yn=v=>v?'<span class="ok">yes</span>':'<span class="bad">no</span>';
 const dur=s=>s==null?'—':s<60?s+' s':s<3600?Math.floor(s/60)+' min '+s%60+' s':Math.floor(s/3600)+' h '+Math.floor(s%3600/60)+' min';
 const sw=c=>c?`<span class="sw" style="background:${esc(c)}"></span>${esc(c)}`:'—';
 function card(t,rows){return `<section><h2>${t}</h2><table>${rows.filter(Boolean).map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</table></section>`}
+const SER=[['t','Temperatura','°C','#e67e22'],['h','Humedad','%','#2f80ed'],['p','Presión','hPa','#8e44ad']];
+function spark(k,name,u,col){
+ const H=hist,W=300,T=6,B=52,pts=[];
+ H[k].forEach((v,i)=>pts.push(v==null||H.age[i]>86400?null:[W*(1-H.age[i]/86400),v]));
+ const vs=pts.filter(Boolean).map(q=>q[1]);
+ if(!vs.length)return '';
+ const lo=Math.min(...vs),hi=Math.max(...vs),cur=vs[vs.length-1];
+ const pad=Math.max((hi-lo)*.1,k==='p'?.5:.2),a=lo-pad,b=hi+pad,y=v=>(B-(v-a)/(b-a)*(B-T)).toFixed(1);
+ let d='',pen='M';
+ pts.forEach(q=>{if(!q){pen='M';return}d+=pen+q[0].toFixed(1)+','+y(q[1]);pen='L'});
+ const one=pts.filter(Boolean);
+ const lab=(x,t,an)=>`<text x="${x}" y="66" text-anchor="${an}" style="fill:var(--mute);font-size:9px">${t}</text>`;
+ return `<div style="margin:6px 0 10px"><div><span style="color:${col}">●</span> ${name}: <b>${cur.toFixed(1)} ${u}</b> <small>mín ${lo.toFixed(1)} · máx ${hi.toFixed(1)}</small></div>`+
+  `<svg viewBox="0 0 ${W} 68" style="width:100%;height:auto;display:block"><line x1="0" y1="${B}" x2="${W}" y2="${B}" style="stroke:var(--line)"/><line x1="${W/2}" y1="${T}" x2="${W/2}" y2="${B}" style="stroke:var(--line);stroke-dasharray:2 3"/>`+
+  `<path d="${d}" fill="none" stroke="${col}" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>`+
+  (one.length===1?`<circle cx="${one[0][0].toFixed(1)}" cy="${y(one[0][1])}" r="2" fill="${col}"/>`:'')+
+  lab(1,'-24h','start')+lab(W/2,'-12h','middle')+lab(W-1,'ahora','end')+`</svg></div>`;
+}
+function histCard(){
+ let b;
+ if(!hist)b='<small>Cargando…</small>';
+ else if(hist.t.length<2)b='<small>Recogiendo datos… (un punto cada 4 min)</small>';
+ else b=SER.map(s=>spark(...s)).join('');
+ return `<section><h2>Evolución (24 h)</h2>${b}</section>`;
+}
+async function loadHist(){try{const r=await fetch('/env/history',{cache:'no-store'});if(r.ok){hist=await r.json();if(lastD)render(lastD);}}catch(e){}}
 function render(d){
+ lastD=d;
  const f=d.firmware,w=d.wifi,fa=d.face,s=d.servo,i=d.imu,p=d.power,l=d.led,a=d.audio,se=d.sensors,g=d.grove||{};
  let h='';
  {const e=se.env3,m=se.am2302,rows=[];
   if(e.present){rows.push(['Temperatura',e.temperature!=null?'<b>'+esc(e.temperature)+' °C</b>':'—'],['Humedad',e.humidity!=null?'<b>'+esc(e.humidity)+' %</b>':'—'],['Presión',e.pressure!=null?esc(e.pressure)+' hPa':'—'],e.model==='ENV Pro'?['Gases',e.gas_ohm!=null?esc((e.gas_ohm/1000).toFixed(1))+' kΩ'+(e.gas_age_s!=null?' <small>(hace '+dur(e.gas_age_s)+')</small>':''):'— <small>('+esc(e.gas_state)+')</small>']:null,['Leído',e.age_s!=null?'hace '+dur(e.age_s):'—']);}
   if(m.found)rows.push(['AM2302',m.temperature!=null?esc(m.temperature)+' °C · '+esc(m.humidity)+' %':'—']);
   if(!rows.length)rows.push(['Sensor','ninguno conectado']);
-  h+=card('Ambiente',rows);}
+  h+=card('Ambiente',rows);
+  if(e.present||m.found)h+=histCard();}
  {const GL={right:'Derecha',left:'Izquierda',up:'Arriba',down:'Abajo',forward:'Acercar',backward:'Alejar',clockwise:'Giro horario',counterclockwise:'Giro antihorario',wave:'Saludo'};
   const ev=se.events||[];
   const rows=ev.slice(0,6).map(x=>x.type==='gesture'?['✋ Gesto <small>hace '+dur(x.age_s)+'</small>',esc(GL[x.value]||x.value)]:['💳 Tarjeta <small>hace '+dur(x.age_s)+'</small>',(x.text?'“'+esc(x.text)+'” ':'')+'<code>'+esc(x.value)+'</code>']);
@@ -327,8 +355,8 @@ function render(d){
  h+=`<section><h2>Last photo</h2>${ph.available?`<img id="ph" alt="last photo" style="width:100%;border-radius:6px;display:block" src="/status/last-photo.jpg?seq=${esc(ph.seq)}"><div style="color:var(--mute);margin-top:6px">${dur(ph.age_s)} ago · taken ${new Date(Date.now()-ph.age_s*1000).toLocaleTimeString()} · ${(ph.bytes/1024).toFixed(0)} KB</div>`:'No photo since boot'}</section>`;
  $('#m').innerHTML=h;
 }
-let busy=false,lastSeq=-1;
+let busy=false,lastSeq=-1,hist=null,lastD=null;
 async function tick(){if(busy)return;busy=true;try{const r=await fetch('/status.json',{cache:'no-store'});render(await r.json());$('#st').textContent='updated '+new Date().toLocaleTimeString();}catch(e){$('#st').textContent='offline: '+e.message}busy=false}
 $('#rs').onclick=async()=>{const b=$('#rs');b.disabled=true;try{const r=await fetch('/status/rescan-grove',{method:'POST'});if(!r.ok)$('#st').textContent='rescan refused ('+r.status+')';await tick();}finally{b.disabled=false}};
-tick();setInterval(tick,2000);
+tick();setInterval(tick,2000);loadHist();setInterval(loadHist,60000);
 </script></body></html>)HTML";

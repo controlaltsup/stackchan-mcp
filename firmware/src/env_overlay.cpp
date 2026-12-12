@@ -4,6 +4,7 @@
 #include <string.h>
 #include "camera_service.h"
 #include "dht_service.h"
+#include "env_history.h"
 #include "env_service.h"
 #include "face_service.h"
 #include "idle_face.h"
@@ -61,6 +62,9 @@ void updateEnvOverlay() {
         const size_t len = strlen(body);
         snprintf(body + len, sizeof(body) - len, "%s%.1f\xC2\xB0" "C %.0f%%", len ? "\nAM2302 " : "", at, ah);
     }
+    // 24 h chart on /status: the ENV unit first, the AM2302 if it is the only one.
+    if (!isnan(t)) envHistoryOffer(t, h, p);
+    else if (!isEnvAvailable() && !isnan(at)) envHistoryOffer(at, ah, NAN);
     if (!body[0]) return;  // no sensor or the read failed
 #if STACKCHAN_ENV_OVERLAY_SCREEN
     showTextOverlay("Ambiente", body, OVERLAY_SHOW_MS);

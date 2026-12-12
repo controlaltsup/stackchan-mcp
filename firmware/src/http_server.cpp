@@ -14,6 +14,7 @@
 #include "audio_gate.h"
 #include "pcm_stream_service.h"
 #include "env_service.h"
+#include "env_history.h"
 #include "dht_service.h"
 #include "led_service.h"
 #include "idle_face.h"
@@ -26,6 +27,7 @@
 #include "status_service.h"
 #include "sd_service.h"
 #include "music_player.h"
+#include "ir_service.h"
 #if STACKCHAN_SR_ENABLED
 #include "sr_service.h"
 #endif
@@ -884,6 +886,48 @@ static void handleLed() {
     server.send(200, "application/json", "{\"success\":true}");
 }
 
+// ────────────────────────────────────────────
+// POST /ir/beacon {"id":1-255,"duration_ms":3000,"interval_ms":500}
+//   (interval_ms = gap after each ~108 ms frame, clamped to 500-2000)
+// → send NEC beacon frames from the IR LED on the back of the head
+//   (duration_ms 0 stops). GET /ir/status → frames received per beacon id.
+// ────────────────────────────────────────────
+static void handleIrBeacon() {
+    noteActivity(0);
+    JsonDocument doc;
+    if (!server.hasArg("plain") ||
+        deserializeJson(doc, server.arg("plain")) != DeserializationError::Ok ||
+        !doc.is<JsonObject>()) {
+        server.send(400, "application/json", "{\"success\":false,\"error\":\"json parse error\"}");
+        return;
+    }
+    if ((!doc["id"].isNull() && !doc["id"].is<int>()) ||
+        (!doc["duration_ms"].isNull() && !doc["duration_ms"].is<long>()) ||
+        (!doc["interval_ms"].isNull() && !doc["interval_ms"].is<long>())) {
+        server.send(400, "application/json", "{\"success\":false,\"error\":\"id, duration_ms and interval_ms must be integers\"}");
+        return;
+    }
+    if (!isIrReady()) {
+        server.send(503, "application/json", "{\"success\":false,\"error\":\"ir not ready\"}");
+        return;
+    }
+    const int id = doc["id"] | 1;
+    const long durationMs = doc["duration_ms"] | 3000L;
+    const long intervalMs = doc["interval_ms"] | 500L;  // firmware clamps to >= 500
+    if (id < 1 || id > 255 || durationMs < 0 || intervalMs < 0) {
+        server.send(400, "application/json",
+                    "{\"success\":false,\"error\":\"id must be 1-255, times must be >= 0\"}");
+        return;
+    }
+    irStartBeacon((uint8_t)id, (uint32_t)durationMs, (uint32_t)intervalMs);
+    Serial.printf("[HTTP] POST /ir/beacon -> id=%d %ld ms every %ld ms\n", id, durationMs, intervalMs);
+    server.send(200, "application/json", "{\"success\":true}");
+}
+
+static void handleIrStatus() {
+    server.send(200, "application/json", irStatusJson());
+}
+
 #if STACKCHAN_SR_ENABLED
 // GET /sr/status (voice-command build only): wake word, last command,
 // counters, phrase list.
@@ -1090,6 +1134,54 @@ static void handleSdVolume() {
 // POST /status/rescan-grove   → fresh Grove B/C diagnostic (409 during camera)
 // GET  /grove/diag            → 301 to /status (its data is part of /status)
 // ────────────────────────────────────────────
+// ────────────────────────────────────────────
+// GET /env/history
+// → {"now":uptime_s,"interval":240,"t":[..],"h":[..],"p":[..],"age":[..]}
+//   oldest first, 1 decimal, null when a value is missing. Sent chunked from a
+//   small stack buffer (~9 KB for 24 h) so no big String in internal RAM.
+//   HTTP only: it writes straight to httpServer, so keep it out of the
+//   outbound route table.
+// ────────────────────────────────────────────
+static void handleEnvHistory() {
+    size_t n = 0;
+    EnvSample* s = envHistorySnapshot(n);
+    const uint32_t now = envHistoryUptimeS();
+
+    char buf[512];
+    size_t len = 0;
+    auto flush = [&]() {
+        if (len) httpServer.sendContent(buf, len);
+        len = 0;
+    };
+    auto put = [&](const char* fmt, auto... args) {
+        if (len > sizeof(buf) - 32) flush();
+        const int w = snprintf(buf + len, sizeof(buf) - len, fmt, args...);
+        if (w > 0) len += min((size_t)w, sizeof(buf) - 1 - len);
+    };
+    // One decimal from a x10 integer without floats: 215 -> 21.5, -5 -> -0.5.
+    auto putX10 = [&](int32_t v, bool valid, bool comma) {
+        const char* sep = comma ? "," : "";
+        if (!valid) put("%snull", sep);
+        else put("%s%s%ld.%ld", sep, v < 0 ? "-" : "", (long)(labs(v) / 10), (long)(labs(v) % 10));
+    };
+
+    httpServer.sendHeader("Cache-Control", "no-store");
+    httpServer.setContentLength(CONTENT_LENGTH_UNKNOWN);
+    httpServer.send(200, "application/json", "");
+    put("{\"now\":%lu,\"interval\":%lu,\"t\":[", (unsigned long)now, (unsigned long)ENV_HISTORY_INTERVAL_S);
+    for (size_t i = 0; i < n; i++) putX10(s[i].t_x10, true, i > 0);
+    put("%s", "],\"h\":[");
+    for (size_t i = 0; i < n; i++) putX10(s[i].h_x10, s[i].h_x10 != ENV_HISTORY_NO_VALUE, i > 0);
+    put("%s", "],\"p\":[");
+    for (size_t i = 0; i < n; i++) putX10(s[i].p_x10, s[i].p_x10 != 0, i > 0);
+    put("%s", "],\"age\":[");
+    for (size_t i = 0; i < n; i++) put("%s%lu", i ? "," : "", (unsigned long)(now - s[i].uptime_s));
+    put("%s", "]}");
+    flush();
+    httpServer.sendContent("");  // end of chunked body
+    free(s);
+}
+
 static void handleStatusPage() {
     httpServer.send_P(200, "text/html; charset=utf-8", STATUS_PAGE_HTML);
 }
@@ -1257,7 +1349,10 @@ void initHttpServer() {
     httpServer.on("/face",         HTTP_GET,  handleFace);
     httpServer.on("/env",          HTTP_GET,  handleEnv);
     httpServer.on("/env/debug",    HTTP_GET,  handleEnvDebug);
+    httpServer.on("/env/history",  HTTP_GET,  handleEnvHistory);
     httpServer.on("/led",          HTTP_POST, handleLed);
+    httpServer.on("/ir/beacon",    HTTP_POST, handleIrBeacon);
+    httpServer.on("/ir/status",    HTTP_GET,  handleIrStatus);
     httpServer.on("/units/events", HTTP_GET,  handleUnitEvents);
     httpServer.on("/grove/diag",   HTTP_GET,  handleGroveDiagRedirect);
     httpServer.on("/status",       HTTP_GET,  handleStatusPage);
@@ -1302,6 +1397,8 @@ void executeFirmwareCommand(FirmwareCommand& command) {
         {"POST", "/booth", handleBoothSet},
         {"POST", "/face", handleFace},
         {"POST", "/led", handleLed},
+        {"POST", "/ir/beacon", handleIrBeacon},
+        {"GET", "/ir/status", handleIrStatus},
         {"GET", "/units/events", handleUnitEvents},
         {"GET", "/status.json", handleStatusJson},
 #if STACKCHAN_SR_ENABLED

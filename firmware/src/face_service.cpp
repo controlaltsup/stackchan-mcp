@@ -498,8 +498,8 @@ static size_t utf8Chars(const char* s) {
     return n;
 }
 
-// The one overlay style (NFC/RFID cards, gestures, Ambiente, voice, boot
-// banner): navy background, yellow title, white body; a short single-line
+// The one overlay style (NFC/RFID cards, gestures, Ambiente, voice; the boot
+// banner has its own terminal look): navy background, yellow title, white body; a short single-line
 // body is drawn twice as large. Caller holds the display lock.
 static void drawOverlay(const char* title, const char* body) {
     M5.Display.fillScreen(TFT_NAVY);
@@ -546,14 +546,44 @@ void showBootBanner(const char* title, const char* body, const char* footer, uin
     // Boot splash phase: the face task is not drawing yet; take the lock
     // anyway so nothing else can draw meanwhile.
     if (!takeDisplay(pdMS_TO_TICKS(1000))) return;
-    drawOverlay(title, body);
+    // PC terminal look: black background, phosphor-green text, block cursor.
+    const uint16_t green = M5.Display.color565(0x33, 0xFF, 0x33);
+    const uint16_t dimGreen = M5.Display.color565(0x1A, 0x99, 0x1A);
+    M5.Display.fillScreen(TFT_BLACK);
+    M5.Display.setTextWrap(true, false);
+    M5.Display.setFont(&fonts::efontJA_24);  // covers accents, ñ and °
+    M5.Display.setTextDatum(textdatum_t::top_left);
+    M5.Display.setTextSize(1);
+    M5.Display.setTextColor(dimGreen, TFT_BLACK);
+    M5.Display.setCursor(16, 20);
+    M5.Display.print("> ");
+    M5.Display.print(title ? title : "");
+    const bool big = body && !strchr(body, '\n') && utf8Chars(body) <= 8;
+    M5.Display.setTextColor(green, TFT_BLACK);
+    M5.Display.setTextSize(big ? 2 : 1);
+    M5.Display.setCursor(16, 80);
+    M5.Display.print("> ");
+    M5.Display.print(body ? body : "");
+    // Block cursor right after the text, like a shell prompt.
+    const int cursorX = M5.Display.getCursorX() + 4;
+    const int cursorY = M5.Display.getCursorY();
+    const int cursorH = M5.Display.fontHeight();
+    M5.Display.setTextSize(1);
     if (footer && *footer) {
-        M5.Display.setTextColor(TFT_LIGHTGREY, TFT_NAVY);
+        M5.Display.setTextColor(dimGreen, TFT_BLACK);
         M5.Display.setCursor(16, 196);
         M5.Display.print(footer);
     }
     M5.Display.setFont(&fonts::Font0);
-    delay(durationMs);
+    // Blink the cursor while the banner is shown.
+    const uint32_t start = millis();
+    bool on = true;
+    while (millis() - start < durationMs) {
+        M5.Display.fillRect(cursorX, cursorY + 2, cursorH / 2, cursorH - 4, on ? green : TFT_BLACK);
+        on = !on;
+        const uint32_t left = durationMs - (millis() - start);
+        delay(left < 400 ? left : 400);
+    }
     releaseDisplay();
 }
 

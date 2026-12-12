@@ -30,6 +30,7 @@
 #include "outbound_service.h"
 #include "booth_mode.h"
 #include "music_player.h"
+#include "ir_service.h"
 #if STACKCHAN_SR_ENABLED
 #include "sr_service.h"
 #endif
@@ -69,6 +70,10 @@ void setup() {
 
     if (!initServo()) {
         Serial.println("[WARN] Servo init failed - head movement disabled");
+    }
+
+    if (!initIrService()) {
+        Serial.println("[WARN] IR unavailable - robots cannot find each other by infrared");
     }
 
     if (!initTouchService()) {

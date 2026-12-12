@@ -3,6 +3,7 @@ import logging
 import os
 import shutil
 import time
+from pathlib import Path
 from typing import Any
 
 import requests
@@ -223,8 +224,21 @@ def post_preferred_pcm_stream(
 
 
 def register_tools(mcp, client: Any, config: StackchanConfig, image_cls):
-    def _say_on(client, text: str, lang: str, track_face: bool = True) -> str:
-        """Speak on a given robot client (shared by stackchan_say and the duo tools)."""
+    def _prepare_say_wav(text: str, lang: str) -> Path | None:
+        """Generate (TTS) and validate the WAV that _say_on would play, without
+        playing it, so callers can prefetch the next line. Returns None when
+        speech would not go through the served-WAV path (PCM / relay); the
+        caller then just uses _say_on normally."""
+        if config.transport != "direct" or can_stream_pcm(config) or config.tts_engine == "elevenlabs":
+            return None
+        wav_path = audio_processing.generate_tts(text, lang, config)
+        audio_processing.validate_playback_wav(wav_path)
+        return wav_path
+
+    def _say_on(client, text: str, lang: str, track_face: bool = True,
+                wav_path: Path | None = None) -> str:
+        """Speak on a given robot client (shared by stackchan_say and the duo tools).
+        wav_path: a WAV already made by _prepare_say_wav; skips TTS and plays it."""
         request_id = new_request_id()
         say_started = time.perf_counter()
         audit_tool_call(
@@ -241,7 +255,9 @@ def register_tools(mcp, client: Any, config: StackchanConfig, image_cls):
 
         try:
             pcm_fallback_reason = None
-            if can_stream_pcm(config):
+            if wav_path is not None:
+                pass  # prepared WAV: go straight to WAV playback
+            elif can_stream_pcm(config):
                 pcm_started = time.perf_counter()
                 try:
                     result = post_preferred_pcm_stream(client, text, lang, config)
@@ -320,7 +336,9 @@ def register_tools(mcp, client: Any, config: StackchanConfig, image_cls):
             wav_timing = {}
             tts_details: dict[str, str] = {}
             t0 = time.perf_counter()
-            if config.tts_engine == "elevenlabs":
+            if wav_path is not None:
+                pass  # TTS already done by _prepare_say_wav
+            elif config.tts_engine == "elevenlabs":
                 wav_path = audio_processing.generate_tts(text, lang, config, details=tts_details)
             else:
                 wav_path = audio_processing.generate_tts(text, lang, config)
@@ -359,6 +377,8 @@ def register_tools(mcp, client: Any, config: StackchanConfig, image_cls):
             except Exception as exc:
                 logger.warning("Could not read playback status before /play: %s", exc)
 
+            # Idempotent; also takes the port over if another process held it.
+            start_audio_server(config.audio_serve_port)
             t0 = time.perf_counter()
             result = client.play(audio_url(config.mac_ip, config.audio_serve_port, wav_path.name))
             wav_timing["play_post"] = timing_ms(t0)
@@ -890,4 +910,4 @@ def register_tools(mcp, client: Any, config: StackchanConfig, image_cls):
     # Two-robot coordination tools (robot A = this client, robot B = STACKCHAN_IP_B).
     from .duo import register_duo_tools
 
-    register_duo_tools(mcp, client, config, image_cls, _say_on)
+    register_duo_tools(mcp, client, config, image_cls, _say_on, prepare_wav=_prepare_say_wav)

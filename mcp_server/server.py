@@ -17,6 +17,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from .audio_server import start_audio_server
+from .logsafe import make_logging_nonblocking
 from .mcp_tools import register_tools
 from .stackchan_client import StackchanClient
 from .stackchan_config import StackchanConfig, config_summary, load_config
@@ -78,6 +79,7 @@ if __name__ == "__main__":
     config = load_config()
     http_mode, mcp_host, mcp_port = parse_args(sys.argv)
     mcp = create_mcp(config, http_mode=http_mode, host=mcp_host, port=mcp_port)
+    make_logging_nonblocking()  # FastMCP has set up its handlers by now
     if config.transport == "direct":
         start_audio_server(config.audio_serve_port)
     if http_mode:

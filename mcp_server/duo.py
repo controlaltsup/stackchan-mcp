@@ -24,6 +24,8 @@ Hard rule of this project: tilt (Y) is always clamped to 10-80 degrees.
 
 from __future__ import annotations
 
+import contextlib
+import json
 import logging
 import math
 import os
@@ -165,6 +167,18 @@ def _env_float(name: str, default: float) -> float:
         return default
 
 
+# What the person calls each robot: A has the male voice, B the female one.
+ROBOT_NAMES = {
+    "A": os.environ.get("STACKCHAN_DUO_NAME_A", "Claude").strip() or "Claude",
+    "B": os.environ.get("STACKCHAN_DUO_NAME_B", "Claudia").strip() or "Claudia",
+}
+
+
+def robot_label(robot: str) -> str:
+    """"Claude (A)" / "Claudia (B)" for status texts."""
+    return f"{ROBOT_NAMES[robot]} ({robot})"
+
+
 class Duo:
     """Holds both robot clients and the shared helpers."""
 
@@ -199,11 +213,11 @@ class Duo:
     @staticmethod
     def name(robot: str) -> str:
         key = str(robot).strip().upper()
-        if key in {"A", "1"}:
+        if key in {"A", "1", ROBOT_NAMES["A"].upper()}:
             return "A"
-        if key in {"B", "2"}:
+        if key in {"B", "2", ROBOT_NAMES["B"].upper()}:
             return "B"
-        raise ValueError("robot debe ser 'A' o 'B'")
+        raise ValueError(f"robot debe ser 'A' ({ROBOT_NAMES['A']}) o 'B' ({ROBOT_NAMES['B']})")
 
     @staticmethod
     def other(robot: str) -> str:
@@ -218,7 +232,8 @@ class Duo:
 
     def targets(self, robots: str) -> list[str]:
         value = str(robots).strip().lower()
-        if value in {"both", "ambos", "los dos", "ab", "a+b", ""}:
+        names = f"{ROBOT_NAMES['A']} y {ROBOT_NAMES['B']}".lower()
+        if value in {"both", "ambos", "los dos", "ab", "a+b", "", names}:
             return ["A", "B"]
         return [self.name(value)]
 
@@ -544,22 +559,22 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
         for robot in ("A", "B"):
             c = duo.clients[robot]
             if c is None:
-                lines.append(f"{robot}: sin configurar (falta STACKCHAN_IP_B en .env)")
+                lines.append(f"{robot_label(robot)}: sin configurar (falta STACKCHAN_IP_B en .env)")
                 continue
             try:
                 st = c.playback_status(timeout=config.http_probe_timeout)
                 lines.append(
-                    f"{robot}: ✅ {c.config.stackchan_ip} voz={duo.voice[robot]} "
+                    f"{robot_label(robot)}: ✅ {c.config.stackchan_ip} voz={duo.voice[robot]} "
                     f"playing={st.get('playing', '?')} heap={st.get('free_heap', '?')}"
                 )
             except Exception as exc:
-                lines.append(f"{robot}: ❌ {c.config.stackchan_ip} no responde ({exc.__class__.__name__})")
+                lines.append(f"{robot_label(robot)}: ❌ {c.config.stackchan_ip} no responde ({exc.__class__.__name__})")
         lines.append(f"Mirarse: A x={duo.look_x['A']:.0f} B x={duo.look_x['B']:.0f} y={duo.look_y:.0f}")
         return "\n".join(lines)
 
     @mcp.tool()
     def stackchan_duo_say(robot: str, text: str, mood: str = "", wait: bool = True) -> str:
-        """Hace hablar a un robot ("A" o "B") en castellano con su propia voz.
+        """Hace hablar a un robot ("A" = Claude o "B" = Claudia) en castellano con su propia voz.
         mood: el tono con el que habla; la cara del robot lo muestra mientras habla
         (contento = corazón, enfadado = símbolo de enfado, pensativo = gota de sudor,
         vergüenza = rubor, triste, chulo, aburrido, mareado, tranquilo, sorprendido,
@@ -590,7 +605,7 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
     def stackchan_duo_dialogue(lines: list[dict[str, str]], look_at_each_other: bool = True,
                                pause_ms: int = 0) -> str:
         """Diálogo por turnos entre los dos robots. Cada línea es un objeto con:
-        robot ("A" o "B"), text (lo que dice, en castellano) y opcionalmente
+        robot ("A" = Claude o "B" = Claudia), text (lo que dice, en castellano) y opcionalmente
         mood (como en stackchan_duo_say; pon en CADA línea el tono con el que se habla,
         porque la cara del que habla lo muestra; si falta se adivina por el texto)
         y gesture (nod o shake, al terminar de hablar).
@@ -700,7 +715,7 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
 
     @mcp.tool()
     def stackchan_duo_gesture(gesture: str = "nod", robots: str = "both", delay_ms: int = 0) -> str:
-        """Gesto sincronizado: nod (sí), shake (no) o home. robots: both, A o B.
+        """Gesto sincronizado: nod (sí), shake (no) o home. robots: both, A (Claude) o B (Claudia).
         delay_ms > 0 hace que B empiece después de A (efecto eco)."""
         def run() -> str:
             targets = duo.targets(robots)
@@ -1011,7 +1026,7 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
           contagio  - una emoción salta de uno a otro (feliz, chulo, vergüenza, sueño).
           susto     - uno se asusta y el otro gira a mirarle; luego se calman los dos.
           eco       - uno niega, el otro le imita, y acaban asintiendo los dos.
-        rounds 1-6. starter: quién empieza (A o B)."""
+        rounds 1-6. starter: quién empieza (A = Claude o B = Claudia)."""
         def run() -> str:
             n = int(clamp(rounds, 1, 6))
             first = duo.name(starter)
@@ -1076,7 +1091,7 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
                     duo.both({r: (lambda r=r: (duo.gesture(r, "nod"), duo.face(r, "happy"))) for r in ("A", "B")})
                 else:
                     return "❌ effect: pingpong, luces, contagio, susto o eco"
-            return f"✨ Efecto '{effect}' terminado ({n} rondas, empieza {starter.upper()})"
+            return f"✨ Efecto '{effect}' terminado ({n} rondas, empieza {robot_label(first)})"
         return safe(run)
 
     @mcp.tool()
@@ -1358,57 +1373,148 @@ def next_dialogue() -> list[tuple[str, str, str]]:
 
 
 AUTOPILOT_LOCK_RETRY_S = 30.0
+AUTOPILOT_LEASE_S = 600.0  # a holder silent this long (hung scene) loses its turn
+AUTOPILOT_BEAT_S = 30.0    # the holder renews its lease at least this often while idle
+
+
+def _pid_alive(pid: int) -> bool:
+    """True if a process with this pid exists. Never signals or kills it."""
+    if pid <= 0:
+        return False
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        handle = kernel32.OpenProcess(0x00100000 | 0x1000, False, pid)  # SYNCHRONIZE | QUERY_LIMITED
+        if not handle:
+            return ctypes.get_last_error() == 5  # access denied: it exists
+        try:
+            return kernel32.WaitForSingleObject(handle, 0) == 0x102  # WAIT_TIMEOUT = still running
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
 
 
 class AutopilotLock:
-    """Machine-wide lock so only one MCP server's autopilot plays scenes
-    (Claude Desktop starts one server for the chat and one for the Code tab).
-    The OS drops the lock when the holding process exits, even on a crash."""
+    """Machine-wide lease so only one MCP server's autopilot plays scenes
+    (Claude Desktop starts more than one Stack-chan server).
 
-    def __init__(self, path: str | None = None):
-        self.path = path or os.path.join(tempfile.gettempdir(), "stackchan_duo_autopilot.lock")
-        self.handle: Any = None
+    A JSON file names the holder (pid) and its last heartbeat. Another server
+    takes over when the holder exits or stops renewing its lease for
+    AUTOPILOT_LEASE_S (for example, a scene that hangs forever); the old
+    holder notices on its next renewal and steps back. A short OS lock on a
+    side file only guards the read-modify-write between servers."""
+
+    def __init__(self, path: str | None = None, lease_s: float = AUTOPILOT_LEASE_S):
+        self.path = path or os.path.join(tempfile.gettempdir(), "stackchan_duo_autopilot.json")
+        self.guard_path = self.path + ".guard"
+        self.lease_s = lease_s
+        self.pid = os.getpid()
+        self._held = False
 
     def held(self) -> bool:
-        return self.handle is not None
+        return self._held
 
-    def try_acquire(self) -> bool:
-        if self.handle is not None:
-            return True
+    def _read(self) -> dict[str, Any]:
         try:
-            handle = open(self.path, "a+b")  # noqa: SIM115 - kept open while held
+            with open(self.path, encoding="utf-8") as f:
+                data = json.load(f)
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _write(self, data: dict[str, Any]) -> None:
+        tmp = f"{self.path}.{self.pid}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        os.replace(tmp, self.path)
+
+    def _guarded(self, fn: Callable[[], bool]) -> bool:
+        try:
+            handle = open(self.guard_path, "a+b")  # noqa: SIM115
         except OSError:
             return False
         try:
-            if sys.platform == "win32":
-                import msvcrt
-                handle.seek(0)
-                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            deadline = time.monotonic() + 5.0
+            while True:
+                try:
+                    if sys.platform == "win32":
+                        import msvcrt
+                        handle.seek(0)
+                        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                    else:
+                        import fcntl
+                        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except OSError:
+                    if time.monotonic() > deadline:
+                        return False
+                    time.sleep(0.05)
+            try:
+                return fn()
+            finally:
+                with contextlib.suppress(OSError):
+                    if sys.platform == "win32":
+                        import msvcrt
+                        handle.seek(0)
+                        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                    else:
+                        import fcntl
+                        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
         except OSError:
-            handle.close()
             return False
-        self.handle = handle
-        return True
-
-    def release(self) -> None:
-        handle, self.handle = self.handle, None
-        if handle is None:
-            return
-        try:
-            if sys.platform == "win32":
-                import msvcrt
-                handle.seek(0)
-                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-        except OSError:
-            pass
         finally:
             handle.close()
+
+    def holder(self) -> dict[str, Any]:
+        """The current lease as stored (pid, beat, phase), or {}."""
+        return self._read()
+
+    def _free_for_me(self, data: dict[str, Any]) -> bool:
+        pid = int(data.get("pid") or 0)
+        if pid == self.pid or not pid:
+            return True
+        if time.time() - float(data.get("beat") or 0) > self.lease_s:
+            return True  # holder hung or gone without cleaning up
+        return not _pid_alive(pid)
+
+    def try_acquire(self, phase: str = "esperando") -> bool:
+        """Take or renew the lease. False = another live server holds it."""
+        def take() -> bool:
+            data = self._read()
+            if not self._free_for_me(data):
+                return False
+            self._write({"pid": self.pid, "beat": time.time(), "phase": phase,
+                         "since": data.get("since") if data.get("pid") == self.pid else time.time()})
+            return True
+        try:
+            self._held = self._guarded(take)
+        except OSError:
+            self._held = False
+        return self._held
+
+    def release(self) -> None:
+        if not self._held:
+            return
+        self._held = False
+
+        def drop() -> bool:
+            if int(self._read().get("pid") or 0) == self.pid:
+                with contextlib.suppress(OSError):
+                    os.remove(self.path)
+            return True
+        with contextlib.suppress(OSError):
+            self._guarded(drop)
 
 
 class Autopilot:
@@ -1458,14 +1564,21 @@ class Autopilot:
         self.thread.start()
 
     def stop(self) -> None:
-        self.stop_event.set()  # the loop releases the machine-wide lock on exit
+        self.stop_event.set()  # the loop releases the machine-wide lease on exit
 
     def describe(self) -> str:
+        return f"{self._describe()}\nRobots: {robot_label('A')} y {robot_label('B')}."
+
+    def _describe(self) -> str:
         if not self.running() or self.stop_event.is_set():
             return f"🤖 Modo automático APAGADO. Última escena: {self.last}"
         if not self.instance_lock.held():
+            other = self.instance_lock.holder()
+            age = int(time.time() - float(other.get("beat") or 0)) if other else 0
+            who = (f" (pid {other.get('pid')}, {other.get('phase', '?')}, hace {age} s)" if other else "")
             return ("🤖 Modo automático ENCENDIDO pero EN ESPERA: el de otro servidor de Stack-chan ya está "
-                    f"activo (solo actúa uno). Toma el relevo si ese se cierra. Última escena: {self.last}")
+                    f"activo{who} (solo actúa uno). Toma el relevo si ese se cierra o lleva "
+                    f"{int(self.instance_lock.lease_s)} s sin dar señales. Última escena: {self.last}")
         wait = max(0, int(self.next_at - time.monotonic()))
         quiet = f", silencio {self.quiet[0]}-{self.quiet[1]} h" if self.quiet else ""
         return (f"🤖 Modo automático ENCENDIDO y ACTIVO en este servidor (cada {self.min_s:.0f}-{self.max_s:.0f} s "
@@ -1486,18 +1599,31 @@ class Autopilot:
         finally:
             self.instance_lock.release()
 
+    def _wait_holding(self, seconds: float, phase: str) -> bool:
+        """Wait while renewing the lease. True = stop now or the lease was lost."""
+        deadline = time.monotonic() + seconds
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return False
+            if self.stop_event.wait(min(left, AUTOPILOT_BEAT_S)):
+                return True
+            if not self.instance_lock.try_acquire(phase):
+                logger.warning("Duo autopilot: another server took over the autopilot")
+                return True
+
     def _run(self) -> None:
         while not self.stop_event.is_set():
-            # Only the server holding the machine-wide lock plays scenes; the
-            # other one waits and takes over if that server goes away.
-            if not self.instance_lock.try_acquire():
+            # Only the server holding the machine-wide lease plays scenes; the
+            # other one waits and takes over if that server goes away or hangs.
+            if not self.instance_lock.try_acquire("esperando"):
                 if self.stop_event.wait(AUTOPILOT_LOCK_RETRY_S):
                     break
                 continue
             wait = random.uniform(self.min_s, self.max_s)
             self.next_at = time.monotonic() + wait
-            if self.stop_event.wait(wait):
-                break
+            if self._wait_holding(wait, "esperando"):
+                continue  # stopped (loop ends) or lease lost (back to standby)
             # Only act if nobody used the robots during the whole wait.
             if seconds_idle() < wait or self.in_quiet_hours():
                 continue
@@ -1509,6 +1635,10 @@ class Autopilot:
             if not self.duo.lock.acquire(blocking=False):
                 continue
             self.duo.lock.release()
+            # Renew right before the scene (and say which one is playing), so a
+            # scene that hangs is visible to the other server and times out.
+            if not self.instance_lock.try_acquire(f"escena desde {time.strftime('%H:%M:%S')}"):
+                continue
             try:
                 with autopilot_context():
                     self.last = f"{time.strftime('%H:%M')} {self.play_random()}"

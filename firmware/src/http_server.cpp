@@ -1208,6 +1208,12 @@ static void handleGroveRescan() {
     server.send(200, "application/json", "{\"success\":true}");
 }
 
+// GET / -> 302 to the status page (nothing else is served at "/")
+static void handleRootRedirect() {
+    httpServer.sendHeader("Location", "/status");
+    httpServer.send(302, "text/plain", "Found: /status");
+}
+
 static void handleGroveDiagRedirect() {
     httpServer.sendHeader("Location", "/status");
     httpServer.send(301, "text/plain", "Moved to /status");
@@ -1355,6 +1361,7 @@ void initHttpServer() {
     httpServer.on("/ir/status",    HTTP_GET,  handleIrStatus);
     httpServer.on("/units/events", HTTP_GET,  handleUnitEvents);
     httpServer.on("/grove/diag",   HTTP_GET,  handleGroveDiagRedirect);
+    httpServer.on("/",             HTTP_GET,  handleRootRedirect);
     httpServer.on("/status",       HTTP_GET,  handleStatusPage);
     httpServer.on("/status.json",  HTTP_GET,  handleStatusJson);
     httpServer.on("/status/rescan-grove", HTTP_POST, handleGroveRescan);

@@ -71,3 +71,45 @@ def test_robot_names_are_accepted_and_shown():
     assert duo.Duo.name("a") == "A"
     assert duo.robot_label("A") == "Claude (A)"
     assert duo.robot_label("B") == "Claudia (B)"
+
+
+def test_frozen_holder_without_heartbeat_is_replaced(tmp_path):
+    path = str(tmp_path / "lease.json")
+    a = AutopilotLock(path)
+    b = AutopilotLock(path)
+    b.pid = a.pid + 1
+    assert a.try_acquire("escena desde 19:29:26")
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    data["beat"] = time.time() - duo.AUTOPILOT_HEARTBEAT_STALE_S - 5  # whole process frozen
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f)
+    original = duo._pid_alive
+    duo._pid_alive = lambda pid: True
+    try:
+        assert b.try_acquire()
+        assert not a.heartbeat()  # it wakes up later and steps back
+        assert not a.held()
+    finally:
+        duo._pid_alive = original
+
+
+def test_long_scene_with_heartbeat_keeps_turn_until_lease(tmp_path):
+    path = str(tmp_path / "lease.json")
+    a = AutopilotLock(path, lease_s=600)
+    b = AutopilotLock(path, lease_s=600)
+    b.pid = a.pid + 1
+    assert a.try_acquire("escena")
+    assert a.heartbeat()
+    original = duo._pid_alive
+    duo._pid_alive = lambda pid: True
+    try:
+        assert not b.try_acquire()  # alive and beating: keeps the turn
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        data["scene_since"] = time.time() - 700  # stuck in one scene, still beating
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        assert b.try_acquire()
+    finally:
+        duo._pid_alive = original

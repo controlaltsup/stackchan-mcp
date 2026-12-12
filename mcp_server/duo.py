@@ -25,6 +25,7 @@ Hard rule of this project: tilt (Y) is always clamped to 10-80 degrees.
 from __future__ import annotations
 
 import contextlib
+import faulthandler
 import json
 import logging
 import math
@@ -36,10 +37,12 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 import uuid
 import wave
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
+from pathlib import Path
 from typing import Any, Callable
 
 import requests
@@ -67,7 +70,9 @@ Y_MIN, Y_MAX = 10.0, 80.0  # docs say 5-85; the person wants a 5 degree margin
 MAX_DIALOGUE_LINES = 30
 IR_MIN_INTERVAL_MS = 500     # firmware clamps beacons to >= 500 ms between frames
 TITULAR_MIN_INTERVAL = 3600.0  # the "titular" autopilot question at most once an hour
-TITULAR_ANSWER_START_S = 5.0   # time to start answering after the question
+TITULAR_ANSWER_START_S = 8.0   # time to start answering after the question
+# (the mic only starts recording after ~0.3 s of continuous voice, so a bare
+# "sí" can be too short: the question asks for "sí, por favor")
 TITULAR_ANSWER_MAX_S = 15.0    # hard limit until the answer recording is ready
 
 NAMED_COLOURS = {
@@ -207,6 +212,10 @@ class Duo:
         self.lock = threading.Lock()  # one choreography at a time
         # Last commanded head position per robot (None = unknown: read it).
         self.pos: dict[str, tuple[float, float] | None] = {"A": None, "B": None}
+        self.last_op = ""  # last robot operation started (shown while a scene seems stuck)
+
+    def mark(self, op: str) -> None:
+        self.last_op = f"{time.strftime('%H:%M:%S')} {op}"
 
     # ---- basics -------------------------------------------------------------
 
@@ -264,6 +273,7 @@ class Duo:
         return known
 
     def _move(self, robot: str, x: float, y: float, speed: int) -> dict:
+        self.mark(f"mover {robot}")
         result = self.client(robot).move(x, y, speed)
         self.pos[robot] = (x, y)
         return result
@@ -305,11 +315,13 @@ class Duo:
         return result
 
     def led(self, robot: str, rgb: tuple[int, int, int], index: int = -1) -> dict:
+        self.mark(f"luces {robot}")
         return self.client(robot).set_led(*rgb, index)
 
     def face(self, robot: str, face: str) -> dict:
         if face not in VALID_FACES:
             raise ValueError(f"cara desconocida '{face}'. Opciones: {', '.join(VALID_FACES)}")
+        self.mark(f"cara {robot} {face}")
         return self.client(robot).set_face(face)
 
     def gesture(self, robot: str, gesture: str) -> dict:
@@ -326,6 +338,7 @@ class Duo:
 
     def wait_playback_end(self, robot: str, text_len: int = 0, max_wait: float | None = None) -> bool:
         """Poll the robot until it stops playing. Returns False on timeout."""
+        self.mark(f"esperar a que {robot} acabe de hablar")
         client = self.client(robot)
         limit = max_wait if max_wait is not None else min(5.0 + text_len * 0.12, 90.0)
         deadline = time.monotonic() + limit
@@ -491,6 +504,7 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
 
     def say(robot: str, text: str, wav_path: Any = None) -> str:
         robot = duo.name(robot)
+        duo.mark(f"hablar {robot}: {text[:30]}")
         if wav_path is not None:
             return say_on(duo.client(robot), text, duo.voice[robot], track_face=False, wav_path=wav_path)
         return say_on(duo.client(robot), text, duo.voice[robot], track_face=False)
@@ -509,6 +523,7 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
         """The prepared WAV, or None to fall back to the normal say path."""
         if future is None:
             return None
+        duo.mark("esperar la voz preparada")
         try:
             return future.result(timeout=45)
         except Exception as exc:
@@ -1207,7 +1222,13 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
         "say": stackchan_duo_say,
         "find": stackchan_duo_find,
     })
-    if duo.clients["B"] is not None and os.environ.get("STACKCHAN_DUO_AUTO", "1").strip() not in {"0", "false", "no"}:
+    # Claude Desktop starts this server twice: for the chat and for the Code tab.
+    # The Code tab copy runs inside Claude Code (CLAUDECODE is set), whose sandbox
+    # can block files and network, and its scenes hung (12-dic). Only the chat
+    # copy runs the autopilot on its own; the Code tab one can still be switched on by hand.
+    in_claude_code = bool(os.environ.get("CLAUDECODE") or os.environ.get("CLAUDE_CODE_ENTRYPOINT"))
+    if (duo.clients["B"] is not None and not in_claude_code
+            and os.environ.get("STACKCHAN_DUO_AUTO", "1").strip() not in {"0", "false", "no"}):
         auto.start()
 
     @mcp.tool()
@@ -1358,22 +1379,83 @@ AUTO_DIALOGUES = AUTO_DIALOGUES + GEEK_DIALOGUES_2
 # never starts with the one that just played.
 _dialogue_bag: list[int] = []
 _last_dialogue: int | None = None
+_last_scene: list[tuple[str, str, str]] = []
+
+
+# Dialogues of the week: a JSON file next to the project that Claude rewrites
+# every week (person asked 12-dic). Format:
+# {"semana": "2026-12-14", "dialogos": [[["A", "texto", "mood"], ...], ...]}
+WEEKLY_DIALOGUES_FILE = Path(__file__).resolve().parent.parent / "dialogos_semana.json"
+_dialogue_pool: list[list[tuple[str, str, str]]] = []
+
+
+def load_weekly_dialogues(path: Path = WEEKLY_DIALOGUES_FILE) -> list[list[tuple[str, str, str]]]:
+    """Valid dialogues from the weekly file ([] if missing or broken). Lines with an
+    unknown robot or empty text are dropped; an unknown mood becomes "" (guessed)."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return []
+    scenes = data.get("dialogos", []) if isinstance(data, dict) else []
+    out: list[list[tuple[str, str, str]]] = []
+    for scene in scenes if isinstance(scenes, list) else []:
+        lines = []
+        for line in scene if isinstance(scene, list) else []:
+            if not isinstance(line, (list, tuple)) or len(line) < 2:
+                continue
+            robot = str(line[0]).strip().upper()
+            robot = {"CLAUDE": "A", "CLAUDIA": "B"}.get(robot, robot)
+            text = str(line[1]).strip()[:300]
+            mood = str(line[2]).strip() if len(line) > 2 else ""
+            if robot not in {"A", "B"} or not text:
+                continue
+            lines.append((robot, text, mood if mood in MOODS else ""))
+        if 2 <= len(lines) <= MAX_DIALOGUE_LINES:
+            out.append(lines)
+    return out[:200]
 
 
 def next_dialogue() -> list[tuple[str, str, str]]:
+    """Shuffle bag: no dialogue repeats until all have played. Each round reloads
+    the weekly file; the week's dialogues come first, then the fixed ones."""
     global _last_dialogue
     if not _dialogue_bag:
-        order = list(range(len(AUTO_DIALOGUES)))
-        random.shuffle(order)
-        if len(order) > 1 and order[-1] == _last_dialogue:
-            order[0], order[-1] = order[-1], order[0]
+        weekly = load_weekly_dialogues()
+        _dialogue_pool[:] = weekly + list(AUTO_DIALOGUES)
+        new = list(range(len(weekly)))
+        old = list(range(len(weekly), len(_dialogue_pool)))
+        random.shuffle(new)
+        random.shuffle(old)
+        order = old + new  # pop() takes from the end: the week's ones first
+        if len(order) > 1 and _dialogue_pool[order[-1]] == _last_scene:
+            order[0], order[-1] = order[-1], order[0]  # never the same one twice in a row
         _dialogue_bag.extend(order)
     _last_dialogue = _dialogue_bag.pop()
-    return AUTO_DIALOGUES[_last_dialogue]
+    _last_scene[:] = _dialogue_pool[_last_dialogue]
+    return _dialogue_pool[_last_dialogue]
 
 
 AUTOPILOT_LOCK_RETRY_S = 30.0
-AUTOPILOT_LEASE_S = 600.0  # a holder silent this long (hung scene) loses its turn
+AUTOPILOT_LEASE_S = 240.0  # a scene running this long (hung) loses the turn
+AUTOPILOT_HEARTBEAT_S = 15.0        # the holder's heartbeat thread renews this often
+AUTOPILOT_HEARTBEAT_STALE_S = 60.0  # no heartbeat this long = holder frozen or gone
+SCENE_HANG_DUMP_S = 120.0  # a scene still running after this is probably stuck
+HANG_LOG = Path(__file__).resolve().parent.parent / "autopilot_hang.log"  # *.log: git-ignored
+
+
+def dump_threads_for_hang() -> None:
+    """Write every thread's stack to autopilot_hang.log so a stuck scene can be diagnosed."""
+    try:
+        with open(HANG_LOG, "a", encoding="utf-8") as fh:
+            fh.write(f"\n==== {time.strftime('%Y-%m-%d %H:%M:%S')} pid {os.getpid()}: "
+                     f"escena del modo autom\u00e1tico lleva {SCENE_HANG_DUMP_S:.0f} s ====\n")
+            fh.flush()
+            faulthandler.dump_traceback(file=fh, all_threads=True)
+    except Exception:
+        pass
+
+
 AUTOPILOT_RECENT_USE_S = 10.0  # skip a scene only if a tool ran in the last 10 s
 AUTOPILOT_BEAT_S = 30.0    # the holder renews its lease at least this often while idle
 
@@ -1485,8 +1567,12 @@ class AutopilotLock:
         pid = int(data.get("pid") or 0)
         if pid == self.pid or not pid:
             return True
-        if time.time() - float(data.get("beat") or 0) > self.lease_s:
-            return True  # holder hung or gone without cleaning up
+        now = time.time()
+        if now - float(data.get("beat") or 0) > min(self.lease_s, AUTOPILOT_HEARTBEAT_STALE_S):
+            return True  # holder frozen or gone: its heartbeat thread stopped
+        scene = data.get("scene_since")
+        if scene and now - float(scene) > self.lease_s:
+            return True  # holder alive but stuck inside one scene
         return not _pid_alive(pid)
 
     def try_acquire(self, phase: str = "esperando") -> bool:
@@ -1495,12 +1581,36 @@ class AutopilotLock:
             data = self._read()
             if not self._free_for_me(data):
                 return False
+            mine = data.get("pid") == self.pid
+            scene = None
+            if phase.startswith("escena"):
+                scene = data.get("scene_since") if mine and data.get("scene_since") else time.time()
             self._write({"pid": self.pid, "beat": time.time(), "phase": phase,
-                         "since": data.get("since") if data.get("pid") == self.pid else time.time()})
+                         "since": data.get("since") if mine else time.time(),
+                         "scene_since": scene})
             return True
         try:
             self._held = self._guarded(take)
         except OSError:
+            self._held = False
+        return self._held
+
+    def heartbeat(self, op: str = "", stack: str = "") -> bool:
+        """Renew only the heartbeat (not the phase). False = the lease was lost."""
+        def beat() -> bool:
+            data = self._read()
+            if int(data.get("pid") or 0) != self.pid:
+                return False
+            data["beat"] = time.time()
+            data["op"] = op
+            data["stack"] = stack
+            self._write(data)
+            return True
+        try:
+            ok = self._guarded(beat)
+        except OSError:
+            ok = True  # file trouble: keep the turn, the next renewal decides
+        if not ok and int(self._read().get("pid") or 0) != self.pid:
             self._held = False
         return self._held
 
@@ -1530,6 +1640,7 @@ class Autopilot:
         self.stop_event = threading.Event()
         self.instance_lock = AutopilotLock()
         self.thread: threading.Thread | None = None
+        self.heart: threading.Thread | None = None
         self.next_at = 0.0
         self.last = "ninguna todavía"
         self.last_titular = -TITULAR_MIN_INTERVAL  # monotonic time of the last "titular" question
@@ -1563,6 +1674,28 @@ class Autopilot:
         self.stop_event.clear()
         self.thread = threading.Thread(target=self._loop, name="duo-autopilot", daemon=True)
         self.thread.start()
+        if self.heart is None or not self.heart.is_alive():
+            self.heart = threading.Thread(target=self._heartbeat_loop, name="duo-autopilot-heartbeat",
+                                          daemon=True)
+            self.heart.start()
+
+    def _heartbeat_loop(self) -> None:
+        """Separate thread: proves this process is alive even while a scene runs.
+        If the whole process freezes, the beat stops and the other server takes over."""
+        while not self.stop_event.wait(AUTOPILOT_HEARTBEAT_S):
+            if self.instance_lock.held():
+                self.instance_lock.heartbeat(self.duo.last_op, self._where())
+
+    def _where(self) -> str:
+        """Where the autopilot thread is right now (last frames), for diagnosing hangs."""
+        try:
+            frame = sys._current_frames().get(self.thread.ident if self.thread else -1)
+            if frame is None:
+                return ""
+            frames = traceback.extract_stack(frame)[-5:]
+            return " > ".join(f"{os.path.basename(f.filename)}:{f.lineno} {f.name}" for f in frames)
+        except Exception:
+            return ""
 
     def stop(self) -> None:
         self.stop_event.set()  # the loop releases the machine-wide lease on exit
@@ -1576,10 +1709,14 @@ class Autopilot:
         if not self.instance_lock.held():
             other = self.instance_lock.holder()
             age = int(time.time() - float(other.get("beat") or 0)) if other else 0
-            who = (f" (pid {other.get('pid')}, {other.get('phase', '?')}, hace {age} s)" if other else "")
+            op = f"; último paso {other['op']}" if other and other.get("op") else ""
+            if other and str(other.get("phase", "")).startswith("escena") and other.get("stack"):
+                op += f"; ahora en: {other['stack']}"
+            who = (f" (pid {other.get('pid')}, {other.get('phase', '?')}, hace {age} s{op})" if other else "")
             return ("🤖 Modo automático ENCENDIDO pero EN ESPERA: el de otro servidor de Stack-chan ya está "
-                    f"activo{who} (solo actúa uno). Toma el relevo si ese se cierra o lleva "
-                    f"{int(self.instance_lock.lease_s)} s sin dar señales. Última escena: {self.last}")
+                    f"activo{who} (solo actúa uno). Toma el relevo si ese se cierra, deja de dar señales "
+                    f"{int(AUTOPILOT_HEARTBEAT_STALE_S)} s o una escena dura más de "
+                    f"{int(self.instance_lock.lease_s)} s. Última escena: {self.last}")
         wait = max(0, int(self.next_at - time.monotonic()))
         quiet = f", silencio {self.quiet[0]}-{self.quiet[1]} h" if self.quiet else ""
         return (f"🤖 Modo automático ENCENDIDO y ACTIVO en este servidor (cada {self.min_s:.0f}-{self.max_s:.0f} s "
@@ -1613,17 +1750,21 @@ class Autopilot:
                 logger.warning("Duo autopilot: another server took over the autopilot")
                 return True
 
+    def _idle_phase(self) -> str:
+        """Lease phase while waiting; names the last scene so the other server can show it."""
+        return "esperando" if self.last == "ninguna todavía" else f"esperando; última escena {self.last}"
+
     def _run(self) -> None:
         while not self.stop_event.is_set():
             # Only the server holding the machine-wide lease plays scenes; the
             # other one waits and takes over if that server goes away or hangs.
-            if not self.instance_lock.try_acquire("esperando"):
+            if not self.instance_lock.try_acquire(self._idle_phase()):
                 if self.stop_event.wait(AUTOPILOT_LOCK_RETRY_S):
                     break
                 continue
             wait = random.uniform(self.min_s, self.max_s)
             self.next_at = time.monotonic() + wait
-            if self._wait_holding(wait, "esperando"):
+            if self._wait_holding(wait, self._idle_phase()):
                 continue  # stopped (loop ends) or lease lost (back to standby)
             # The person's requests do not delay the autopilot (person asked
             # 12-dic); only skip if a tool was used in the last few seconds so
@@ -1642,12 +1783,17 @@ class Autopilot:
             # scene that hangs is visible to the other server and times out.
             if not self.instance_lock.try_acquire(f"escena desde {time.strftime('%H:%M:%S')}"):
                 continue
+            watchdog = threading.Timer(SCENE_HANG_DUMP_S, dump_threads_for_hang)
+            watchdog.daemon = True
+            watchdog.start()
             try:
                 with autopilot_context():
                     self.last = f"{time.strftime('%H:%M')} {self.play_random()}"
                 logger.info("Duo autopilot: %s", self.last)
             except Exception as exc:
                 logger.warning("Duo autopilot scene failed: %s", exc)
+            finally:
+                watchdog.cancel()
 
     def play_random(self) -> str:
         kinds = ["dialogue", "dance", "chain", "look", "gesture", "pose"]
@@ -1766,7 +1912,7 @@ class Autopilot:
         self.last_titular = time.monotonic()
         say = self.tools["say"]
         self.duo.move(robot, 0, 35)
-        say(robot=robot, text="¿Quieres que te cuente un titular de hoy?", mood="happy", wait=True)
+        say(robot=robot, text="¿Quieres que te cuente un titular de hoy? Dime: sí, por favor. O: no, gracias.", mood="happy", wait=True)
         transcript = self.wait_answer(robot)
         answer = parse_answer(transcript)
         if answer != "yes":

@@ -122,7 +122,8 @@ def tts_edge(text: str, lang: str, config: StackchanConfig) -> Path:
                 str(mp3_path),
             ],
             check=True,
-            capture_output=True,
+            stdout=subprocess.DEVNULL,  # no pipes: a timeout kill never waits on
+            stderr=subprocess.DEVNULL,  # a grandchild that still holds them (Windows)
             stdin=subprocess.DEVNULL,
             timeout=25,
         )
@@ -141,7 +142,8 @@ def tts_edge(text: str, lang: str, config: StackchanConfig) -> Path:
                 str(temp_wav_path),
             ],
             check=True,
-            capture_output=True,
+            stdout=subprocess.DEVNULL,  # no pipes: a timeout kill never waits on
+            stderr=subprocess.DEVNULL,  # a grandchild that still holds them (Windows)
             stdin=subprocess.DEVNULL,
             timeout=15,
         )
@@ -191,7 +193,8 @@ def tts_fish(text: str, lang: str, config: StackchanConfig) -> Path:
                 str(temp_wav_path),
             ],
             check=True,
-            capture_output=True,
+            stdout=subprocess.DEVNULL,  # no pipes: a timeout kill never waits on
+            stderr=subprocess.DEVNULL,  # a grandchild that still holds them (Windows)
             stdin=subprocess.DEVNULL,
             timeout=15,
         )

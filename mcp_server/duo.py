@@ -1783,17 +1783,12 @@ class Autopilot:
             # scene that hangs is visible to the other server and times out.
             if not self.instance_lock.try_acquire(f"escena desde {time.strftime('%H:%M:%S')}"):
                 continue
-            watchdog = threading.Timer(SCENE_HANG_DUMP_S, dump_threads_for_hang)
-            watchdog.daemon = True
-            watchdog.start()
             try:
                 with autopilot_context():
                     self.last = f"{time.strftime('%H:%M')} {self.play_random()}"
                 logger.info("Duo autopilot: %s", self.last)
             except Exception as exc:
                 logger.warning("Duo autopilot scene failed: %s", exc)
-            finally:
-                watchdog.cancel()
 
     def play_random(self) -> str:
         kinds = ["dialogue", "dance", "chain", "look", "gesture", "pose"]

@@ -385,7 +385,13 @@ def _get_whisper_model():
 
 
 def warm_whisper_async() -> None:
-    """Load the Whisper model in the background so the first listen is fast."""
+    """Load the Whisper model in the background so the first listen is fast.
+
+    Off by default since 12-dic: on Windows, loading the model in a background
+    thread at startup left the process unable to start any new thread (the duo
+    autopilot hung in Thread.start()). Set STACKCHAN_WHISPER_WARMUP=1 to enable."""
+    if os.environ.get("STACKCHAN_WHISPER_WARMUP", "0").strip() not in {"1", "true", "yes"}:
+        return
     try:
         if asr_engine() != "whisper":
             return

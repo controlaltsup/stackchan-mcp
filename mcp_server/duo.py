@@ -47,7 +47,8 @@ from typing import Any, Callable
 
 import requests
 
-from .activity import autopilot_context, note_activity, seconds_idle
+from .activity import (autopilot_context, is_autopilot_thread, note_activity, person_busy,
+                       seconds_idle, tool_in_use)
 from .audio_server import AUDIO_DIR, audio_url, start_audio_server
 from .listening import capture_ready_recording
 from .news import DEFAULT_NEWS_RSS, fetch_headline, parse_answer
@@ -531,9 +532,11 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
             return None
 
     def safe(fn: Callable[[], str]) -> str:
-        note_activity()
+        # Busy for the whole call (shared with the other stackchan server), so
+        # the autopilot never starts a scene over a dialogue the person asked for.
         try:
-            return fn()
+            with tool_in_use():
+                return fn()
         except Exception as exc:
             return f"❌ Error: {exc}"
 
@@ -647,6 +650,12 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
                 if look_at_each_other:
                     duo.look_at_each_other()
                 for i, (robot, text, mood, gesture) in enumerate(script):
+                    if i and is_autopilot_thread() and person_busy():
+                        # The person asked for something (maybe from the other
+                        # server): stop the autopilot's dialogue so the two
+                        # never talk over each other (choppy audio, 12-dic).
+                        log.append("(diálogo del modo automático cortado: la persona pidió algo)")
+                        break
                     current = upcoming
                     upcoming = prefetch(script[i + 1][0], script[i + 1][1]) if i + 1 < len(script) else None
                     listener = duo.other(robot)

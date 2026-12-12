@@ -1374,6 +1374,7 @@ def next_dialogue() -> list[tuple[str, str, str]]:
 
 AUTOPILOT_LOCK_RETRY_S = 30.0
 AUTOPILOT_LEASE_S = 600.0  # a holder silent this long (hung scene) loses its turn
+AUTOPILOT_RECENT_USE_S = 10.0  # skip a scene only if a tool ran in the last 10 s
 AUTOPILOT_BEAT_S = 30.0    # the holder renews its lease at least this often while idle
 
 
@@ -1624,8 +1625,10 @@ class Autopilot:
             self.next_at = time.monotonic() + wait
             if self._wait_holding(wait, "esperando"):
                 continue  # stopped (loop ends) or lease lost (back to standby)
-            # Only act if nobody used the robots during the whole wait.
-            if seconds_idle() < wait or self.in_quiet_hours():
+            # The person's requests do not delay the autopilot (person asked
+            # 12-dic); only skip if a tool was used in the last few seconds so
+            # a scene never starts on top of a request that is still running.
+            if seconds_idle() < AUTOPILOT_RECENT_USE_S or self.in_quiet_hours():
                 continue
             try:
                 if self.robots_busy():

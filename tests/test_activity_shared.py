@@ -50,3 +50,18 @@ def test_expired_busy_is_ignored(tmp_path, monkeypatch):
     (tmp_path / "act.json").write_text(json.dumps(
         {"last": time.time() - 400, "busy": {"1": time.time() - 1}}))
     assert activity.seconds_idle() > 300
+
+
+def test_pad_wav_start(tmp_path):
+    import wave
+    from mcp_server.duo import pad_wav_start
+    src = tmp_path / "tts_x.wav"
+    with wave.open(str(src), "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(24000)
+        w.writeframes(b"\x01\x00" * 2400)
+    out = pad_wav_start(src, 400)
+    with wave.open(str(out), "rb") as w:
+        assert w.getnframes() == 2400 + 9600
+        assert w.readframes(1) == b"\x00\x00"
+    assert pad_wav_start(None, 400) is None
+    assert pad_wav_start(tmp_path / "missing.wav", 400) == tmp_path / "missing.wav"

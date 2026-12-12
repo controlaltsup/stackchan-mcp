@@ -31,6 +31,15 @@
 #include "booth_mode.h"
 #include "music_player.h"
 #include "ir_service.h"
+
+// IR beacon search (robots finding each other). Off by default since 12-dic:
+// the person does not want the robots to search any more, and the always-on
+// receiver (GPIO/timer interrupts + a priority-3 task on core 1) is a suspect
+// for the speaker crackle. 1 brings back /ir/beacon and /ir/status data.
+#ifndef STACKCHAN_IR_ENABLED
+#define STACKCHAN_IR_ENABLED 0
+#endif
+
 #if STACKCHAN_SR_ENABLED
 #include "sr_service.h"
 #endif
@@ -72,9 +81,13 @@ void setup() {
         Serial.println("[WARN] Servo init failed - head movement disabled");
     }
 
+#if STACKCHAN_IR_ENABLED
     if (!initIrService()) {
         Serial.println("[WARN] IR unavailable - robots cannot find each other by infrared");
     }
+#else
+    Serial.println("[IR] off (STACKCHAN_IR_ENABLED=0): no IR task, no receiver interrupts");
+#endif
 
     if (!initTouchService()) {
         Serial.println("[WARN] Touch sensor unavailable");

@@ -664,7 +664,10 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
                         listener: lambda r=listener: duo.led(r, dim(duo.colour[r])),
                     })
                     face_err, _ = show_tone(robot, mood, text)
-                    result = say(robot, text, prefetched(current))
+                    wav = prefetched(current)
+                    if i == 0:
+                        wav = pad_wav_start(wav, FIRST_LINE_LEAD_MS)
+                    result = say(robot, text, wav)
                     ok = not result.startswith("❌")
                     if ok:
                         duo.wait_playback_end(robot, len(text))
@@ -1463,6 +1466,33 @@ def dump_threads_for_hang() -> None:
             faulthandler.dump_traceback(file=fh, all_threads=True)
     except Exception:
         pass
+
+
+# Silence before the first line of a scene (12-dic: the first line after the
+# robot was quiet a while crackled, while the amplifier was just starting up).
+FIRST_LINE_LEAD_MS = int(os.environ.get("STACKCHAN_DUO_LEAD_MS", "400") or 0)
+
+
+def pad_wav_start(path: Any, ms: int) -> Any:
+    """Copy of a WAV with `ms` of silence in front (the original if that fails)."""
+    if path is None or ms <= 0:
+        return path
+    try:
+        src = Path(path)
+        with wave.open(str(src), "rb") as w:
+            params = w.getparams()
+            frames = w.readframes(w.getnframes())
+        lead = b"\x00" * (int(params.framerate * ms / 1000) * params.nchannels * params.sampwidth)
+        out = src.with_name(f"{src.stem}_lead.wav")
+        with wave.open(str(out), "wb") as w:
+            w.setnchannels(params.nchannels)
+            w.setsampwidth(params.sampwidth)
+            w.setframerate(params.framerate)
+            w.writeframes(lead + frames)
+        return out
+    except Exception as exc:
+        logger.warning("Could not add lead silence to %s: %s", path, exc)
+        return path
 
 
 AUTOPILOT_RECENT_USE_S = 10.0  # skip a scene only if a tool ran in the last 10 s

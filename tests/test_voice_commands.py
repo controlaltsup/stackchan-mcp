@@ -1,0 +1,225 @@
+import io
+import time
+import wave
+
+from mcp_server import duo as duo_mod
+from mcp_server.voice_commands import VoiceListener, parse_order, time_in_words
+
+
+def order(text, need_name=True):
+    o = parse_order(text, need_name=need_name)
+    return None if o is None else (o.robot, o.command, o.arg)
+
+
+def test_names_and_commands():
+    assert order("Claude, baila") == ("A", "baila", "")
+    assert order("Oye Claudia, cuéntame un chiste.") == ("B", "chiste", "")
+    assert order("Chicos, haced una foto") == ("both", "foto", "")
+    assert order("Clod, ¿qué hora es?") == ("A", "hora", "")
+    assert order("Claudia, pon la luz roja") == ("B", "luz", "red")
+    assert order("Claude, apaga las luces") == ("A", "luz", "off")
+    assert order("Claudia, azul") == ("B", "luz", "blue")
+    assert order("Claude, ¿qué temperatura hace?") == ("A", "temperatura", "")
+    assert order("Chicos, silencio") == ("both", "silencio", "")
+    assert order("Chicos, despertad") == ("both", "despertar", "")
+    assert order("Claudia, miraos") == ("B", "miraos", "")
+    assert order("Claude, mírame") == ("A", "mirame", "")
+    assert order("Claude, cuéntame una noticia") == ("A", "noticia", "")
+    assert order("Chicos, hablad entre vosotros") == ("both", "charla", "")
+    assert order("¡Claudia!") == ("B", None, "")
+
+
+def test_no_name_is_ignored_unless_touch():
+    assert order("baila un poco") is None
+    assert order("ayer vi a Claude en la tele y bailaba mucho") is None  # name too late
+    assert order("baila", need_name=False) == (None, "baila", "")
+    assert order("") is None
+
+
+def test_time_in_words():
+    assert time_in_words(17, 15) == "Son las cinco y cuarto de la tarde."
+    assert time_in_words(13, 0) == "Es la una en punto de la tarde."
+    assert time_in_words(9, 45) == "Son las diez menos cuarto de la mañana."
+    assert time_in_words(12, 30) == "Son las doce y media del mediodía."
+    assert time_in_words(22, 50) == "Son las once menos 10 de la noche."
+
+
+def wav(seconds=1.5):
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        w.writeframes(b"\0\0" * int(16000 * seconds))
+    return buf.getvalue()
+
+
+class FakeRobot:
+    def __init__(self):
+        self.ready = False
+        self.source = "voice"
+        self.mic = "idle"
+        self.calls = []
+
+    def audio_status(self, timeout=None):
+        return {"ready": self.ready, "source": self.source}
+
+    def playback_status(self, timeout=None):
+        return {"mic_state": self.mic, "playing": False}
+
+    def get_audio(self):
+        self.ready = False
+        return wav()
+
+
+def listener(robots, text="Claude, baila"):
+    heard = []
+
+    def transcribe(path):
+        heard.append(path)
+        return text
+
+    vl = VoiceListener(lambda r: robots.get(r), transcribe, audio_dir=__import__("pathlib").Path("/tmp"), poll_s=0.5)
+    return vl, heard
+
+
+def poll_now(vl):
+    vl.last_poll = 0.0
+    return vl.poll()
+
+
+def test_fresh_recording_is_heard():
+    a, b = FakeRobot(), FakeRobot()
+    vl, heard = listener({"A": a, "B": b})
+    assert poll_now(vl) is None  # first check: both empty
+    a.ready = True
+    got = poll_now(vl)
+    assert got is not None and got.robot == "A" and got.text == "Claude, baila"
+    o = vl.order_for(got)
+    assert (o.robot, o.command) == ("A", "baila")
+
+
+def test_old_recording_after_a_scene_is_dropped():
+    a, b = FakeRobot(), FakeRobot()
+    vl, heard = listener({"A": a, "B": b})
+    a.ready = True  # recorded during the scene
+    vl.pause()
+    assert poll_now(vl) is None
+    assert not heard and not a.ready  # read and thrown away, not transcribed
+
+
+def test_recording_in_progress_when_robots_stop_talking_is_dropped():
+    a, b = FakeRobot(), FakeRobot()
+    vl, heard = listener({"A": a, "B": b})
+    b.mic = "recording"  # B is recording A's last line
+    vl.pause()
+    assert poll_now(vl) is None
+    b.mic, b.ready = "idle", True
+    assert poll_now(vl) is None
+    assert not heard
+    b.ready = True  # the next one is fine again
+    assert poll_now(vl) is not None
+
+
+def test_touch_needs_no_name_and_name_only_waits_for_followup():
+    a, b = FakeRobot(), FakeRobot()
+    vl, _ = listener({"A": a, "B": b}, text="baila")
+    poll_now(vl)
+    b.ready, b.source = True, "touch"
+    got = poll_now(vl)
+    o = vl.order_for(got)
+    assert (o.robot, o.command) == ("B", "baila")
+    b.source = "voice"
+    b.ready = True
+    got = poll_now(vl)
+    assert vl.order_for(got) is None  # no name, no touch
+    vl.call_back("B")
+    b.ready = True
+    got = poll_now(vl)
+    o = vl.order_for(got)
+    assert (o.robot, o.command) == ("B", "baila")
+
+
+def test_offline_robot_is_skipped():
+    class Off(FakeRobot):
+        def audio_status(self, timeout=None):
+            raise OSError("down")
+
+    a = FakeRobot()
+    vl, _ = listener({"A": a, "B": Off()})
+    assert poll_now(vl) is None
+    assert vl.offline_until["B"] > time.monotonic()
+
+
+class FakeDuo:
+    def __init__(self):
+        self.config = type("C", (), {"http_probe_timeout": 3.0})()
+        self.clients = {"A": FakeRobot(), "B": FakeRobot()}
+        self.lock = __import__("threading").Lock()
+        self.last_op = ""
+        self.leds = []
+        self.moves = []
+
+    def other(self, r):
+        return "B" if r == "A" else "A"
+
+    def client(self, r):
+        return self.clients[r]
+
+    def face(self, r, f):
+        pass
+
+    def led(self, r, rgb):
+        self.leds.append((r, rgb))
+
+    def move(self, r, x, y, speed=60):
+        self.moves.append((r, x, y))
+
+
+def make_autopilot(tmp_path, monkeypatch):
+    calls = []
+    tools = {name: (lambda name=name, **kw: calls.append((name, kw)) or "ok")
+             for name in ("dialogue", "dance", "chain", "look", "gesture", "pose", "say", "find", "sound")}
+    tools["photo"] = lambda **kw: calls.append(("photo", kw)) or "❌ La cámara no devolvió imagen"
+    monkeypatch.setenv("STACKCHAN_DUO_AUTO_QUIET", "")
+    auto = duo_mod.Autopilot(FakeDuo(), tools)
+    auto.instance_lock = duo_mod.AutopilotLock(str(tmp_path / "lease.json"))
+    return auto, calls
+
+
+def test_orders_run_the_right_tools(tmp_path, monkeypatch):
+    auto, calls = make_autopilot(tmp_path, monkeypatch)
+    O = duo_mod.Order  # noqa: E741
+    auto.run_order(O("A", "baila", "", "claude baila"), "A")
+    assert calls[-1][0] == "dance" and calls[-1][1]["style"] in duo_mod.CHOREOGRAPHIES
+    auto.run_order(O("B", "chiste", "", "claudia chiste"), "B")
+    lines = calls[-1][1]["lines"]
+    assert calls[-1][0] == "dialogue" and lines[0]["robot"] == "B"
+    auto.run_order(O("both", "luz", "red", "chicos luz roja"), "A")
+    assert auto.duo.leds[-2:] == [("A", (255, 0, 0)), ("B", (255, 0, 0))]
+    auto.run_order(O("A", "silencio", "", "claude silencio"), "A")
+    assert auto.paused_until > time.monotonic()
+    auto.run_order(O("A", "despertar", "", "claude despertad"), "A")
+    assert auto.paused_until == 0.0
+    auto.run_order(O("B", None, "", "claudia"), "B")
+    assert calls[-1][1]["text"] == "¿Sí? Dime." and auto.voice.followup["B"] > time.monotonic()
+    auto.run_order(O("A", "foto", "", "claude foto"), "A")
+    assert calls[-1][0] == "say" and "cámara" in calls[-1][1]["text"]
+    auto.run_order(O("A", "mirame", "", "claude mirame"), "A")
+    assert auto.duo.moves[-1] == ("A", 0.0, 40)
+    auto.run_order(O("A", "hora", "", "claude que hora es"), "A")
+    assert calls[-1][1]["text"].startswith(("Son las", "Es la"))
+
+
+def test_voice_tick_runs_an_order_from_a_fresh_recording(tmp_path, monkeypatch):
+    auto, calls = make_autopilot(tmp_path, monkeypatch)
+    monkeypatch.setattr(duo_mod, "person_busy", lambda *a, **k: False)
+    auto.voice.transcribe = lambda path: "Claudia, baila"
+    auto.voice.audio_dir = tmp_path
+    auto.voice.poll_s = 0.5
+    assert auto._voice_tick() is False  # first check: nothing ready
+    auto.duo.clients["B"].ready = True
+    auto.voice.last_poll = 0.0
+    assert auto._voice_tick() is True
+    assert calls[-1][0] == "dance"
+    assert "baila" in auto.last_order

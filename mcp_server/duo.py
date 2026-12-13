@@ -18,6 +18,7 @@ Optional settings in .env:
   STACKCHAN_DUO_AUTO_MIN_SEC="60"        autopilot waits a random time between
   STACKCHAN_DUO_AUTO_MAX_SEC="180"       these two values of no activity
   STACKCHAN_DUO_AUTO_QUIET="23-8"        hours when the autopilot stays quiet ("" = never)
+  STACKCHAN_VOICE_COMMANDS="1"           spoken orders ("Claude, baila"), see voice_commands.py
 
 Hard rule of this project: tilt (Y) is always clamped to 10-80 degrees.
 """
@@ -47,6 +48,7 @@ from typing import Any, Callable
 
 import requests
 
+from . import audio_processing
 from .activity import (autopilot_context, is_autopilot_thread, note_activity, person_busy,
                        seconds_idle, tool_in_use)
 from .audio_server import AUDIO_DIR, audio_url, start_audio_server
@@ -54,6 +56,8 @@ from .listening import capture_ready_recording
 from .news import DEFAULT_NEWS_RSS, fetch_random_headline, parse_answer
 from .stackchan_client import StackchanClient
 from .stackchan_config import PCM_SAMPLE_RATE, VALID_FACES, StackchanConfig
+from .voice_commands import Order, VoiceListener, find_name, time_in_words
+from .voice_inbox import append_event
 
 logger = logging.getLogger(__name__)
 
@@ -1272,6 +1276,8 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
         "pose": stackchan_duo_pose,
         "say": stackchan_duo_say,
         "find": stackchan_duo_find,
+        "photo": lambda **kw: stackchan_duo_photo(**kw),  # defined below
+        "sound": stackchan_duo_sound,
     })
     # Claude Desktop starts this server twice: for the chat and for the Code tab.
     # The Code tab copy runs inside Claude Code (CLAUDECODE is set), whose sandbox
@@ -1727,6 +1733,20 @@ class Autopilot:
         # The "buscarse" scene is off unless STACKCHAN_DUO_AUTO_FIND=1 (stackchan_duo_find stays available).
         self.auto_find = os.environ.get("STACKCHAN_DUO_AUTO_FIND", "0").strip().lower() in {"1", "true", "yes", "si", "sí"}
         self.told_titles: dict[str, set[str]] = {}  # date -> headlines already told that day
+        # Spoken orders (person asked 13-dic): checked between scenes by this thread.
+        self.paused_until = 0.0  # "silencio": no scenes until then (monotonic)
+        self.last_order = "ninguna todavía"
+        self.voice: VoiceListener | None = None
+        if os.environ.get("STACKCHAN_VOICE_COMMANDS", "1").strip().lower() not in {"0", "false", "no"}:
+            config = duo.config
+            self.voice = VoiceListener(
+                clients=lambda r: duo.clients.get(r),
+                transcribe=lambda path: str(audio_processing.transcribe_audio(path, "es", config).get("text", "") or ""),
+                audio_dir=AUDIO_DIR,
+                poll_s=_env_float("STACKCHAN_VOICE_POLL_S", 1.0),
+                probe_timeout=min(3.0, config.http_probe_timeout),
+            )
+        self.joke_bag: list[int] = []
 
     @staticmethod
     def _parse_quiet(value: str) -> tuple[int, int] | None:
@@ -1797,8 +1817,12 @@ class Autopilot:
                     f"{int(self.instance_lock.lease_s)} s. Última escena: {self.last}")
         wait = max(0, int(self.next_at - time.monotonic()))
         quiet = f", silencio {self.quiet[0]}-{self.quiet[1]} h" if self.quiet else ""
+        paused = int(self.paused_until - time.monotonic())
+        pause = f" EN PAUSA por «silencio» {paused // 60 + 1} min más." if paused > 0 else ""
+        voice = ("\n🎤 Órdenes por voz: escuchando («Claude, baila», o mantén pulsada la cabeza). "
+                 f"Última orden: {self.last_order}" if self.voice is not None else "\n🎤 Órdenes por voz: apagadas.")
         return (f"🤖 Modo automático ENCENDIDO y ACTIVO en este servidor (cada {self.min_s:.0f}-{self.max_s:.0f} s "
-                f"sin uso{quiet}). Próximo intento en ~{wait} s. Última escena: {self.last}")
+                f"sin uso{quiet}).{pause} Próximo intento en ~{wait} s. Última escena: {self.last}{voice}")
 
     def robots_busy(self) -> bool:
         for robot in ("A", "B"):
@@ -1816,17 +1840,25 @@ class Autopilot:
             self.instance_lock.release()
 
     def _wait_holding(self, seconds: float, phase: str) -> bool:
-        """Wait while renewing the lease. True = stop now or the lease was lost."""
+        """Wait while renewing the lease. True = stop now or the lease was lost.
+        Meanwhile listen for spoken orders; after one, the next scene waits again."""
         deadline = time.monotonic() + seconds
+        renewed = time.monotonic()
         while True:
             left = deadline - time.monotonic()
             if left <= 0:
                 return False
-            if self.stop_event.wait(min(left, AUTOPILOT_BEAT_S)):
+            step = min(left, AUTOPILOT_BEAT_S if self.voice is None else 0.25)
+            if self.stop_event.wait(step):
                 return True
-            if not self.instance_lock.try_acquire(phase):
-                logger.warning("Duo autopilot: another server took over the autopilot")
-                return True
+            if self.voice is not None and self._voice_tick():
+                deadline = max(deadline, time.monotonic() + self.min_s)
+                renewed = 0.0  # renew right away, the order may have taken a while
+            if time.monotonic() - renewed >= AUTOPILOT_BEAT_S or left <= step:
+                renewed = time.monotonic()
+                if not self.instance_lock.try_acquire(phase):
+                    logger.warning("Duo autopilot: another server took over the autopilot")
+                    return True
 
     def _idle_phase(self) -> str:
         """Lease phase while waiting; names the last scene so the other server can show it."""
@@ -1847,7 +1879,8 @@ class Autopilot:
             # The person's requests do not delay the autopilot (person asked
             # 12-dic); only skip if a tool was used in the last few seconds so
             # a scene never starts on top of a request that is still running.
-            if seconds_idle() < AUTOPILOT_RECENT_USE_S or self.in_quiet_hours():
+            if (seconds_idle() < AUTOPILOT_RECENT_USE_S or self.in_quiet_hours()
+                    or time.monotonic() < self.paused_until):
                 continue
             try:
                 if self.robots_busy():
@@ -1867,6 +1900,9 @@ class Autopilot:
                 logger.info("Duo autopilot: %s", self.last)
             except Exception as exc:
                 logger.warning("Duo autopilot scene failed: %s", exc)
+            finally:
+                if self.voice is not None:
+                    self.voice.pause()  # what they recorded during the scene is not an order
 
     def play_random(self) -> str:
         kinds = ["dialogue", "dance", "chain", "look", "gesture", "pose"]
@@ -2003,3 +2039,167 @@ class Autopilot:
             return f"titular ({robot}): sí, pero sin noticias"
         say(robot=robot, text=f"Ahí va: {title.rstrip(' .')}.", mood="tranquilo", wait=True)
         return f"titular ({robot}): «{title}»"
+
+    # ---- spoken orders ("Claude, baila"; person asked 13-dic) ----------------
+
+    def _voice_tick(self) -> bool:
+        """Check the robots' microphones once. True = an order was carried out."""
+        voice = self.voice
+        if voice is None:
+            return False
+        if self.in_quiet_hours() or person_busy() or self.duo.lock.locked():
+            voice.pause()  # quiet hours, or the person is using the robots
+            return False
+        try:
+            heard = voice.poll()
+        except Exception as exc:
+            logger.warning("Voice orders: check failed: %s", exc)
+            return False
+        if heard is None:
+            return False
+        order = voice.order_for(heard)
+        if order is None:
+            if heard.text.strip():  # not for us: keep it for stackchan_voice_inbox
+                try:
+                    append_event({"timestamp": time.strftime("%Y-%m-%dT%H:%M:%S"), "text": heard.text,
+                                  "robot": heard.robot, "source": heard.source, "language": "es"})
+                except Exception:
+                    pass
+            return False
+        self.instance_lock.try_acquire(f"orden de voz desde {time.strftime('%H:%M:%S')}")
+        try:
+            with autopilot_context():
+                done = self.run_order(order, heard.robot)
+        except Exception as exc:
+            done = f"falló ({exc})"
+            logger.warning("Voice order failed: %s", exc)
+        finally:
+            voice.pause()  # the robots just talked: start listening afresh
+        self.last_order = f"{time.strftime('%H:%M')} {robot_label(heard.robot)} oyó «{heard.text}» → {done}"
+        logger.info("Voice order: %s", self.last_order)
+        return True
+
+    def _speak(self, robot: str, text: str, mood: str = "") -> None:
+        self.tools["say"](robot=robot, text=text, mood=mood, wait=True)
+
+    def next_joke(self) -> list[tuple[str, str, str]]:
+        """A geek joke dialogue, none repeated until all have been told."""
+        jokes = GEEK_DIALOGUES + GEEK_DIALOGUES_2
+        if not self.joke_bag:
+            self.joke_bag = list(range(len(jokes)))
+            random.shuffle(self.joke_bag)
+        return jokes[self.joke_bag.pop()]
+
+    def _play_lines(self, script: list[tuple[str, str, str]], first: str) -> None:
+        """Play a dialogue; the robot that was asked starts it (roles swapped if needed)."""
+        swap = first in ("A", "B") and script[0][0] != first
+        lines = [{"robot": ({"A": "B", "B": "A"}[r] if swap else r), "text": t, "mood": m} for r, t, m in script]
+        self.tools["dialogue"](lines=lines)
+
+    def run_order(self, order: Order, mic: str) -> str:
+        duo = self.duo
+        target = order.robot if order.robot in ("A", "B", "both") else mic
+        speaker = mic if target == "both" else target
+        robots = ["A", "B"] if target == "both" else [target]
+        cmd = order.command
+        if cmd is None:
+            _, rest = find_name(order.text)
+            if len(rest.split()) <= 1:  # only the name: "¿Sí?" and wait for the order
+                duo.face(speaker, "happy")
+                self._speak(speaker, "¿Sí? Dime.", "contento")
+                self.voice.call_back(speaker)
+                return "llamada (esperando la orden)"
+            self._speak(speaker, "No te he entendido. Prueba con: baila, saca una foto, o cuéntame un chiste.",
+                        "confundido")
+            return "no entendida"
+        if cmd == "silencio":
+            minutes = max(1.0, _env_float("STACKCHAN_VOICE_PAUSE_MIN", 60.0))
+            self.paused_until = time.monotonic() + minutes * 60
+            self._speak(speaker, "Vale, nos callamos un rato. Para volver, dime: despertad.", "tranquilo")
+            return f"silencio {minutes:.0f} min"
+        if cmd == "despertar":
+            self.paused_until = 0.0
+            self._speak(speaker, "¡Aquí estamos otra vez!", "contento")
+            return "despertar"
+        if cmd == "luz":
+            colours = ["red", "green", "blue", "yellow", "orange", "purple", "pink", "cyan"]
+            for r in robots:
+                colour = random.choice(colours) if order.arg == "random" else order.arg
+                duo.led(r, parse_colour(colour))
+            self.tools["sound"](robot=target, sound="ping")
+            return f"luz {order.arg}"
+        if cmd == "hora":
+            now = time.localtime()
+            self._speak(speaker, time_in_words(now.tm_hour, now.tm_min), "tranquilo")
+            return "hora"
+        if cmd == "temperatura":
+            for r in (speaker, duo.other(speaker)):
+                try:
+                    data = duo.client(r).read_env()
+                except Exception:
+                    continue
+                temp = data.get("temperature") if data.get("success", True) else None
+                if isinstance(temp, (int, float)) and temp == temp:
+                    text = f"Aquí hace {temp:.1f} grados".replace(".", ",")
+                    hum = data.get("humidity")
+                    if isinstance(hum, (int, float)) and hum == hum:
+                        text += f", con un {hum:.0f} por ciento de humedad"
+                    self._speak(speaker, text + ".", "tranquilo")
+                    return f"temperatura {temp}"
+            self._speak(speaker, "Uy, ahora mismo no puedo leer el sensor.", "triste")
+            return "temperatura (sin sensor)"
+        if cmd == "foto":
+            result = self.tools["photo"](photographer=speaker, announce="¡Patata!")
+            if isinstance(result, str):
+                self._speak(speaker, "Vaya, la cámara no me deja.", "triste")
+                return f"foto falló: {result}"
+            saved = ""
+            for item in result:
+                m = re.search(r"guardada en (.+?\.jpg)", str(item))
+                if m:
+                    src = Path(m.group(1))
+                    dest_dir = Path(__file__).resolve().parent.parent / "fotos"
+                    dest_dir.mkdir(exist_ok=True)
+                    dest = dest_dir / time.strftime(f"foto_{robot_label(speaker)}_%Y%m%d_%H%M%S.jpg")
+                    dest.write_bytes(src.read_bytes())
+                    saved = str(dest)
+            self._speak(duo.other(speaker), "¡Ha quedado genial!", "contento")
+            self._speak(speaker, "Te la he guardado en la carpeta de fotos.", "contento")
+            return f"foto ({saved or 'sin guardar'})"
+        if cmd == "chiste":
+            self._play_lines(self.next_joke(), speaker)
+            return "chiste"
+        if cmd == "charla":
+            self._play_lines(next_dialogue(), speaker)
+            return "charla"
+        if cmd == "noticia":
+            try:
+                title = fetch_random_headline(os.environ.get("STACKCHAN_NEWS_RSS", "").strip() or DEFAULT_NEWS_RSS)
+            except Exception as exc:
+                logger.warning("Voice order noticia: %s", exc)
+                title = None
+            if not title:
+                self._speak(speaker, "Uy, ahora no consigo leer las noticias.", "triste")
+                return "noticia (sin noticias)"
+            self._speak(speaker, f"Ahí va: {title.rstrip(' .')}.", "tranquilo")
+            return f"noticia «{title}»"
+        if cmd == "miraos":
+            self.tools["look"](mode="each_other", speed=40)
+            return "miraos"
+        if cmd == "mirame":
+            for r in robots:
+                x = _env_float(f"STACKCHAN_VOICE_LOOK_X_{r}", 0.0)
+                duo.move(r, x, 40, 40)  # big turns become slow glides
+                duo.face(r, "happy")
+            self._speak(speaker, "¡Hola! Te estoy mirando.", "contento")
+            return "mírame"
+        if cmd == "baila":
+            self.last_choreo = time.monotonic()
+            name = random.choice(list(CHOREOGRAPHIES))
+            self.tools["dance"](style=name)
+            return f"baila ({name})"
+        if cmd == "saludo":
+            self._speak(speaker, random.choice(["¡Hola! ¿Qué tal estás?", "¡Hola, hola!", "¡Buenas! Aquí estamos."]),
+                        "contento")
+            return "saludo"
+        return f"orden desconocida {cmd}"

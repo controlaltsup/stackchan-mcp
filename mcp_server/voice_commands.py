@@ -1,0 +1,327 @@
+"""Spoken orders for the two robots (person asked 13-dic).
+
+The normal firmware already records any voice it hears (RMS trigger, ~0.3 s)
+and keeps the last recording until someone reads GET /audio. The autopilot
+thread polls both robots while it waits between scenes; a fresh recording is
+downloaded, transcribed with the local Whisper and parsed here:
+
+  * "Claude, baila" / "Claudia, cuéntame un chiste" / "chicos, ..."  (name)
+  * long press on the head, then the order (source "touch", no name needed)
+  * just the name ("¡Claudia!") -> "¿Sí? Dime." and the next phrase of that
+    robot counts without the name for a few seconds.
+
+Recordings that may hold one of the robots' own voices (the other robot hears
+it), or that are of unknown age (made while a scene was running or during the
+quiet hours), are dropped without being transcribed.
+
+Settings in .env:
+  STACKCHAN_VOICE_COMMANDS="1"     0 = do not listen for orders
+  STACKCHAN_VOICE_POLL_S="1.0"     seconds between checks of each robot
+  STACKCHAN_VOICE_PAUSE_MIN="60"   minutes that "silencio" pauses the autopilot
+  STACKCHAN_VOICE_LOOK_X_A="0"     yaw for "mírame" (where the person usually is)
+  STACKCHAN_VOICE_LOOK_X_B="0"
+"""
+
+from __future__ import annotations
+
+import io
+import logging
+import re
+import time
+import wave
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable
+
+from .news import normalize
+
+logger = logging.getLogger(__name__)
+
+# Whisper writes "Claude" in many ways in Spanish. Normalized text (no accents).
+NAME_PATTERNS = (
+    ("B", r"claudia|claudi|clodia|glaudia|klaudia|cloudia"),
+    ("A", r"claude|claud|clod|clode|cloud|claudio|clau|klaud|glod|clow|clot"),
+    ("both", r"chicos|chicas|robots|robotitos|los dos|ambos|stack ?chan|stackchans?|stakchan"),
+)
+_NAME_RE = [(robot, re.compile(rf"\b(?:{pattern})\b")) for robot, pattern in NAME_PATTERNS]
+NAME_MAX_WORD = 2  # the name must be among the first 3 words ("oye, Claude, ...")
+
+COLOUR_WORDS = {
+    "rojo": "red", "roja": "red", "verde": "green", "azul": "blue", "amarillo": "yellow",
+    "amarilla": "yellow", "naranja": "orange", "morado": "purple", "morada": "purple",
+    "lila": "purple", "violeta": "purple", "rosa": "pink", "rosita": "pink", "cian": "cyan",
+    "celeste": "cyan", "blanco": "white", "blanca": "white", "calido": "warm", "calida": "warm",
+}
+
+# (command, words). Checked in this order; a word ending in "*" matches the
+# start of a word. Whole normalized words only.
+COMMANDS = (
+    ("despertar", ("despierta*", "despertad*", "despertaos", "volved", "activaos", "ya podeis hablar")),
+    ("silencio", ("silencio", "callaos", "callate", "calla", "callad", "a dormir", "dormid", "duerme*",
+                  "dejad de hablar", "basta", "para ya", "parad")),
+    ("luz", ("luz", "luces", "led", "leds", "color", "colores")),
+    ("hora", ("que hora", "hora es", "la hora")),
+    ("temperatura", ("temperatura", "que calor", "que frio", "humedad", "grados", "cuanto calor",
+                     "cuanto frio")),
+    ("foto", ("foto*", "sacame", "retrato", "selfi*", "patata")),
+    ("chiste", ("chiste*", "gracioso", "graciosa", "hazme reir", "algo divertido")),
+    ("noticia", ("noticia*", "titular*", "periodico", "que pasa en el mundo")),
+    ("charla", ("hablad", "charlad", "conversad", "dialogo", "charla*", "conversacion",
+                "hablar entre", "hablad entre", "habla con")),
+    ("miraos", ("miraos", "mirarse", "miraros", "mirad entre", "mirate con", "cara a cara")),
+    ("mirame", ("mirame", "miradme", "mira aqui", "mirad aqui", "aqui estoy")),
+    ("baila", ("baila*", "bailad", "baile*", "coreografia*", "danza*", "a bailar")),
+    ("saludo", ("hola", "buenos dias", "buenas tardes", "buenas noches", "buenas", "que tal")),
+)
+
+
+def _term_re(term: str) -> str:
+    if term.endswith("*"):
+        return rf"\b{re.escape(term[:-1])}"
+    return rf"\b{re.escape(term)}\b"
+
+
+_COMMAND_RE = [(cmd, re.compile("|".join(_term_re(t) for t in terms))) for cmd, terms in COMMANDS]
+
+
+@dataclass
+class Order:
+    robot: str | None   # "A", "B", "both" or None (no name heard)
+    command: str | None  # see COMMANDS, None = not understood
+    arg: str = ""       # colour name for "luz"
+    text: str = ""      # normalized transcript
+
+
+def find_name(text: str) -> tuple[str | None, str]:
+    """(robot, text after the name). The name must be among the first words."""
+    words = text.split()
+    head = " ".join(words[:NAME_MAX_WORD + 1])
+    best: tuple[int, int, str] | None = None
+    for robot, regex in _NAME_RE:
+        m = regex.search(head)
+        if m and (best is None or m.start() < best[0]):
+            best = (m.start(), m.end(), robot)
+    if best is None:
+        return None, text
+    return best[2], text[best[1]:].strip()
+
+
+def parse_command(text: str) -> tuple[str | None, str]:
+    """(command, arg) for normalized text without the name."""
+    for cmd, regex in _COMMAND_RE:
+        if regex.search(text):
+            if cmd == "luz":
+                if re.search(r"\b(apaga\w*|quita\w*|fuera)\b", text):
+                    return cmd, "off"
+                for word in text.split():
+                    if word in COLOUR_WORDS:
+                        return cmd, COLOUR_WORDS[word]
+                return cmd, "random"
+            return cmd, ""
+    # "rojo" alone after the name also means lights
+    for word in text.split():
+        if word in COLOUR_WORDS:
+            return "luz", COLOUR_WORDS[word]
+    return None, ""
+
+
+def parse_order(transcript: str, *, need_name: bool = True) -> Order | None:
+    """The order in a transcript, or None if it is not for the robots (no name
+    when one is needed). Order.command None = they were called but the order
+    was not understood (or only the name was said)."""
+    text = normalize(transcript or "")
+    if not text:
+        return None
+    robot, rest = find_name(text)
+    if robot is None:
+        if need_name:
+            return None
+        rest = text
+    command, arg = parse_command(rest)
+    return Order(robot=robot, command=command, arg=arg, text=text)
+
+
+NUMBERS = ["doce", "una", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve",
+           "diez", "once", "doce"]
+
+
+def time_in_words(hour: int, minute: int) -> str:
+    """Spanish clock time: "Son las cinco y cuarto de la tarde"."""
+    if minute > 30 and minute not in (31, 32, 33, 34):
+        hour, minute, sign = hour + 1, 60 - minute, "menos"
+    else:
+        sign = "y"
+    hour %= 24
+    h12 = NUMBERS[hour % 12]
+    verb = "Es la" if h12 == "una" else "Son las"
+    if minute == 0:
+        mins = " en punto"
+    elif minute == 15:
+        mins = f" {sign} cuarto"
+    elif minute == 30:
+        mins = " y media"
+    else:
+        mins = f" {sign} {minute}"
+    if 6 <= hour < 13:
+        part = "de la mañana"
+    elif 13 <= hour < 21:
+        part = "de la tarde"
+    elif hour == 0 or hour >= 21:
+        part = "de la noche"
+    else:
+        part = "de la madrugada"
+    if hour == 12:
+        part = "del mediodía"
+    return f"{verb} {h12}{mins} {part}."
+
+
+def wav_seconds(data: bytes) -> float:
+    try:
+        with wave.open(io.BytesIO(data)) as w:
+            return w.getnframes() / float(w.getframerate() or 16000)
+    except Exception:
+        return max(0.0, (len(data) - 44) / 32000.0)  # 16 kHz, 16 bit, mono
+
+
+@dataclass
+class Heard:
+    robot: str     # robot whose microphone recorded it
+    source: str    # "voice" or "touch"
+    text: str      # transcript
+
+
+class VoiceListener:
+    """Checks both robots for fresh recordings. Runs in the autopilot thread only
+    (no thread of its own), between scenes."""
+
+    def __init__(self, clients: Callable[[str], Any], transcribe: Callable[[Path], str],
+                 audio_dir: Path, poll_s: float = 1.0, probe_timeout: float = 3.0):
+        self.clients = clients
+        self.transcribe = transcribe
+        self.audio_dir = audio_dir
+        self.poll_s = max(0.5, poll_s)
+        self.probe_timeout = probe_timeout
+        self.last_poll = 0.0
+        # Last time the robot had no recording ready (monotonic). A recording that
+        # is ready without an empty check just before it is of unknown age.
+        self.last_seen_empty: dict[str, float] = {"A": 0.0, "B": 0.0}
+        # The mic was recording when the robots stopped talking: that recording
+        # probably holds a robot's voice.
+        self.drop_next: dict[str, bool] = {"A": False, "B": False}
+        self.offline_until: dict[str, float] = {"A": 0.0, "B": 0.0}
+        self.followup: dict[str, float] = {"A": 0.0, "B": 0.0}  # name only: next phrase counts
+        self.need_reset = True
+
+    def pause(self) -> None:
+        """Something else is using the robots (a scene, the person, quiet hours):
+        whatever they record meanwhile is not an order for us."""
+        self.need_reset = True
+
+    def robots_talked(self) -> None:
+        """Call right after the robots stop talking. A recording that is ready now
+        is old; one that is still being recorded holds a robot's voice."""
+        self.need_reset = False
+        now = time.monotonic()
+        for robot in ("A", "B"):
+            self.last_seen_empty[robot] = 0.0
+            self.drop_next[robot] = False
+            client = self.clients(robot)
+            if client is None or now < self.offline_until[robot]:
+                continue
+            try:
+                audio = client.audio_status(timeout=self.probe_timeout)
+                mic = str(client.playback_status(timeout=self.probe_timeout).get("mic_state", "")).lower()
+            except Exception:
+                continue
+            if mic not in {"", "idle"}:
+                self.drop_next[robot] = True
+            elif not audio.get("ready"):
+                self.last_seen_empty[robot] = time.monotonic()
+
+    def poll(self) -> Heard | None:
+        if self.need_reset:
+            self.robots_talked()
+        now = time.monotonic()
+        if now - self.last_poll < self.poll_s:
+            return None
+        self.last_poll = now
+        for robot in ("A", "B"):
+            heard = self._poll_robot(robot)
+            if heard is not None:
+                return heard
+        return None
+
+    def _poll_robot(self, robot: str) -> Heard | None:
+        now = time.monotonic()
+        if now < self.offline_until[robot]:
+            return None
+        client = self.clients(robot)
+        if client is None:
+            return None
+        try:
+            status = client.audio_status(timeout=self.probe_timeout)
+        except Exception:
+            self.offline_until[robot] = now + 30.0  # off or unreachable: try later
+            self.last_seen_empty[robot] = 0.0
+            return None
+        if status.get("booth_mode"):
+            return None
+        if not status.get("ready"):
+            self.last_seen_empty[robot] = now
+            return None
+        source = str(status.get("source") or "voice").lower()
+        fresh = self.last_seen_empty[robot] > 0 and now - self.last_seen_empty[robot] <= self.poll_s * 3 + 1.0
+        try:  # never download while it plays something (a robot hung on that, 13-dic)
+            playback = client.playback_status(timeout=self.probe_timeout)
+        except Exception:
+            return None
+        if playback.get("playing") or int(playback.get("audio_queue_depth") or 0) > 0:
+            self.drop_next[robot] = True  # it may also hold that sound
+            return None
+        contaminated = self.drop_next[robot]
+        self.drop_next[robot] = False
+        try:
+            data = client.get_audio()  # reading it clears it on the robot
+        except Exception as exc:
+            logger.warning("Voice orders: could not read %s's recording: %s", robot, exc)
+            return None
+        self.last_seen_empty[robot] = time.monotonic()
+        if not data:
+            return None
+        if contaminated and source != "touch":
+            logger.info("Voice orders: dropped %s's recording (robots were talking)", robot)
+            return None
+        if not fresh:
+            logger.info("Voice orders: dropped an old recording of %s", robot)
+            return None
+        seconds = wav_seconds(data)
+        path = self.audio_dir / f"voz_{robot}_{int(time.time() * 1000)}.wav"
+        try:
+            path.write_bytes(data)
+            text = self.transcribe(path) or ""
+        except Exception as exc:
+            logger.warning("Voice orders: transcription failed: %s", exc)
+            return None
+        finally:
+            try:
+                path.unlink()
+            except OSError:
+                pass
+        logger.info("Voice orders: %s heard (%s, %.1f s): %s", robot, source, seconds, text)
+        return Heard(robot=robot, source=source, text=text)
+
+    def call_back(self, robot: str, seconds: float = 12.0) -> None:
+        """Only the name was said: the next phrase of this robot needs no name."""
+        self.followup[robot] = time.monotonic() + seconds
+
+    def order_for(self, heard: Heard) -> Order | None:
+        """The order in what a robot heard. Touch, or a phrase right after the
+        robot was called by its name, needs no name."""
+        need_name = heard.source != "touch" and time.monotonic() > self.followup[heard.robot]
+        order = parse_order(heard.text, need_name=need_name)
+        if order is None:
+            return None
+        self.followup[heard.robot] = 0.0
+        if order.robot is None:
+            order.robot = heard.robot
+        return order

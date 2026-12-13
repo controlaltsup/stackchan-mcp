@@ -1497,6 +1497,7 @@ AUTOPILOT_LOCK_RETRY_S = 30.0
 AUTOPILOT_LEASE_S = 240.0  # a scene running this long (hung) loses the turn
 AUTOPILOT_HEARTBEAT_S = 15.0        # the holder's heartbeat thread renews this often
 AUTOPILOT_HEARTBEAT_STALE_S = 60.0  # no heartbeat this long = holder frozen or gone
+VOICE_HANG_DUMP_S = 90.0   # Whisper on one short recording never takes this long
 SCENE_HANG_DUMP_S = 120.0  # a scene still running after this is probably stuck
 HANG_LOG = Path(__file__).resolve().parent.parent / "autopilot_hang.log"  # *.log: git-ignored
 
@@ -1748,6 +1749,12 @@ class Autopilot:
             )
         self.joke_bag: list[int] = []
         self.voice_announced = False
+        self.voice_dumped = False
+        if self.voice is not None:
+            # While Whisper runs this counts as a scene: if it hangs, the other
+            # server takes over after AUTOPILOT_LEASE_S (13-dic hang).
+            self.voice.on_transcribe = lambda: self.instance_lock.try_acquire(
+                f"escena: oyendo una orden desde {time.strftime('%H:%M:%S')}")
 
     @staticmethod
     def _parse_quiet(value: str) -> tuple[int, int] | None:
@@ -1784,6 +1791,11 @@ class Autopilot:
         while not self.stop_event.wait(AUTOPILOT_HEARTBEAT_S):
             if self.instance_lock.held():
                 self.instance_lock.heartbeat(self.duo.last_op, self._where())
+            busy = self.voice.busy_since if self.voice is not None else 0.0
+            if busy and time.monotonic() - busy > VOICE_HANG_DUMP_S and not self.voice_dumped:
+                self.voice_dumped = True
+                voice_log(f"Whisper lleva más de {VOICE_HANG_DUMP_S:.0f} s: pilas en autopilot_hang.log")
+                dump_threads_for_hang()
 
     def _where(self) -> str:
         """Where the autopilot thread is right now (last frames), for diagnosing hangs."""
@@ -2071,7 +2083,7 @@ class Autopilot:
                 except Exception:
                     pass
             return False
-        self.instance_lock.try_acquire(f"orden de voz desde {time.strftime('%H:%M:%S')}")
+        self.instance_lock.try_acquire(f"escena: orden de voz desde {time.strftime('%H:%M:%S')}")
         try:
             with autopilot_context():
                 done = self.run_order(order, heard.robot)

@@ -54,10 +54,11 @@ def voice_log(message: str) -> None:
 # Whisper writes "Claude" in many ways in Spanish. Normalized text (no accents).
 NAME_PATTERNS = (
     ("B", r"claudia|claudi|clodia|glaudia|klaudia|cloudia"),
-    ("A", r"claude|claud|clod|clode|cloud|claudio|clau|klaud|glod|clow|clot"),
+    ("A", r"claude|claud|clod|clode|cloud|claudio|clau|klaud|glod|clow|clot|club|clob|glob"),
     ("both", r"chicos|chicas|robots|robotitos|los dos|ambos|stack ?chan|stackchans?|stakchan"),
 )
 _NAME_RE = [(robot, re.compile(rf"\b(?:{pattern})\b")) for robot, pattern in NAME_PATTERNS]
+SHORT_ORDER_WORDS = 4  # "¡Baila!", "cuéntame un chiste": an order even without the name
 NAME_MAX_WORD = 2  # the name must be among the first 3 words ("oye, Claude, ...")
 
 COLOUR_WORDS = {
@@ -106,6 +107,23 @@ class Order:
     text: str = ""      # normalized transcript
 
 
+def phonetic(text: str) -> str:
+    """Spanish sound-alike spelling, for words Whisper hears slightly wrong:
+    "payla" and "vaila" both become "baila"."""
+    t = f" {text} "
+    for a, b in (("ll", "i"), ("y", "i"), ("v", "b"), ("p", "b"), ("qu", "c"), ("k", "c"),
+                 ("ce", "se"), ("ci", "si"), ("z", "s"), ("w", "u"), ("h", "")):
+        t = t.replace(a, b)
+    return " ".join(t.split())
+
+
+_PHON_COMMAND_RE = [
+    (cmd, re.compile("|".join(_term_re(phonetic(t[:-1]) + "*" if t.endswith("*") else phonetic(t))
+                              for t in terms)))
+    for cmd, terms in COMMANDS
+]
+
+
 def find_name(text: str) -> tuple[str | None, str]:
     """(robot, text after the name). The name must be among the first words."""
     words = text.split()
@@ -132,6 +150,11 @@ def parse_command(text: str) -> tuple[str | None, str]:
                         return cmd, COLOUR_WORDS[word]
                 return cmd, "random"
             return cmd, ""
+    # Second try with sound-alike spelling ("payla" = "baila").
+    sounds = phonetic(text)
+    for cmd, regex in _PHON_COMMAND_RE:
+        if cmd != "luz" and regex.search(sounds):
+            return cmd, ""
     # "rojo" alone after the name also means lights
     for word in text.split():
         if word in COLOUR_WORDS:
@@ -148,10 +171,13 @@ def parse_order(transcript: str, *, need_name: bool = True) -> Order | None:
         return None
     robot, rest = find_name(text)
     if robot is None:
-        if need_name:
-            return None
         rest = text
     command, arg = parse_command(rest)
+    if robot is None and need_name:
+        # The mic often cuts the first word ("Claude, baila" arrives as "¡Baila!"),
+        # so a short phrase that is just an order also counts (13-dic test).
+        if command is None or command == "saludo" or len(text.split()) > SHORT_ORDER_WORDS:
+            return None
     return Order(robot=robot, command=command, arg=arg, text=text)
 
 
@@ -225,6 +251,8 @@ class VoiceListener:
         self.offline_until: dict[str, float] = {"A": 0.0, "B": 0.0}
         self.followup: dict[str, float] = {"A": 0.0, "B": 0.0}  # name only: next phrase counts
         self.need_reset = True
+        self.busy_since = 0.0  # monotonic start of the transcription running now (0 = none)
+        self.on_transcribe: Callable[[], Any] | None = None  # e.g. mark the lease as busy
 
     def pause(self) -> None:
         """Something else is using the robots (a scene, the person, quiet hours):
@@ -319,6 +347,9 @@ class VoiceListener:
         voice_log(f"{robot}: grabación nueva ({source}, {seconds:.1f} s), transcribiendo...")
         t0 = time.monotonic()
         try:
+            if self.on_transcribe is not None:
+                self.on_transcribe()
+            self.busy_since = t0
             path.write_bytes(data)
             text = self.transcribe(path) or ""
         except Exception as exc:
@@ -326,6 +357,7 @@ class VoiceListener:
             voice_log(f"{robot}: Whisper falló: {exc}")
             return None
         finally:
+            self.busy_since = 0.0
             try:
                 path.unlink()
             except OSError:

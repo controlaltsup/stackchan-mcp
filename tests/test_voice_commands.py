@@ -27,10 +27,16 @@ def test_names_and_commands():
     assert order("Claude, cuéntame una noticia") == ("A", "noticia", "")
     assert order("Chicos, hablad entre vosotros") == ("both", "charla", "")
     assert order("¡Claudia!") == ("B", None, "")
+    assert order("¡Ay! ¡Club! ¡Payla!") == ("A", "baila", "")
+    assert order("Claudia, vaila") == ("B", "baila", "")
+    assert order("Claude, cuéntame un chiste") == ("A", "chiste", "")
 
 
 def test_no_name_is_ignored_unless_touch():
-    assert order("baila un poco") is None
+    assert order("¡Baila!") == (None, "baila", "")  # mic cut the name off
+    assert order("cuéntame un chiste") == (None, "chiste", "")
+    assert order("hola") is None
+    assert order("ayer en la tele bailaba muchísimo la gente") is None
     assert order("ayer vi a Claude en la tele y bailaba mucho") is None  # name too late
     assert order("baila", need_name=False) == (None, "baila", "")
     assert order("") is None
@@ -132,7 +138,8 @@ def test_touch_needs_no_name_and_name_only_waits_for_followup():
     b.source = "voice"
     b.ready = True
     got = poll_now(vl)
-    assert vl.order_for(got) is None  # no name, no touch
+    got.text = "pues el otro dia estuve viendo como baila la gente"
+    assert vl.order_for(got) is None  # no name, no touch, long phrase
     vl.call_back("B")
     b.ready = True
     got = poll_now(vl)

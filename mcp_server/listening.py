@@ -1,3 +1,4 @@
+import os
 import time
 from pathlib import Path
 from typing import Any
@@ -6,6 +7,7 @@ from . import audio_processing
 from .audio_server import AUDIO_DIR
 from .stackchan_client import StackchanClient
 from .stackchan_config import StackchanConfig
+from .voice_commands import voice_log
 
 
 def capture_ready_recording(
@@ -68,6 +70,10 @@ def capture_ready_recording(
 
 
 # Start loading the local Whisper model as soon as the server starts.
+# Load Whisper's compiled libraries now, in the main thread (13-dic hang).
+_t0 = time.monotonic()
+audio_processing.preimport_whisper()
+voice_log(f"servidor pid {os.getpid()} arrancado; librerías de Whisper cargadas en {time.monotonic() - _t0:.1f} s")
 audio_processing.warm_whisper_async()
 
 

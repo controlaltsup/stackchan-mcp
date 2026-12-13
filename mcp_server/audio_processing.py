@@ -372,15 +372,67 @@ def asr_engine() -> str:
     return engine
 
 
+# Under Claude Desktop nobody may read the server's stderr: once that pipe is
+# full, any direct write to it (progress bars and warnings of the model
+# download/check, tqdm) blocks forever. 13-dic the first spoken order hung
+# inside Whisper this way. Whisper never writes to the real stderr.
+os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
+os.environ.setdefault("TQDM_DISABLE", "1")
+os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
+WHISPER_STDERR_LOG = AUDIO_DIR / "whisper_stderr.log"
+
+
+def preimport_whisper() -> None:
+    """Import Whisper's compiled libraries now, in the main thread at server start.
+
+    13-dic: the first spoken order hung forever inside `import numpy` (loading its
+    DLL) in the autopilot thread, just like the 12-dic "cannot start a thread"
+    hang. On Windows, loading those DLLs from a background thread of this
+    process deadlocks; loaded once at start they are never loaded again.
+    STACKCHAN_WHISPER_PREIMPORT=0 turns it off."""
+    if os.environ.get("STACKCHAN_WHISPER_PREIMPORT", "1").strip().lower() in {"0", "false", "no"}:
+        return
+    try:
+        if asr_engine() != "whisper":
+            return
+    except ValueError:
+        return
+    with _whisper_stderr():
+        for name in ("numpy", "av", "ctranslate2", "tokenizers", "faster_whisper", "onnxruntime"):
+            try:
+                __import__(name)
+            except Exception as exc:  # noqa: BLE001 - optional: listen reports real errors
+                logger.warning("Whisper pre-import of %s failed: %s", name, exc)
+
+
+class _whisper_stderr:
+    """Send sys.stderr to a file while Whisper runs (one at a time: _whisper_lock)."""
+
+    def __enter__(self):
+        self.saved = sys.stderr
+        try:
+            self.file = open(WHISPER_STDERR_LOG, "a", encoding="utf-8")  # noqa: SIM115
+        except OSError:
+            self.file = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
+        sys.stderr = self.file
+        return self
+
+    def __exit__(self, *exc):
+        sys.stderr = self.saved
+        self.file.close()
+        return False
+
+
 def _get_whisper_model():
     global _whisper_model
     with _whisper_lock:
         if _whisper_model is None:
-            from faster_whisper import WhisperModel
+            with _whisper_stderr():
+                from faster_whisper import WhisperModel
 
-            _whisper_model = WhisperModel(
-                os.environ.get("WHISPER_MODEL", "small"), device="cpu", compute_type="int8"
-            )
+                _whisper_model = WhisperModel(
+                    os.environ.get("WHISPER_MODEL", "small"), device="cpu", compute_type="int8"
+                )
         return _whisper_model
 
 
@@ -441,10 +493,10 @@ def transcribe_whisper(wav_path: Path, lang: str) -> dict:
     language = os.environ.get("WHISPER_LANGUAGE", "es").strip().lower()
     if language == "auto":
         language = lang if lang and len(lang) == 2 and lang != "zh" else None
-    segments, info = model.transcribe(
-        load_wav_16k_mono(wav_path), language=language, vad_filter=True
-    )
-    text = "".join(segment.text for segment in segments).strip()
+    audio = load_wav_16k_mono(wav_path)
+    with _whisper_lock, _whisper_stderr():
+        segments, info = model.transcribe(audio, language=language, vad_filter=True)
+        text = "".join(segment.text for segment in segments).strip()  # runs here (lazy)
     return {"text": text, "duration": float(info.duration), "language": info.language}
 
 

@@ -30,6 +30,11 @@ def test_names_and_commands():
     assert order("¡Ay! ¡Club! ¡Payla!") == ("A", "baila", "")
     assert order("Claudia, vaila") == ("B", "baila", "")
     assert order("¡Bordes! ¡Close! ¡Baila!") == ("A", "baila", "")
+    assert order("Claude, sube el volumen") == ("A", "volumen", "up")
+    assert order("Claudia, habla más bajo") == ("B", "volumen", "down")
+    assert order("Chicos, más alto") == ("both", "volumen", "up")
+    assert order("baja el volumen") == (None, "volumen", "down")
+    assert order("no se te oye") == (None, "volumen", "up")
     assert order("Claude, cuéntame un chiste") == ("A", "chiste", "")
 
 
@@ -231,3 +236,28 @@ def test_voice_tick_runs_an_order_from_a_fresh_recording(tmp_path, monkeypatch):
     assert auto._voice_tick() is True
     assert calls[-1][0] == "dance"
     assert "baila" in auto.last_order
+
+
+def test_volume_order_and_wav_scaling(tmp_path, monkeypatch):
+    monkeypatch.setattr(duo_mod, "VOLUME_FILE", tmp_path / "vol.json")
+    auto, calls = make_autopilot(tmp_path, monkeypatch)
+    O = duo_mod.Order  # noqa: E741
+    assert duo_mod.get_volume("A") == 100
+    auto.run_order(O("A", "volumen", "up", "claude sube"), "A")
+    assert duo_mod.get_volume("A") == 120 and duo_mod.get_volume("B") == 100
+    auto.run_order(O("both", "volumen", "down", "chicos baja"), "B")
+    assert (duo_mod.get_volume("A"), duo_mod.get_volume("B")) == (100, 80)
+    duo_mod.set_volume("B", 999)
+    assert duo_mod.get_volume("B") == 200
+    src = tmp_path / "x.wav"
+    with wave.open(str(src), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        w.writeframes(b"".join(int(v).to_bytes(2, "little", signed=True) for v in (1000, -1000, 30000)))
+    out = duo_mod.scale_wav(src, 1.5)
+    with wave.open(str(out)) as w:
+        data = w.readframes(3)
+    vals = [int.from_bytes(data[i:i + 2], "little", signed=True) for i in (0, 2, 4)]
+    assert vals == [1500, -1500, 32767]
+    assert duo_mod.scale_wav(src, 1.0) == src

@@ -20,6 +20,7 @@ Settings in .env:
   STACKCHAN_VOICE_PAUSE_MIN="60"   minutes that "silencio" pauses the autopilot
   STACKCHAN_VOICE_LOOK_X_A="0"     yaw for "mírame" (where the person usually is)
   STACKCHAN_VOICE_LOOK_X_B="0"
+Volume ("sube/baja el volumen") is kept per robot in %TEMP%/stackchan_volumen.json.
 """
 
 from __future__ import annotations
@@ -74,6 +75,9 @@ COMMANDS = (
     ("despertar", ("despierta*", "despertad*", "despertaos", "volved", "activaos", "ya podeis hablar")),
     ("silencio", ("silencio", "callaos", "callate", "calla", "callad", "a dormir", "dormid", "duerme*",
                   "dejad de hablar", "basta", "para ya", "parad")),
+    ("volumen", ("volumen", "mas alto", "mas fuerte", "mas bajo", "mas flojo", "mas suave", "mas bajito",
+                 "habla alto", "habla bajo", "hablad alto", "hablad bajo", "bajito", "no se te oye",
+                 "no te oigo", "sube*", "baja el", "baja la", "bajad")),
     ("luz", ("luz", "luces", "led", "leds", "color", "colores")),
     ("hora", ("que hora", "hora es", "la hora")),
     ("temperatura", ("temperatura", "que calor", "que frio", "humedad", "grados", "cuanto calor",
@@ -142,6 +146,9 @@ def parse_command(text: str) -> tuple[str | None, str]:
     """(command, arg) for normalized text without the name."""
     for cmd, regex in _COMMAND_RE:
         if regex.search(text):
+            if cmd == "volumen":
+                down = re.search(r"\b(baj\w*|flojo|suave)\b", text)
+                return cmd, "down" if down else "up"
             if cmd == "luz":
                 if re.search(r"\b(apaga\w*|quita\w*|fuera)\b", text):
                     return cmd, "off"

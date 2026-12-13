@@ -25,6 +25,7 @@ Hard rule of this project: tilt (Y) is always clamped to 10-80 degrees.
 
 from __future__ import annotations
 
+import array
 import contextlib
 import faulthandler
 import json
@@ -369,8 +370,9 @@ class Duo:
 
     # ---- sounds generated on the PC (no audio files needed) ----------------
 
-    def tone_file(self, notes: list[tuple[float, float]], volume: float = 0.45) -> str:
+    def tone_file(self, notes: list[tuple[float, float]], volume: float = 0.45, gain: float = 1.0) -> str:
         """Write a short WAV made of (frequency Hz, seconds) notes; 0 Hz = silence."""
+        level = min(1.0, volume * gain)
         samples = bytearray()
         for freq, seconds in notes:
             count = int(PCM_SAMPLE_RATE * seconds)
@@ -380,7 +382,7 @@ class Duo:
                     value = 0.0
                 else:
                     env = min(1.0, i / fade, (count - i) / fade)
-                    value = math.sin(2 * math.pi * freq * i / PCM_SAMPLE_RATE) * volume * env
+                    value = math.sin(2 * math.pi * freq * i / PCM_SAMPLE_RATE) * level * env
                 samples += struct.pack("<h", int(value * 32767))
         name = f"duo_fx_{int(time.time() * 1000)}_{uuid.uuid4().hex[:8]}.wav"
         path = AUDIO_DIR / name
@@ -395,7 +397,7 @@ class Duo:
         if self.config.transport != "direct":
             return {"success": False, "error": "efectos de sonido solo en modo direct"}
         start_audio_server(self.config.audio_serve_port)
-        name = self.tone_file(notes)
+        name = self.tone_file(notes, gain=get_volume(robot) / 100.0)
         return self.client(robot).play(audio_url(self.config.mac_ip, self.config.audio_serve_port, name))
 
 
@@ -510,6 +512,15 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
     def say(robot: str, text: str, wav_path: Any = None) -> str:
         robot = duo.name(robot)
         duo.mark(f"hablar {robot}: {text[:30]}")
+        gain = get_volume(robot) / 100.0
+        if abs(gain - 1.0) >= 0.01:
+            if wav_path is None and prepare_wav is not None:
+                try:
+                    wav_path = prepare_wav(text, duo.voice[robot])
+                except Exception as exc:
+                    logger.warning("Duo volume: TTS not prepared, normal volume: %s", exc)
+                    wav_path = None
+            wav_path = scale_wav(wav_path, gain)
         if wav_path is not None:
             return say_on(duo.client(robot), text, duo.voice[robot], track_face=False, wav_path=wav_path)
         return say_on(duo.client(robot), text, duo.voice[robot], track_face=False)
@@ -1176,6 +1187,24 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
             return "💡 " + "; ".join(out)
         return safe(run)
 
+    @mcp.tool()
+    def stackchan_duo_volume(robot: str = "both", percent: int | None = None, change: int | None = None) -> str:
+        """Volumen de la voz y de los pitidos de cada robot (A = Claude, B = Claudia, o both).
+        percent: 20-200 (100 = normal). change: cambio relativo en puntos, p. ej. 20 o -20.
+        Sin valores solo muestra el volumen. Por voz: «Claude, sube el volumen» / «baja el volumen».
+        Más de 100 sube la señal en el PC y puede distorsionar un poco."""
+        def run() -> str:
+            out = []
+            for r in duo.targets(robot):
+                value = get_volume(r)
+                if percent is not None:
+                    value = set_volume(r, percent)
+                elif change is not None:
+                    value = set_volume(r, value + int(change))
+                out.append(f"{robot_label(r)}: {value} %")
+            return "🔊 " + ", ".join(out)
+        return safe(run)
+
     # ---- find each other by infrared -----------------------------------------
 
     @mcp.tool()
@@ -1517,6 +1546,71 @@ def dump_threads_for_hang() -> None:
 # Silence before the first line of a scene (12-dic: the first line after the
 # robot was quiet a while crackled, while the amplifier was just starting up).
 FIRST_LINE_LEAD_MS = int(os.environ.get("STACKCHAN_DUO_LEAD_MS", "400") or 0)
+
+
+# Voice volume per robot (person asked 13-dic). The firmware plays speech at a
+# fixed SPEAKER_VOLUME, so the PC scales the WAV it sends: 100 % = as before.
+# Shared by both stackchan servers and kept across restarts.
+VOLUME_FILE = Path(tempfile.gettempdir()) / "stackchan_volumen.json"
+VOLUME_MIN, VOLUME_MAX, VOLUME_STEP = 20, 200, 20
+
+
+def get_volume(robot: str) -> int:
+    try:
+        with open(VOLUME_FILE, encoding="utf-8") as f:
+            value = json.load(f).get(robot, 100)
+        return int(clamp(float(value), VOLUME_MIN, VOLUME_MAX))
+    except Exception:
+        return 100
+
+
+def set_volume(robot: str, percent: float) -> int:
+    value = int(clamp(round(float(percent)), VOLUME_MIN, VOLUME_MAX))
+    try:
+        with open(VOLUME_FILE, encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            data = {}
+    except Exception:
+        data = {}
+    data[robot] = value
+    tmp = VOLUME_FILE.with_name(f"{VOLUME_FILE.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(data), encoding="utf-8")
+    os.replace(tmp, VOLUME_FILE)
+    return value
+
+
+def scale_wav(path: Any, gain: float) -> Any:
+    """Copy of a 16-bit WAV with its samples multiplied by gain (clipped);
+    the original if gain is 1 or anything fails."""
+    if path is None or abs(gain - 1.0) < 0.01:
+        return path
+    try:
+        src = Path(path)
+        with wave.open(str(src), "rb") as w:
+            params = w.getparams()
+            frames = w.readframes(w.getnframes())
+        if params.sampwidth != 2:
+            return path
+        samples = array.array("h")
+        samples.frombytes(frames)
+        if sys.byteorder != "little":
+            samples.byteswap()
+        for i, v in enumerate(samples):
+            v = int(v * gain)
+            samples[i] = 32767 if v > 32767 else (-32768 if v < -32768 else v)
+        if sys.byteorder != "little":
+            samples.byteswap()
+        out = src.with_name(f"{src.stem}_vol{int(gain * 100)}.wav")
+        with wave.open(str(out), "wb") as w:
+            w.setnchannels(params.nchannels)
+            w.setsampwidth(2)
+            w.setframerate(params.framerate)
+            w.writeframes(samples.tobytes())
+        return out
+    except Exception as exc:
+        logger.warning("Could not change the volume of %s: %s", path, exc)
+        return path
 
 
 def pad_wav_start(path: Any, ms: int) -> Any:
@@ -2139,6 +2233,16 @@ class Autopilot:
             self.paused_until = 0.0
             self._speak(speaker, "¡Aquí estamos otra vez!", "contento")
             return "despertar"
+        if cmd == "volumen":
+            step = VOLUME_STEP if order.arg == "up" else -VOLUME_STEP
+            before = get_volume(speaker)
+            values = {r: set_volume(r, get_volume(r) + step) for r in robots}
+            if values[speaker] == before:
+                text = "Ya estoy al máximo." if step > 0 else "Más bajo ya no puedo."
+            else:
+                text = "¿Así está bien?" if step > 0 else "Vale, hablo más bajito. ¿Así?"
+            self._speak(speaker, text, "contento" if step > 0 else "tranquilo")
+            return "volumen " + ", ".join(f"{r} {v} %" for r, v in values.items())
         if cmd == "luz":
             colours = ["red", "green", "blue", "yellow", "orange", "purple", "pink", "cyan"]
             for r in robots:

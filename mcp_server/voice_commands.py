@@ -37,6 +37,20 @@ from .news import normalize
 
 logger = logging.getLogger(__name__)
 
+# What the robots heard and did, for the person to check (*.log is git-ignored).
+VOICE_LOG = Path(__file__).resolve().parent.parent / "voz.log"
+VOICE_LOG_MAX = 200_000
+
+
+def voice_log(message: str) -> None:
+    """One line in voz.log (never raises; starts over past VOICE_LOG_MAX bytes)."""
+    try:
+        mode = "w" if VOICE_LOG.exists() and VOICE_LOG.stat().st_size > VOICE_LOG_MAX else "a"
+        with open(VOICE_LOG, mode, encoding="utf-8") as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {message}\n")
+    except Exception:
+        pass
+
 # Whisper writes "Claude" in many ways in Spanish. Normalized text (no accents).
 NAME_PATTERNS = (
     ("B", r"claudia|claudi|clodia|glaudia|klaudia|cloudia"),
@@ -261,6 +275,8 @@ class VoiceListener:
         try:
             status = client.audio_status(timeout=self.probe_timeout)
         except Exception:
+            if self.offline_until[robot] == 0.0 or now - self.offline_until[robot] > 60:
+                voice_log(f"{robot}: no responde, lo intento dentro de 30 s")
             self.offline_until[robot] = now + 30.0  # off or unreachable: try later
             self.last_seen_empty[robot] = 0.0
             return None
@@ -276,6 +292,7 @@ class VoiceListener:
         except Exception:
             return None
         if playback.get("playing") or int(playback.get("audio_queue_depth") or 0) > 0:
+            voice_log(f"{robot}: grabación lista pero está sonando algo; la descarto luego")
             self.drop_next[robot] = True  # it may also hold that sound
             return None
         contaminated = self.drop_next[robot]
@@ -284,23 +301,29 @@ class VoiceListener:
             data = client.get_audio()  # reading it clears it on the robot
         except Exception as exc:
             logger.warning("Voice orders: could not read %s's recording: %s", robot, exc)
+            voice_log(f"{robot}: no pude descargar la grabación ({exc})")
             return None
         self.last_seen_empty[robot] = time.monotonic()
         if not data:
             return None
         if contaminated and source != "touch":
             logger.info("Voice orders: dropped %s's recording (robots were talking)", robot)
+            voice_log(f"{robot}: grabación descartada (los robots estaban hablando)")
             return None
         if not fresh:
             logger.info("Voice orders: dropped an old recording of %s", robot)
+            voice_log(f"{robot}: grabación descartada (antigua, de durante una escena)")
             return None
         seconds = wav_seconds(data)
         path = self.audio_dir / f"voz_{robot}_{int(time.time() * 1000)}.wav"
+        voice_log(f"{robot}: grabación nueva ({source}, {seconds:.1f} s), transcribiendo...")
+        t0 = time.monotonic()
         try:
             path.write_bytes(data)
             text = self.transcribe(path) or ""
         except Exception as exc:
             logger.warning("Voice orders: transcription failed: %s", exc)
+            voice_log(f"{robot}: Whisper falló: {exc}")
             return None
         finally:
             try:
@@ -308,6 +331,7 @@ class VoiceListener:
             except OSError:
                 pass
         logger.info("Voice orders: %s heard (%s, %.1f s): %s", robot, source, seconds, text)
+        voice_log(f"{robot}: oído en {time.monotonic() - t0:.1f} s: «{text}»")
         return Heard(robot=robot, source=source, text=text)
 
     def call_back(self, robot: str, seconds: float = 12.0) -> None:

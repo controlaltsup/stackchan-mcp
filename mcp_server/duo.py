@@ -56,7 +56,7 @@ from .listening import capture_ready_recording
 from .news import DEFAULT_NEWS_RSS, fetch_random_headline, parse_answer
 from .stackchan_client import StackchanClient
 from .stackchan_config import PCM_SAMPLE_RATE, VALID_FACES, StackchanConfig
-from .voice_commands import Order, VoiceListener, find_name, time_in_words
+from .voice_commands import Order, VoiceListener, find_name, time_in_words, voice_log
 from .voice_inbox import append_event
 
 logger = logging.getLogger(__name__)
@@ -1747,6 +1747,7 @@ class Autopilot:
                 probe_timeout=min(3.0, config.http_probe_timeout),
             )
         self.joke_bag: list[int] = []
+        self.voice_announced = False
 
     @staticmethod
     def _parse_quiet(value: str) -> tuple[int, int] | None:
@@ -2047,6 +2048,9 @@ class Autopilot:
         voice = self.voice
         if voice is None:
             return False
+        if not self.voice_announced:
+            self.voice_announced = True
+            voice_log(f"escucha de órdenes activa (servidor pid {os.getpid()})")
         if self.in_quiet_hours() or person_busy() or self.duo.lock.locked():
             voice.pause()  # quiet hours, or the person is using the robots
             return False
@@ -2059,6 +2063,7 @@ class Autopilot:
             return False
         order = voice.order_for(heard)
         if order is None:
+            voice_log(f"{heard.robot}: no es una orden (sin nombre ni toque en la cabeza)")
             if heard.text.strip():  # not for us: keep it for stackchan_voice_inbox
                 try:
                     append_event({"timestamp": time.strftime("%Y-%m-%dT%H:%M:%S"), "text": heard.text,
@@ -2077,6 +2082,7 @@ class Autopilot:
             voice.pause()  # the robots just talked: start listening afresh
         self.last_order = f"{time.strftime('%H:%M')} {robot_label(heard.robot)} oyó «{heard.text}» → {done}"
         logger.info("Voice order: %s", self.last_order)
+        voice_log(f"orden: {self.last_order}")
         return True
 
     def _speak(self, robot: str, text: str, mood: str = "") -> None:

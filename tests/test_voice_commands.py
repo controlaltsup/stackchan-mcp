@@ -29,6 +29,7 @@ def test_names_and_commands():
     assert order("¡Claudia!") == ("B", None, "")
     assert order("¡Ay! ¡Club! ¡Payla!") == ("A", "baila", "")
     assert order("Claudia, vaila") == ("B", "baila", "")
+    assert order("¡Bordes! ¡Close! ¡Baila!") == ("A", "baila", "")
     assert order("Claude, cuéntame un chiste") == ("A", "chiste", "")
 
 

@@ -54,7 +54,7 @@ def voice_log(message: str) -> None:
 # Whisper writes "Claude" in many ways in Spanish. Normalized text (no accents).
 NAME_PATTERNS = (
     ("B", r"claudia|claudi|clodia|glaudia|klaudia|cloudia"),
-    ("A", r"claude|claud|clod|clode|cloud|claudio|clau|klaud|glod|clow|clot|club|clob|glob"),
+    ("A", r"claude|claud|clod|clode|cloud|claudio|clau|klaud|glod|clow|clot|club|clob|glob|close|clos|clous|clauss"),
     ("both", r"chicos|chicas|robots|robotitos|los dos|ambos|stack ?chan|stackchans?|stakchan"),
 )
 _NAME_RE = [(robot, re.compile(rf"\b(?:{pattern})\b")) for robot, pattern in NAME_PATTERNS]

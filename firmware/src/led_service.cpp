@@ -4,6 +4,26 @@
 
 static constexpr int LED_COUNT = 12;
 
+// Overall LED brightness, in percent of the requested colour. Changed at run
+// time with POST /brightness (brightness_service, saved in NVS). Only the
+// output is scaled: /led and /status.json still report the asked colour.
+#ifndef STACKCHAN_LED_BRIGHTNESS_PCT
+#define STACKCHAN_LED_BRIGHTNESS_PCT 100
+#endif
+static uint8_t s_ledPct = STACKCHAN_LED_BRIGHTNESS_PCT;
+
+static uint8_t dimmed(uint8_t v) {
+    return (uint8_t)((uint16_t)v * s_ledPct / 100);
+}
+
+static void showAll(uint8_t r, uint8_t g, uint8_t b) {
+    M5StackChan.showRgbColor(dimmed(r), dimmed(g), dimmed(b));
+}
+
+static void setOne(int index, uint8_t r, uint8_t g, uint8_t b) {
+    M5StackChan.setRgbColor(static_cast<uint8_t>(index), dimmed(r), dimmed(g), dimmed(b));
+}
+
 // Colours last set through setLedColor() (/led, voice commands): the pet
 // glow fades back to these.
 static uint8_t s_base[LED_COUNT][3] = {};
@@ -38,13 +58,13 @@ bool setLedColor(int index, uint8_t r, uint8_t g, uint8_t b, const char** error)
             c[2] = b;
         }
         s_baseUniform = true;
-        M5StackChan.showRgbColor(r, g, b);
+        showAll(r, g, b);
     } else {
         s_base[index][0] = r;
         s_base[index][1] = g;
         s_base[index][2] = b;
         s_baseUniform = false;
-        M5StackChan.setRgbColor(static_cast<uint8_t>(index), r, g, b);
+        setOne(index, r, g, b);
         M5StackChan.refreshRgb();
     }
     return true;
@@ -67,7 +87,7 @@ uint32_t startLedFlash(uint8_t r, uint8_t g, uint8_t b, uint32_t holdMs, uint32_
     s_fxActive = true;
     s_fxStartMs = now;
     s_fxLastStepMs = now;
-    if (!sameShowing) M5StackChan.showRgbColor(r, g, b);
+    if (!sameShowing) showAll(r, g, b);
     if (++s_fxId == 0) s_fxId = 1;
     return s_fxId;
 }
@@ -116,14 +136,31 @@ void updateLedEffect() {
     const uint32_t n = s_fxFadeMs;
     const uint32_t k = elapsed - s_fxHoldMs >= n ? n : elapsed - s_fxHoldMs;
     if (s_baseUniform) {
-        M5StackChan.showRgbColor(mix(s_fx[0], s_base[0][0], k, n), mix(s_fx[1], s_base[0][1], k, n),
+        showAll(mix(s_fx[0], s_base[0][0], k, n), mix(s_fx[1], s_base[0][1], k, n),
                                  mix(s_fx[2], s_base[0][2], k, n));
     } else {
         for (int i = 0; i < LED_COUNT; ++i) {
-            M5StackChan.setRgbColor(i, mix(s_fx[0], s_base[i][0], k, n), mix(s_fx[1], s_base[i][1], k, n),
+            setOne(i, mix(s_fx[0], s_base[i][0], k, n), mix(s_fx[1], s_base[i][1], k, n),
                                     mix(s_fx[2], s_base[i][2], k, n));
         }
         M5StackChan.refreshRgb();
     }
     if (k >= n) s_fxActive = false;  // back on the base colours
+}
+
+uint8_t getLedBrightnessPct() { return s_ledPct; }
+
+void setLedBrightnessPct(uint8_t pct) {
+    if (pct > 100) pct = 100;
+    s_ledPct = pct;
+    // Show the base colours again at the new level (a running glow picks it
+    // up on its next fade step). The camera owns the bus during a session:
+    // then the new level shows on the next LED write.
+    if (isCameraSessionActive() || s_fxActive) return;
+    if (s_baseUniform) {
+        showAll(s_base[0][0], s_base[0][1], s_base[0][2]);
+    } else {
+        for (int i = 0; i < LED_COUNT; ++i) setOne(i, s_base[i][0], s_base[i][1], s_base[i][2]);
+        M5StackChan.refreshRgb();
+    }
 }

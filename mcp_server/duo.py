@@ -1133,6 +1133,45 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
         return safe(run)
 
 
+    @mcp.tool()
+    def stackchan_duo_brightness(robot: str = "both", display: int | None = None,
+                                 led_pct: int | None = None, change_pct: int | None = None) -> str:
+        """Brillo de la pantalla y de los LEDs (robot A, B o both). Se guarda en el robot
+        y se mantiene al reiniciar. display: 0-255 (pantalla); led_pct: 0-100 (LEDs).
+        change_pct: cambio relativo de los dos a la vez, p. ej. -10 = un 10 % menos.
+        Sin valores solo muestra el brillo actual. Necesita el firmware "Claude" con /brightness."""
+        def run() -> str:
+            def one(r: str) -> str:
+                client = duo.client(r)
+                url = f"{client.base_url}/brightness"
+                timeout = duo.config.http_command_timeout
+                cur = client.request("get", url, timeout=timeout).json()
+                if not cur.get("success"):
+                    return f"{robot_label(r)}: ❌ {cur}"
+                body: dict[str, int] = {}
+                if change_pct is not None:
+                    k = (100 + max(-100, min(100, int(change_pct)))) / 100
+                    body["display"] = max(0, min(255, round(int(cur["display"]) * k)))
+                    body["led_pct"] = max(0, min(100, round(int(cur["led_pct"]) * k)))
+                if display is not None:
+                    body["display"] = max(0, min(255, int(display)))
+                if led_pct is not None:
+                    body["led_pct"] = max(0, min(100, int(led_pct)))
+                if body:
+                    duo.mark(f"brillo {r}")
+                    cur = client.request("post", url, json_body=body, timeout=timeout).json()
+                    if not cur.get("success"):
+                        return f"{robot_label(r)}: ❌ {cur}"
+                return f"{robot_label(r)}: pantalla {cur['display']}/255, LEDs {cur['led_pct']} %"
+            out = []
+            for r in duo.targets(robot):
+                try:
+                    out.append(one(r))
+                except Exception as exc:
+                    out.append(f"{robot_label(r)}: ❌ {exc} (¿firmware sin /brightness?)")
+            return "💡 " + "; ".join(out)
+        return safe(run)
+
     # ---- find each other by infrared -----------------------------------------
 
     @mcp.tool()

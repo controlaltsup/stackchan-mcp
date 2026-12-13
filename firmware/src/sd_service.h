@@ -21,6 +21,10 @@ bool sdWriteFile2(const String& path, const uint8_t* a, size_t aLen, const uint8
 // the face keeps drawing. nullptr on error.
 uint8_t* sdReadFile(const String& path, size_t* outLen, size_t maxLen);
 bool sdExists(const String& path);
+// Keeps the last real photo on the card as /fotos/ultima.jpg (overwritten
+// each time). Written to /fotos/ultima.tmp first, so a failed write leaves
+// the previous photo intact. False without a card or with the bus busy.
+bool sdSaveLastPhoto(const uint8_t* jpg, size_t len);
 
 // Short screen summary of the card: folders with their file counts first,
 // then root .mp3/.wav/.jpg files, then free/total space. Lines are cut to

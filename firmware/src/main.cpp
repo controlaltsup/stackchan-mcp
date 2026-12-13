@@ -31,6 +31,7 @@
 #include "booth_mode.h"
 #include "music_player.h"
 #include "ir_service.h"
+#include "brightness_service.h"
 
 // IR beacon search (robots finding each other). Off by default since 12-dic:
 // the person does not want the robots to search any more, and the always-on
@@ -50,6 +51,7 @@ void setup() {
 
     M5StackChan.begin();
     M5.Display.setBrightness(DISPLAY_BRIGHTNESS);
+    initBrightness();  // saved /brightness values (if any) override the default
 
     // ── BtnA チェック：開機時に押したまま → 強制配网模式 ──────────────────
     // M5.update() を一度呼んでボタン状態を読み取る

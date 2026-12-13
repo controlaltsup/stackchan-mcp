@@ -160,6 +160,39 @@ bool sdWriteFile(const String& path, const uint8_t* data, size_t len) {
     return sdWriteFile2(path, data, len, nullptr, 0);
 }
 
+bool sdSaveLastPhoto(const uint8_t* jpg, size_t len) {
+    static const char* DIR = "/fotos";
+    static const char* TMP = "/fotos/ultima.tmp";
+    static const char* LAST = "/fotos/ultima.jpg";
+    if (!jpg || len == 0 || !sdAvailable()) return false;
+    BusLock lock;
+    if (!lock.ok) return false;
+    if (!SD.exists(DIR) && !SD.mkdir(DIR)) {
+        checkLostLocked();
+        return false;
+    }
+    File f = SD.open(TMP, FILE_WRITE);  // "w": truncates an old .tmp
+    if (!f) {
+        checkLostLocked();
+        return false;
+    }
+    const bool written = f.write(jpg, len) == len;
+    f.close();
+    s_spaceValid = false;  // free space changed
+    if (!written) {
+        SD.remove(TMP);
+        checkLostLocked();
+        return false;
+    }
+    // FAT cannot rename over an existing file.
+    if (SD.exists(LAST)) SD.remove(LAST);
+    if (!SD.rename(TMP, LAST)) {
+        checkLostLocked();
+        return false;
+    }
+    return true;
+}
+
 uint8_t* sdReadFile(const String& path, size_t* outLen, size_t maxLen) {
     static constexpr size_t CHUNK = 32 * 1024;
     *outLen = 0;

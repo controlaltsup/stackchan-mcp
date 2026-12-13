@@ -17,6 +17,7 @@
 #include "env_history.h"
 #include "dht_service.h"
 #include "led_service.h"
+#include "brightness_service.h"
 #include "idle_face.h"
 #include "unit_service.h"
 #include "sound_fx.h"
@@ -749,15 +750,18 @@ static void handleSnapshot() {
     }
 
     server.send_P(200, "image/jpeg", (const char*)jpgBuf, jpgLen);
-    free(jpgBuf);
     Serial.printf("[HTTP] GET /snapshot -> %u bytes JPEG\n", (unsigned)jpgLen);
 
     // Shutter sound only for real photos: after the JPEG is sent, and never for
     // the warm-up frame (preview=0) or silent CV bursts (session=1), so the
     // click playback cannot block the next capture.
     if (preview && !sessionRequired) {
+        // Same rule for the SD copy: only real photos replace /fotos/ultima.jpg.
+        const bool saved = sdSaveLastPhoto(jpgBuf, jpgLen);
+        Serial.printf("[SD] /fotos/ultima.jpg %s\n", saved ? "saved" : "not saved");
         playCameraClick();
     }
+    free(jpgBuf);
 }
 
 // GET /status/last-photo.jpg: the last JPEG the camera took (404 if none).
@@ -926,6 +930,49 @@ static void handleIrBeacon() {
 
 static void handleIrStatus() {
     server.send(200, "application/json", irStatusJson());
+}
+
+// GET /brightness -> {"display":0-255,"led_pct":0-100}
+// POST /brightness {"display":0-255} and/or {"led_pct":0-100}: applied now
+// and saved in NVS (kept after a reboot).
+static void sendBrightness() {
+    String body = "{\"success\":true,\"display\":";
+    body += getDisplayBrightness();
+    body += ",\"led_pct\":";
+    body += getLedBrightnessPct();
+    body += "}";
+    server.send(200, "application/json", body);
+}
+
+static void handleBrightness() {
+    if (!server.hasArg("plain")) {
+        sendBrightness();
+        return;
+    }
+    JsonDocument doc;
+    if (deserializeJson(doc, server.arg("plain")) != DeserializationError::Ok) {
+        server.send(400, "application/json", "{\"success\":false,\"error\":\"json parse error\"}");
+        return;
+    }
+    const bool hasDisplay = doc["display"].is<int>();
+    const bool hasLed = doc["led_pct"].is<int>();
+    if (!hasDisplay && !hasLed) {
+        server.send(400, "application/json",
+                    "{\"success\":false,\"error\":\"give display (0-255) and/or led_pct (0-100)\"}");
+        return;
+    }
+    const int display = hasDisplay ? doc["display"].as<int>() : 0;
+    const int led = hasLed ? doc["led_pct"].as<int>() : 0;
+    if ((hasDisplay && (display < 0 || display > 255)) || (hasLed && (led < 0 || led > 100))) {
+        server.send(400, "application/json",
+                    "{\"success\":false,\"error\":\"display must be 0-255, led_pct 0-100\"}");
+        return;
+    }
+    if (hasDisplay) setDisplayBrightness((uint8_t)display);
+    if (hasLed) setLedBrightness((uint8_t)led);
+    Serial.printf("[HTTP] POST /brightness -> display=%u led=%u%%\n",
+                  getDisplayBrightness(), getLedBrightnessPct());
+    sendBrightness();
 }
 
 #if STACKCHAN_SR_ENABLED
@@ -1357,6 +1404,8 @@ void initHttpServer() {
     httpServer.on("/env/debug",    HTTP_GET,  handleEnvDebug);
     httpServer.on("/env/history",  HTTP_GET,  handleEnvHistory);
     httpServer.on("/led",          HTTP_POST, handleLed);
+    httpServer.on("/brightness",   HTTP_GET,  handleBrightness);
+    httpServer.on("/brightness",   HTTP_POST, handleBrightness);
     httpServer.on("/ir/beacon",    HTTP_POST, handleIrBeacon);
     httpServer.on("/ir/status",    HTTP_GET,  handleIrStatus);
     httpServer.on("/units/events", HTTP_GET,  handleUnitEvents);
@@ -1404,6 +1453,8 @@ void executeFirmwareCommand(FirmwareCommand& command) {
         {"POST", "/booth", handleBoothSet},
         {"POST", "/face", handleFace},
         {"POST", "/led", handleLed},
+        {"GET", "/brightness", handleBrightness},
+        {"POST", "/brightness", handleBrightness},
         {"POST", "/ir/beacon", handleIrBeacon},
         {"GET", "/ir/status", handleIrStatus},
         {"GET", "/units/events", handleUnitEvents},

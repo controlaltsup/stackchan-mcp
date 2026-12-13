@@ -24,5 +24,8 @@ void endLedFlash(uint32_t id = 0);
 void updateLedEffect();
 // Status page: base colour (LED 0 when not uniform) and the running glow.
 void getLedState(uint8_t rgb[3], bool& uniform, bool& effectActive, uint8_t effectRgb[3]);
+// Overall LED brightness in percent (0-100) of every colour shown.
+uint8_t getLedBrightnessPct();
+void setLedBrightnessPct(uint8_t pct);
 
 #endif

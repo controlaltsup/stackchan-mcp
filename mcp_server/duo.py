@@ -51,7 +51,7 @@ from .activity import (autopilot_context, is_autopilot_thread, note_activity, pe
                        seconds_idle, tool_in_use)
 from .audio_server import AUDIO_DIR, audio_url, start_audio_server
 from .listening import capture_ready_recording
-from .news import DEFAULT_NEWS_RSS, fetch_headline, parse_answer
+from .news import DEFAULT_NEWS_RSS, fetch_random_headline, parse_answer
 from .stackchan_client import StackchanClient
 from .stackchan_config import PCM_SAMPLE_RATE, VALID_FACES, StackchanConfig
 
@@ -1946,24 +1946,21 @@ class Autopilot:
         self.last_titular = time.monotonic()
         say = self.tools["say"]
         self.duo.move(robot, 0, 35)
-        say(robot=robot, text="¿Quieres que te cuente un titular de hoy? Dime: sí, por favor. O: no, gracias.", mood="happy", wait=True)
+        say(robot=robot, text="¿Quieres que te cuente un titular de hoy? Dime: sí, sí. O: no, no.", mood="happy", wait=True)
         transcript = self.wait_answer(robot)
         answer = parse_answer(transcript)
         if answer != "yes":
             say(robot=robot, text="Vale, otro rato.", mood="calm", wait=True)
             return f"titular ({robot}): respuesta «{transcript}» → no"
-        today = time.strftime("%Y-%m-%d")
-        seen = self.told_titles.setdefault(today, set())
-        for day in [d for d in self.told_titles if d != today]:
-            del self.told_titles[day]
         try:
-            title = fetch_headline(os.environ.get("STACKCHAN_NEWS_RSS", "").strip() or DEFAULT_NEWS_RSS, seen)
+            # Random story among the top ones, never one told in the last 3 days
+            # (shared file in %TEMP%, survives restarts; person asked 13-dic).
+            title = fetch_random_headline(os.environ.get("STACKCHAN_NEWS_RSS", "").strip() or DEFAULT_NEWS_RSS)
         except Exception as exc:
             logger.warning("Duo titular: could not read news: %s", exc)
             title = None
         if not title:
             say(robot=robot, text="Uy, hoy no consigo leer las noticias.", mood="sad", wait=True)
             return f"titular ({robot}): sí, pero sin noticias"
-        seen.add(title)
         say(robot=robot, text=f"Ahí va: {title.rstrip(' .')}.", mood="tranquilo", wait=True)
         return f"titular ({robot}): «{title}»"

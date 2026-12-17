@@ -20,6 +20,7 @@
 #include "unit_service.h"
 #include "fw_version.h"
 #include "music_player.h"
+#include "time_service.h"
 #if STACKCHAN_SR_ENABLED
 #include "sr_service.h"
 #endif
@@ -115,7 +116,10 @@ void buildStatusJson(JsonDocument& doc) {
     JsonObject face = doc["face"].to<JsonObject>();
     face["name"] = getCurrentFaceName();
     const char* face_name = getCurrentFaceName();
-    face["state"] = isDeepSleep() ? "deep sleep" : (strcmp(face_name, "sleepy") == 0 ? "sleepy" : "awake");
+    face["state"] = isSleepMode() ? "sleep mode" :
+                    (isDeepSleep() ? "deep sleep" : (strcmp(face_name, "sleepy") == 0 ? "sleepy" : "awake"));
+    face["local_hour"] = localHour();   // -1 until NTP answers
+    face["quiet_hours"] = isQuietHours();
     face["s_since_activity"] = msSinceActivity() / 1000;
     face["overlay"] = isFaceOverlayActive();
 
@@ -162,6 +166,8 @@ void buildStatusJson(JsonDocument& doc) {
     hexColor(hex, rgb);
     led["color"] = hex;
     led["uniform"] = uniform;
+    led["on"] = isLedOutputOn();         // false: dark (idle or sleep), colour kept
+    led["battery_low"] = isBatteryLow();
     if (fxActive) {
         hexColor(hex, fx);
         led["effect"] = hex;
@@ -283,7 +289,7 @@ button{background:var(--acc);color:#fff;border:0;border-radius:8px;padding:7px 1
 code{font-size:12px}small{color:var(--mute)}
 section.new{animation:hl 1.8s ease-out}@keyframes hl{from{box-shadow:0 0 0 3px var(--acc)}to{box-shadow:0 0 0 0 transparent}}
 </style></head><body>
-<header><h1>Stack-chan</h1><span id="st">loading…</span><button id="rs">Rescan Grove</button></header>
+<header><h1>Stack-chan</h1><span id="st">loading…</span><span><a href="/ayuda" style="margin-right:10px;color:var(--acc)">Guía</a><button id="rs">Rescan Grove</button></span></header>
 <main id="m"></main>
 <script>
 const $=s=>document.querySelector(s);

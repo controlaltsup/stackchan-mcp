@@ -270,9 +270,19 @@ class Duo:
             return known
         client = self.client(robot)
         try:
-            servo = client.request("get", f"{client.base_url}/status.json",
-                                   timeout=self.config.http_status_timeout).json()["servo"]
-            known = (float(servo["yaw_deg"]), float(servo["pitch_deg"]))
+            # Live servo reading (0.1 degree units). /status.json only refreshes
+            # its servo cache while it is being polled, so it can be stale.
+            servo = client.request("get", f"{client.base_url}/servo/status",
+                                   timeout=self.config.http_status_timeout).json()
+            yaw = servo["yaw"]
+            pitch = servo["pitch"]
+            if not (yaw.get("ok") and pitch.get("ok")):
+                return None
+            yaw_raw, pitch_raw = int(yaw["position"]), int(pitch["position"])
+            # A failed UART read gives -1 -> -1280 / 0 or 900: not trusted.
+            if not (-1280 < yaw_raw < 1280 and 0 <= pitch_raw < 900):
+                return None
+            known = (yaw_raw / 10.0, pitch_raw / 10.0)
         except Exception:
             return None
         self.pos[robot] = known
@@ -330,12 +340,14 @@ class Duo:
         self.mark(f"cara {robot} {face}")
         return self.client(robot).set_face(face)
 
-    def gesture(self, robot: str, gesture: str) -> dict:
+    def gesture(self, robot: str, gesture: str, limited: bool = False) -> dict:
+        """limited=True (dialogues, autopilot): the firmware skips it if the
+        robot made any gesture less than 20 s ago ("cabeza tranquila")."""
         if gesture not in {"nod", "shake", "home"}:
             raise ValueError("gesto debe ser nod, shake o home")
         if gesture == "home":  # firmware home (0, 10) could be a big fast turn: glide there
             return self.glide(robot, 0, Y_MIN)
-        return self.client(robot).gesture(gesture)
+        return self.client(robot).gesture(gesture, limited=limited)
 
     def look_at_each_other(self, speed: int = 60) -> dict[str, Any]:
         return self.both({
@@ -582,7 +594,7 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
         duo.face(robot, face)
         duo.led(robot, parse_colour(colour))
         if gesture:
-            duo.gesture(robot, gesture)
+            duo.gesture(robot, gesture, limited=True)
         return key
 
     @mcp.tool()
@@ -687,7 +699,7 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
                     if ok:
                         duo.wait_playback_end(robot, len(text))
                     if gesture in {"nod", "shake"}:
-                        duo.gesture(robot, gesture)
+                        duo.gesture(robot, gesture, limited=True)
                     log.append(f"{robot}: {text}" + ("" if ok else f"  [{result}]")
                                + (f"  [{face_err}]" if face_err else ""))
                     time.sleep(clamp(pause_ms, 0, 3000) / 1000)
@@ -756,17 +768,19 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
         return safe(run)
 
     @mcp.tool()
-    def stackchan_duo_gesture(gesture: str = "nod", robots: str = "both", delay_ms: int = 0) -> str:
+    def stackchan_duo_gesture(gesture: str = "nod", robots: str = "both", delay_ms: int = 0,
+                              limited: bool = False) -> str:
         """Gesto sincronizado: nod (sí), shake (no) o home. robots: both, A (Claude) o B (Claudia).
-        delay_ms > 0 hace que B empiece después de A (efecto eco)."""
+        delay_ms > 0 hace que B empiece después de A (efecto eco).
+        limited=True: el robot se lo salta si hizo un gesto hace menos de 20 s."""
         def run() -> str:
             targets = duo.targets(robots)
             if delay_ms <= 0 or len(targets) == 1:
-                res = duo.both({r: (lambda r=r: duo.gesture(r, gesture)) for r in targets})
+                res = duo.both({r: (lambda r=r: duo.gesture(r, gesture, limited)) for r in targets})
             else:
-                res = {"A": duo.gesture("A", gesture)}
+                res = {"A": duo.gesture("A", gesture, limited)}
                 time.sleep(clamp(delay_ms, 0, 5000) / 1000)
-                res["B"] = duo.gesture("B", gesture)
+                res["B"] = duo.gesture("B", gesture, limited)
             return f"🤖 {gesture}: " + ", ".join(f"{r}={'ok' if v.get('success') else v}" for r, v in res.items())
         return safe(run)
 
@@ -1185,6 +1199,29 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
                 except Exception as exc:
                     out.append(f"{robot_label(r)}: ❌ {exc} (¿firmware sin /brightness?)")
             return "💡 " + "; ".join(out)
+        return safe(run)
+
+    @mcp.tool()
+    def stackchan_duo_sleep(robot: str = "both", sleep: bool = True) -> str:
+        """Dormir o despertar los robots (A = Claude, B = Claudia, o both).
+        sleep=True: pantalla y LEDs apagados y la cabeza va a casa despacio, sin moverse.
+        sleep=False: vuelven el brillo, los LEDs y la cara de antes. Tocarle la cabeza o
+        cualquier orden (hablar, mover, cara, LED) también lo despierta.
+        Necesita el firmware "Claude" con /sleep."""
+        def run() -> str:
+            out = []
+            for r in duo.targets(robot):
+                try:
+                    duo.mark(f"{'dormir' if sleep else 'despertar'} {r}")
+                    res = duo.client(r).set_sleep(sleep)
+                    duo.pos[r] = None  # the firmware moves the head home by itself
+                    if not res.get("success"):
+                        out.append(f"{robot_label(r)}: ❌ {res}")
+                    else:
+                        out.append(f"{robot_label(r)}: {'dormido' if res.get('sleep') else 'despierto'}")
+                except Exception as exc:
+                    out.append(f"{robot_label(r)}: ❌ {exc} (¿firmware sin /sleep?)")
+            return ("😴 " if sleep else "🌞 ") + "; ".join(out)
         return safe(run)
 
     @mcp.tool()
@@ -1934,6 +1971,11 @@ class Autopilot:
     def robots_busy(self) -> bool:
         for robot in ("A", "B"):
             status = self.duo.client(robot).playback_status(timeout=self.duo.config.http_probe_timeout)
+            if status.get("sleep_mode"):
+                # Asleep (stackchan_duo_sleep): no scenes until it wakes. The
+                # firmware glided the head home, so forget the cached pose.
+                self.duo.pos[robot] = None
+                return True
             mic = str(status.get("mic_state", "")).lower()
             if (status.get("playing") or int(status.get("audio_queue_depth") or 0) > 0
                     or "record" in mic or "listen" in mic or "captur" in mic):
@@ -2057,7 +2099,7 @@ class Autopilot:
             return f"mirada {mode}"
         if kind == "gesture":
             gesture = random.choice(["nod", "shake"])
-            tools["gesture"](gesture=gesture, delay_ms=random.choice([0, 600]))
+            tools["gesture"](gesture=gesture, delay_ms=random.choice([0, 600]), limited=True)
             return f"gesto {gesture}"
         faces = ["happy", "smug", "shy", "thinking", "calm"]
         colours = ["cyan", "pink", "yellow", "purple", "green", "orange"]

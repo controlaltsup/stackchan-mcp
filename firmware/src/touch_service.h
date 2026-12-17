@@ -29,3 +29,7 @@ void suspendTouchService();
 bool resumeTouchService();
 
 TouchRuntimeStatus getTouchRuntimeStatus();
+
+// True while the head is touched or within windowMs after (stroking moves the
+// head a little, which the IMU must not read as a lift or tilt).
+bool touchContactRecently(uint32_t windowMs);

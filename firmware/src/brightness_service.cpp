@@ -3,6 +3,7 @@
 #include <Preferences.h>
 #include "config_loader.h"
 #include "led_service.h"
+#include "idle_face.h"
 
 static constexpr const char* NVS_NS = "brightness";
 static uint8_t s_display = DISPLAY_BRIGHTNESS;
@@ -34,7 +35,7 @@ uint8_t getDisplayBrightness() { return s_display; }
 
 void setDisplayBrightness(uint8_t value) {
     s_display = value;
-    M5.Display.setBrightness(value);
+    refreshBacklight();  // asleep: stays dark; camera session: applied after it
     save("display", value);
 }
 

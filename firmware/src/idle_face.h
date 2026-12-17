@@ -22,9 +22,20 @@
 // Call from HTTP handlers. busyMs > 0 shows "thinking" for at least that long.
 void noteActivity(uint32_t busyMs = 0);
 // Deep sleep (after STACKCHAN_DEEP_SLEEP_MS without commands): head centred,
-// no idle moves. Only a face change from voice (mic), touch, playback or a
-// host command wakes it; gestures, cards and shakes do not.
+// no idle moves. A face change from voice (mic), touch, playback or a host
+// command wakes it, and since 17-dic also lifting, tilting or shaking the
+// robot (motion_service); gestures and cards do not.
 bool isDeepSleep();
+// Sleep mode (POST /sleep, stackchan_sleep): screen and LEDs off, head glides
+// home, no idle moves or motion reactions. A touch on the head, an action
+// command (speak, move, face, LED, gesture, music) or POST /sleep wake ends it
+// and brings back the brightness, LEDs and face it had before.
+bool isSleepMode();
+void enterSleepMode();
+void exitSleepMode(const char* reason);
+// Apply the backlight level (0 while asleep, else the saved brightness); waits
+// for the end of a camera session, which owns the internal I2C bus.
+void refreshBacklight();
 // For the status page: time since the last noteActivity().
 uint32_t msSinceActivity();
 // Call from loop().

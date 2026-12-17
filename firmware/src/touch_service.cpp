@@ -34,6 +34,12 @@ uint32_t pettingFaceRevision = 0;
 uint32_t lastResumeAttemptMs = 0;
 uint32_t lastSwipeMs = 0;
 WhaleFace faceBeforePetting = WHALE_CALM;
+// Zones (17-dic): which pad (0 front, 1 middle, 2 back) was pressed hardest
+// during the current contact, kept for the tap that is decided ~0.5 s later.
+uint16_t contactIntensity[3] = {0, 0, 0};
+bool contactActive = false;
+int8_t lastClickZone = -1;
+uint32_t lastContactMs = 0;  // last frame with any pad touched
 
 void clearIntensities() {
     for (uint8_t& intensity : status.intensities) {
@@ -54,7 +60,8 @@ bool audioIsBusy() {
     return isPlaybackActive() || isPcmStreamActive() || micBusy;
 }
 
-void startPetting(uint32_t nowMs, bool notifyHost = true, bool shakeHead = true) {
+void startPetting(uint32_t nowMs, bool notifyHost = true, bool shakeHead = true,
+                  WhaleFace face = WHALE_HAPPY) {
     if (notifyHost) ++status.petCount;
     noteActivity();  // petting wakes the robot and resets the idle timer
     startLedPetEffect();  // pink glow, also while audio is busy
@@ -78,14 +85,14 @@ void startPetting(uint32_t nowMs, bool notifyHost = true, bool shakeHead = true)
     }
 
     // The compiled WHALE_HAPPY asset is koke_cheering.gif.
-    setWhaleFace(WHALE_HAPPY);
+    setWhaleFace(face);
     pettingFaceRevision = getFaceCommandRevision();
     pettingOwnsFace = true;
     pettingStartedMs = nowMs;
     status.pettingActive = true;
 
     if (shakeHead && isServoReady()) {
-        servoShake();
+        servoShake(true);  // limited: at most one gesture every 20 s
     }
     Serial.println("[TOUCH] Petting gesture detected");
 }
@@ -144,8 +151,24 @@ void updateTouchService() {
     }
 
     const auto& intensities = M5StackChan.TouchSensor.getIntensities();
+    bool anyTouched = false;
     for (size_t i = 0; i < 3; ++i) {
         status.intensities[i] = intensities[i];
+        if (intensities[i] > 0) anyTouched = true;
+    }
+    if (anyTouched) {
+        lastContactMs = nowMs;
+        if (!contactActive) {
+            contactActive = true;
+            for (auto& v : contactIntensity) v = 0;
+            // Any touch ends sleep mode (the touch itself still counts).
+            if (isSleepMode()) exitSleepMode("touch");
+        }
+        for (size_t i = 0; i < 3; ++i) {
+            if (contactIntensity[i] < 60000) contactIntensity[i] += intensities[i];
+        }
+    } else {
+        contactActive = false;
     }
 
     const TouchTrajectoryResult trajectory = trajectoryDetector.update(status.intensities);
@@ -153,13 +176,18 @@ void updateTouchService() {
         handleSwipe(trajectory.direction, nowMs);
         return;
     }
-    if (M5StackChan.TouchSensor.wasClicked() && !trajectory.suppressClick &&
-        nowMs - lastSwipeMs > CLICK_AFTER_SWIPE_GUARD_MS) {
+    const bool clicked = M5StackChan.TouchSensor.wasClicked() && !trajectory.suppressClick &&
+                         nowMs - lastSwipeMs > CLICK_AFTER_SWIPE_GUARD_MS;
+    if (M5StackChan.TouchSensor.wasClicked() && !clicked) {
+        lastClickZone = -2;  // a swipe ended this contact: not a tap
+    }
+    if (clicked) {
         // The mic is off while music plays, so "stop" cannot be heard: a tap
         // on the head stops the music instead.
         if (isMusicPlaying()) {
             musicStop();
             recordEvent("music_stop", nowMs);
+            lastClickZone = -2;  // a second tap must not become a double tap
             return;
         }
 #if STACKCHAN_SR_ENABLED
@@ -168,13 +196,48 @@ void updateTouchService() {
         if (isFaceOverlayActive()) {
             dismissOverlay();
             recordEvent("overlay_closed", nowMs);
+            lastClickZone = -2;
             return;
         }
 #endif
-        // A tap on the head sensor: happy face for a moment (no head shake).
-        recordEvent(isBoothMode() ? "booth_feedback" : "tap", nowMs);
-        startPetting(nowMs, false, false);
+        // Remember the zone; single or double tap is decided ~0.5 s later.
+        if (lastClickZone != -2) {
+            int8_t best = 0;
+            for (int8_t i = 1; i < 3; ++i) {
+                if (contactIntensity[i] > contactIntensity[best]) best = i;
+            }
+            lastClickZone = best;
+        }
         return;
+    }
+    if (M5StackChan.TouchSensor.wasDoubleClicked() && lastClickZone != -2) {
+        // Double tap (17-dic): start listening, like a long press.
+        recordEvent("double_tap", nowMs);
+        lastClickZone = -1;
+        if (isBoothMode()) return;
+        noteActivity();
+        ++status.recordRequestCount;
+        if (requestTouchRecording()) {
+            recordEvent("recording_started", nowMs);
+        } else {
+            ++status.recordStartFailureCount;
+            recordEvent("recording_rejected", nowMs);
+        }
+        return;
+    }
+    if (M5StackChan.TouchSensor.wasSingleClicked() && lastClickZone >= 0) {
+        // A tap on the head sensor: a face per zone for a moment (no head
+        // shake). Front: happy, middle: shy, back: smug.
+        static const char* const kZoneEvent[3] = {"tap_front", "tap_middle", "tap_back"};
+        static const WhaleFace kZoneFace[3] = {WHALE_HAPPY, WHALE_SHY, WHALE_SMUG};
+        const int8_t zone = lastClickZone;
+        lastClickZone = -1;
+        recordEvent(isBoothMode() ? "booth_feedback" : kZoneEvent[zone], nowMs);
+        startPetting(nowMs, false, false, kZoneFace[zone]);
+        return;
+    }
+    if (M5StackChan.TouchSensor.wasDecideClickCount()) {
+        lastClickZone = -1;  // 3+ taps, or a swipe: nothing to do
     }
     if (M5StackChan.TouchSensor.wasHold()) {
         // Touch-to-talk moved from tap to long press, so a tap can be "happy".
@@ -190,8 +253,14 @@ void updateTouchService() {
     }
 }
 
+bool touchContactRecently(uint32_t windowMs) {
+    return contactActive || (lastContactMs != 0 && millis() - lastContactMs < windowMs);
+}
+
 void suspendTouchService() {
     status.suspended = true;
+    contactActive = false;
+    lastClickZone = -1;
     clearIntensities();
     trajectoryDetector.reset();
     pettingDetector.reset();
@@ -207,6 +276,8 @@ bool resumeTouchService() {
 
     status.available = sensorPresent;
     status.suspended = false;
+    contactActive = false;
+    lastClickZone = -1;
     clearIntensities();
     trajectoryDetector.reset();
     pettingDetector.reset();

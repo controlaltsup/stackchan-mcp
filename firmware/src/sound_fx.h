@@ -4,4 +4,6 @@
 // Played through the normal PCM path, so it respects the mic/speaker handover.
 // Returns false if the speaker is busy (e.g. while speaking).
 bool playCameraClick();
+// Short rising "hello" chime (two soft notes, ~0.35 s) for the end of boot.
+bool playHelloChime();
 #endif

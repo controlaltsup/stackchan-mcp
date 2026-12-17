@@ -26,6 +26,7 @@
 #include "booth_mode.h"
 #include "grove_bus.h"
 #include "status_service.h"
+#include "guide_page.h"
 #include "sd_service.h"
 #include "music_player.h"
 #include "ir_service.h"
@@ -109,7 +110,13 @@ static const char* PCM_HEADER_MODE = "X-Stackchan-Pcm-Mode";
 // body: {"voice_url": "http://..."}
 // → AudioTaskをキューに積んで再生
 // ────────────────────────────────────────────
+// Sleep mode (17-dic): action commands wake the robot first.
+static void wakeForCommand() {
+    if (isSleepMode()) exitSleepMode("command");
+}
+
 static void handlePlay() {
+    wakeForCommand();
     if (!server.hasArg("plain")) {
         server.send(400, "application/json", "{\"success\":false,\"error\":\"no body\"}");
         return;
@@ -154,6 +161,7 @@ static String headerOrArg(const char* headerName, const char* argName) {
 // body: raw 24kHz mono s16le PCM
 // ────────────────────────────────────────────
 static void handlePlayPcm() {
+    wakeForCommand();
     const char* uploadError = server.outbound ? nullptr : consumePcmUploadError();
     if (uploadError) {
         String body = "{\"success\":false,\"error\":\"";
@@ -376,6 +384,7 @@ static void handleAudio() {
 // → Servo move head (degrees)
 // ────────────────────────────────────────────
 static void handleMove() {
+    wakeForCommand();
     noteActivity(2000);
     if (!server.hasArg("plain")) {
         server.send(400, "application/json", "{\"success\":false,\"error\":\"no body\"}");
@@ -413,6 +422,7 @@ static void handleMove() {
 // → Return head to center position
 // ────────────────────────────────────────────
 static void handleHome() {
+    wakeForCommand();
     noteActivity(2000);
     if (!isServoReady()) {
         server.send(503, "application/json", "{\"success\":false,\"error\":\"servo not ready\"}");
@@ -427,14 +437,24 @@ static void handleHome() {
 // POST /nod
 // → Nod "yes" gesture
 // ────────────────────────────────────────────
+// ?limit=1: "calm head" gesture, skipped (ack false) if a gesture started
+// less than 20 s ago. Dialogues and the autopilot ask for it; direct
+// commands, dances and chain effects do not.
+static bool gestureLimitRequested() {
+    return server.arg("limit") == "1";
+}
+
 static void handleNod() {
-    noteActivity(3000);
+    wakeForCommand();
+    noteActivity(0);
     if (!isServoReady()) {
         server.send(503, "application/json", "{\"success\":false,\"error\":\"servo not ready\"}");
         return;
     }
-    bool ack = servoNod();
-    Serial.println("[HTTP] POST /nod");
+    const bool limited = gestureLimitRequested();
+    bool ack = servoNod(limited);
+    if (ack) noteActivity(3000);  // "thinking" only for a gesture that runs
+    Serial.printf("[HTTP] POST /nod%s\n", limited ? " (limited)" : "");
     server.send(200, "application/json", ack ? "{\"success\":true,\"ack\":true}" : "{\"success\":true,\"ack\":false}");
 }
 
@@ -443,13 +463,16 @@ static void handleNod() {
 // → Shake "no" gesture
 // ────────────────────────────────────────────
 static void handleShake() {
-    noteActivity(3000);
+    wakeForCommand();
+    noteActivity(0);
     if (!isServoReady()) {
         server.send(503, "application/json", "{\"success\":false,\"error\":\"servo not ready\"}");
         return;
     }
-    bool ack = servoShake();
-    Serial.println("[HTTP] POST /shake");
+    const bool limited = gestureLimitRequested();
+    bool ack = servoShake(limited);
+    if (ack) noteActivity(3000);
+    Serial.printf("[HTTP] POST /shake%s\n", limited ? " (limited)" : "");
     server.send(200, "application/json", ack ? "{\"success\":true,\"ack\":true}" : "{\"success\":true,\"ack\":false}");
 }
 
@@ -578,6 +601,7 @@ static void handlePlaybackStatus() {
     doc["deadline_ms"] = playback.deadlineMs;
     doc["mic_state"] = getMicStateName();
     doc["booth_mode"] = isBoothMode();
+    doc["sleep_mode"] = isSleepMode();  // the PC autopilot waits while asleep
     doc["booth_mode_persisted"] = isBoothModePersisted();
     doc["mic_enabled"] = mic.enabled;
     doc["mic_running"] = mic.running;
@@ -631,6 +655,7 @@ static bool validateAudioSessionBody() {
 }
 
 static void handleAudioSessionStart() {
+    wakeForCommand();
     if (!validateAudioSessionBody()) {
         return;
     }
@@ -701,6 +726,7 @@ static void handleFace() {
         return;
     }
 
+    wakeForCommand();
     setWhaleFace(wf);
     Serial.printf("[HTTP] POST /face -> %s\n", face);
     server.send(200, "application/json", "{\"success\":true}");
@@ -865,6 +891,7 @@ static void handleEnvDht() {
 // body: {"r":0-255,"g":0-255,"b":0-255,"index":-1 (all) or 0-11}
 // ────────────────────────────────────────────
 static void handleLed() {
+    wakeForCommand();
     noteActivity(0);
     JsonDocument doc;
     if (!server.hasArg("plain") ||
@@ -942,6 +969,32 @@ static void sendBrightness() {
     body += getLedBrightnessPct();
     body += "}";
     server.send(200, "application/json", body);
+}
+
+// ────────────────────────────────────────────
+// GET /sleep            → {"sleep": bool}
+// POST /sleep {"sleep": true|false}
+// → sleep mode: screen and LEDs off, head glides home, no idle moves or
+//   motion reactions. Waking brings back the brightness, LEDs and face.
+//   A touch on the head or any action command also wakes it.
+// ────────────────────────────────────────────
+static void handleSleep() {
+    if (server.hasArg("plain")) {
+        JsonDocument doc;
+        if (deserializeJson(doc, server.arg("plain")) != DeserializationError::Ok || !doc["sleep"].is<bool>()) {
+            server.send(400, "application/json", "{\"success\":false,\"error\":\"give {\\\"sleep\\\": true|false}\"}");
+            return;
+        }
+        if (doc["sleep"].as<bool>()) {
+            enterSleepMode();
+        } else {
+            exitSleepMode("POST /sleep");
+            noteActivity(0);
+        }
+        Serial.printf("[HTTP] POST /sleep -> %s\n", isSleepMode() ? "asleep" : "awake");
+    }
+    server.send(200, "application/json",
+                String("{\"success\":true,\"sleep\":") + (isSleepMode() ? "true" : "false") + "}");
 }
 
 static void handleBrightness() {
@@ -1059,6 +1112,7 @@ static void handleSdList() {
 }
 
 static void handleSdShow() {
+    wakeForCommand();
     if (!sdShowOnScreen()) {
         sendJsonError(503, sdAvailable() ? "screen busy" : "no SD card");
         return;
@@ -1082,6 +1136,7 @@ static void handleSdDiag() {
 }
 
 static void handleSdPlay() {
+    wakeForCommand();
     noteActivity(0);
     JsonDocument req;
     if (!readJsonBody(req)) {
@@ -1140,6 +1195,7 @@ static void handleSdStop() {
 }
 
 static void handleSdNext() {
+    wakeForCommand();
     noteActivity(0);
     if (!musicNext()) {
         sendJsonError(409, "cannot play (no MP3 files, speaker busy, or microphone recording)");
@@ -1231,6 +1287,11 @@ static void handleEnvHistory() {
 
 static void handleStatusPage() {
     httpServer.send_P(200, "text/html; charset=utf-8", STATUS_PAGE_HTML);
+}
+
+// GET /ayuda -> Spanish usage guide (guide_page.cpp), linked from /status.
+static void handleGuidePage() {
+    httpServer.send_P(200, "text/html; charset=utf-8", GUIDE_PAGE_HTML);
 }
 
 static void handleStatusJson() {
@@ -1406,12 +1467,15 @@ void initHttpServer() {
     httpServer.on("/led",          HTTP_POST, handleLed);
     httpServer.on("/brightness",   HTTP_GET,  handleBrightness);
     httpServer.on("/brightness",   HTTP_POST, handleBrightness);
+    httpServer.on("/sleep",        HTTP_GET,  handleSleep);
+    httpServer.on("/sleep",        HTTP_POST, handleSleep);
     httpServer.on("/ir/beacon",    HTTP_POST, handleIrBeacon);
     httpServer.on("/ir/status",    HTTP_GET,  handleIrStatus);
     httpServer.on("/units/events", HTTP_GET,  handleUnitEvents);
     httpServer.on("/grove/diag",   HTTP_GET,  handleGroveDiagRedirect);
     httpServer.on("/",             HTTP_GET,  handleRootRedirect);
     httpServer.on("/status",       HTTP_GET,  handleStatusPage);
+    httpServer.on("/ayuda",        HTTP_GET,  handleGuidePage);
     httpServer.on("/status.json",  HTTP_GET,  handleStatusJson);
     httpServer.on("/status/rescan-grove", HTTP_POST, handleGroveRescan);
     httpServer.on("/status/last-photo.jpg", HTTP_GET, handleLastPhoto);
@@ -1455,6 +1519,8 @@ void executeFirmwareCommand(FirmwareCommand& command) {
         {"POST", "/led", handleLed},
         {"GET", "/brightness", handleBrightness},
         {"POST", "/brightness", handleBrightness},
+        {"GET", "/sleep", handleSleep},
+        {"POST", "/sleep", handleSleep},
         {"POST", "/ir/beacon", handleIrBeacon},
         {"GET", "/ir/status", handleIrStatus},
         {"GET", "/units/events", handleUnitEvents},

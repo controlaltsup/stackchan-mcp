@@ -60,6 +60,14 @@ enum GestureKind {
 static GestureKind activeGesture = GESTURE_NONE;
 static uint8_t gestureStep = 0;
 static unsigned long nextGestureStepMs = 0;
+// "Calm head" (17-dic): a limited gesture (dialogue lines, autopilot, petting)
+// is skipped if any gesture started less than this long ago. Direct commands,
+// dances and chain effects are not limited (they ask for a gesture on purpose).
+#ifndef STACKCHAN_GESTURE_MIN_GAP_MS
+#define STACKCHAN_GESTURE_MIN_GAP_MS 20000UL
+#endif
+static unsigned long s_lastGestureStartMs = 0;
+static uint32_t s_gestureSkips = 0;
 
 bool isServoReady() { return servoReady; }
 
@@ -108,8 +116,16 @@ static void cancelBootGlide() {
     xSemaphoreGive(s_glideLock);
 }
 
-static bool startGesture(GestureKind gesture) {
+static bool startGesture(GestureKind gesture, bool limited) {
     if (!servoReady || activeGesture != GESTURE_NONE) return false;
+    const unsigned long now = millis();
+    if (limited && s_lastGestureStartMs != 0 && now - s_lastGestureStartMs < STACKCHAN_GESTURE_MIN_GAP_MS) {
+        ++s_gestureSkips;
+        Serial.printf("[SERVO] Gesture skipped (calm head, %lu ms since the last one)\n",
+                      now - s_lastGestureStartMs);
+        return false;
+    }
+    s_lastGestureStartMs = now;
     cancelBootGlide();
     activeGesture = gesture;
     gestureStep = 0;
@@ -123,6 +139,8 @@ static void cancelGesture() {
     gestureStep = 0;
     nextGestureStepMs = 0;
 }
+
+static bool startGlideHome(int yaw0, int pitch0);
 
 struct BootGlide {
     int yaw0, pitch0;  // start, BSP 0.1 degree units
@@ -203,6 +221,22 @@ bool initServo() {
                       "no boot move, later moves start from a fresh reading\n", yaw0, pitch0);
         return true;
     }
+    if (!startGlideHome(yaw0, pitch0)) {  // no task: one slow spring move as before
+        M5StackChan.Motion.setAutoTorqueReleaseEnabled(true);
+        M5StackChan.Motion.move(HOME_YAW_BSP, HOME_PITCH_BSP, 100);
+        noteCommand(HOME_YAW_BSP, HOME_PITCH_BSP, 100);
+        Serial.printf("[SERVO] Ready via StackChan-BSP Motion; no glide task, slow spring home from yaw=%d pitch=%d\n",
+                      yaw0, pitch0);
+        return true;
+    }
+    Serial.printf("[SERVO] Ready via StackChan-BSP Motion; gliding home from yaw=%d pitch=%d in %lu ms\n",
+                  yaw0, pitch0, (unsigned long)s_glide.durationMs);
+    return true;
+}
+
+// Shared by the boot glide and servoGlideHome(): start the eased glide from
+// (yaw0, pitch0) (BSP 0.1 degree units) to home. False if no task started.
+static bool startGlideHome(int yaw0, int pitch0) {
     // The glide starts exactly where the head is: this first move resyncs the
     // BSP animation with the measured angle (no jump). Torque stays on for the
     // whole glide (no sag at the slow ends of the path).
@@ -222,16 +256,35 @@ bool initServo() {
     s_bootGlideCancel = false;
     s_bootGlideActive = s_glideLock != nullptr &&
                         xTaskCreatePinnedToCore(bootGlideTask, "servo_glide", 3072, nullptr, 2, nullptr, 1) == pdPASS;
-    if (!s_bootGlideActive) {  // no task: one slow spring move as before
-        M5StackChan.Motion.setAutoTorqueReleaseEnabled(true);
-        M5StackChan.Motion.move(HOME_YAW_BSP, HOME_PITCH_BSP, 100);
-        noteCommand(HOME_YAW_BSP, HOME_PITCH_BSP, 100);
-        Serial.printf("[SERVO] Ready via StackChan-BSP Motion; no glide task, slow spring home from yaw=%d pitch=%d\n",
-                      yaw0, pitch0);
-        return true;
+    return s_bootGlideActive;
+}
+
+bool servoGlideHome() {
+    if (!servoReady) return false;
+    if (s_bootGlideActive && !s_bootGlideCancel) return true;  // already gliding home
+    cancelGesture();
+    // A cancelled glide sends no more steps; wait (<= ~60 ms) for its task to end.
+    for (int i = 0; i < 6 && s_bootGlideActive; ++i) delay(10);
+    if (s_bootGlideActive) {
+        Serial.println("[SERVO] Glide home skipped: previous glide still ending");
+        return false;
     }
-    Serial.printf("[SERVO] Ready via StackChan-BSP Motion; gliding home from yaw=%d pitch=%d in %lu ms\n",
-                  yaw0, pitch0, (unsigned long)ms);
+    int yaw0 = M5StackChan.Motion.getCurrentYawAngle();
+    int pitch0 = M5StackChan.Motion.getCurrentPitchAngle();
+    if (!(yaw0 > -1280 && yaw0 < 1280 && pitch0 >= 0 && pitch0 < 900)) {
+        // Read failed: any move from a guessed start could whip the head,
+        // so do not move at all (like initServo()).
+        Serial.printf("[SERVO] Glide home skipped: position read failed (yaw=%d pitch=%d)\n", yaw0, pitch0);
+        return false;
+    }
+    if (!startGlideHome(yaw0, pitch0)) {
+        // No task: stay where we are rather than a fast spring move.
+        M5StackChan.Motion.setAutoTorqueReleaseEnabled(true);
+        Serial.println("[SERVO] Glide home skipped: no glide task");
+        return false;
+    }
+    Serial.printf("[SERVO] Gliding home from yaw=%d pitch=%d in %lu ms\n", yaw0, pitch0,
+                  (unsigned long)s_glide.durationMs);
     return true;
 }
 
@@ -268,14 +321,14 @@ bool servoHome(int speedPct) {
     return true;
 }
 
-bool servoNod() {
-    if (!startGesture(GESTURE_NOD)) return false;
+bool servoNod(bool limited) {
+    if (!startGesture(GESTURE_NOD, limited)) return false;
     Serial.println("[SERVO] Nod");
     return true;
 }
 
-bool servoShake() {
-    if (!startGesture(GESTURE_SHAKE)) return false;
+bool servoShake(bool limited) {
+    if (!startGesture(GESTURE_SHAKE, limited)) return false;
     Serial.println("[SERVO] Shake");
     return true;
 }
@@ -344,7 +397,18 @@ ServoStatus getServoStatus() {
     status.gestureActive = activeGesture != GESTURE_NONE;
     status.gestureName = gestureName();
 
-    if (servoReady) {
+    if (servoReady && s_bootGlideActive) {
+        // The glide task owns the servo UART: report the last step instead
+        // of reading (no lock between the loop and the task).
+        status.yaw.ok = true;
+        status.yaw.position = lastYawAngle;
+        status.yaw.moving = 1;
+        status.yaw.speed = lastSpeed;
+        status.pitch.ok = true;
+        status.pitch.position = lastPitchAngle;
+        status.pitch.moving = 1;
+        status.pitch.speed = lastSpeed;
+    } else if (servoReady) {
         status.yaw.ok = true;
         status.yaw.position = M5StackChan.Motion.getCurrentYawAngle();
         status.yaw.moving = M5StackChan.Motion.isYawMoving() ? 1 : 0;

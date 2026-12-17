@@ -502,6 +502,20 @@ def register_tools(mcp, client: Any, config: StackchanConfig, image_cls):
             return f"❌ Error: {exc}"
 
     @mcp.tool()
+    def stackchan_sleep(sleep: bool = True) -> str:
+        """Sleep mode: sleep=True turns the screen and LEDs off and glides the
+        head home (no idle moves). sleep=False wakes it with its previous
+        brightness, LEDs and face. A touch or any action command also wakes it."""
+        audit_tool_call("stackchan_sleep", sleep=sleep)
+        try:
+            result = client.set_sleep(sleep)
+            if not result.get("success"):
+                return f"❌ Sleep failed: {result}"
+            return "😴 Asleep" if result.get("sleep") else "🌞 Awake"
+        except Exception as exc:
+            return f"❌ Error: {exc} (firmware without /sleep?)"
+
+    @mcp.tool()
     def stackchan_face(expression: str = "calm") -> str:
         audit_tool_call("stackchan_face", expression=expression)
         if expression not in VALID_FACES:

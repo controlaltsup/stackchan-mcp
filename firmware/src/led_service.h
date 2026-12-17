@@ -24,6 +24,15 @@ void endLedFlash(uint32_t id = 0);
 void updateLedEffect();
 // Status page: base colour (LED 0 when not uniform) and the running glow.
 void getLedState(uint8_t rgb[3], bool& uniform, bool& effectActive, uint8_t effectRgb[3]);
+// Sleep mode: LEDs dark until setLedSleep(false), which shows the base
+// colours again. The low-battery pulse still runs.
+void setLedSleep(bool sleeping);
+// Boot: a short rainbow around the 12 LEDs (blocking), then the base colours.
+void ledBootRainbow(uint32_t durationMs = 1500);
+// Battery at 15 % or less and not on USB power (read every 30 s).
+bool isBatteryLow();
+// False while the LEDs are dark because of idle time or sleep mode.
+bool isLedOutputOn();
 // Overall LED brightness in percent (0-100) of every colour shown.
 uint8_t getLedBrightnessPct();
 void setLedBrightnessPct(uint8_t pct);

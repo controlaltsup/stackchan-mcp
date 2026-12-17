@@ -341,10 +341,21 @@ class StackchanClient:
             timeout=self.config.http_command_timeout,
         ).json()
 
-    def gesture(self, gesture: str) -> dict:
+    def gesture(self, gesture: str, limited: bool = False) -> dict:
+        """limited=True: "calm head" gesture, skipped (ack false) by the
+        firmware if any gesture started less than 20 s ago."""
+        suffix = "?limit=1" if limited else ""
         return self.request(
             "post",
-            f"{self.base_url}/{gesture}",
+            f"{self.base_url}/{gesture}{suffix}",
+            timeout=self.config.http_command_timeout,
+        ).json()
+
+    def set_sleep(self, sleep: bool) -> dict:
+        return self.request(
+            "post",
+            f"{self.base_url}/sleep",
+            json_body={"sleep": bool(sleep)},
             timeout=self.config.http_command_timeout,
         ).json()
 

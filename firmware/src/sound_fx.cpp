@@ -6,6 +6,37 @@
 static constexpr uint32_t FX_SAMPLE_RATE = 24000;  // same as the PCM stream path
 static constexpr uint32_t FX_LENGTH_MS = 90;
 
+static bool playPcmBuffer(int16_t* pcm, size_t samples, const char* tag) {
+    const PcmPlaybackResult r = startPcmPlayback(reinterpret_cast<uint8_t*>(pcm),
+                                                 samples * sizeof(int16_t),
+                                                 String(tag) + String(millis()), true);
+    if (r == PCM_PLAYBACK_OK || r == PCM_PLAYBACK_QUEUED || r == PCM_PLAYBACK_SPEAKER_FAILED) {
+        return r != PCM_PLAYBACK_SPEAKER_FAILED;  // buffer now owned by playback
+    }
+    free(pcm);
+    return false;
+}
+
+bool playHelloChime() {
+    // Two sine notes (E5 then A5) with soft attack and decay.
+    static constexpr float NOTE_HZ[2] = {659.25f, 880.0f};
+    static constexpr uint32_t NOTE_MS = 170;
+    const size_t perNote = FX_SAMPLE_RATE * NOTE_MS / 1000;
+    const size_t samples = perNote * 2;
+    int16_t* pcm = static_cast<int16_t*>(malloc(samples * sizeof(int16_t)));
+    if (!pcm) return false;
+    for (size_t i = 0; i < samples; ++i) {
+        const size_t n = i / perNote;
+        const size_t k = i % perNote;
+        const float t = (float)k / FX_SAMPLE_RATE;
+        const float attack = k < 240 ? (float)k / 240.0f : 1.0f;    // 10 ms
+        const float decay = expf(-t / 0.09f);
+        const float v = sinf(2.0f * (float)M_PI * NOTE_HZ[n] * t) * attack * decay * 9000.0f;
+        pcm[i] = (int16_t)v;
+    }
+    return playPcmBuffer(pcm, samples, "hello-chime-");
+}
+
 bool playCameraClick() {
     const size_t samples = FX_SAMPLE_RATE * FX_LENGTH_MS / 1000;
     int16_t* pcm = static_cast<int16_t*>(malloc(samples * sizeof(int16_t)));
@@ -29,12 +60,5 @@ bool playCameraClick() {
         pcm[i] = (int16_t)v;
     }
 
-    const PcmPlaybackResult r = startPcmPlayback(reinterpret_cast<uint8_t*>(pcm),
-                                                 samples * sizeof(int16_t),
-                                                 String("camera-click-") + String(millis()), true);
-    if (r == PCM_PLAYBACK_OK || r == PCM_PLAYBACK_QUEUED || r == PCM_PLAYBACK_SPEAKER_FAILED) {
-        return r != PCM_PLAYBACK_SPEAKER_FAILED;  // buffer now owned by playback
-    }
-    free(pcm);
-    return false;
+    return playPcmBuffer(pcm, samples, "camera-click-");
 }

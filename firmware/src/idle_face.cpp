@@ -6,6 +6,9 @@
 #include "pcm_stream_service.h"
 #include "camera_service.h"
 #include "servo_service.h"
+#include <M5Unified.h>
+#include "brightness_service.h"
+#include "led_service.h"
 
 static uint32_t s_lastActivityMs = 0;
 static uint32_t s_busyUntilMs = 0;
@@ -16,7 +19,25 @@ static bool s_started = false;
 static uint32_t s_nextWanderMs = 0;
 static bool s_deepSleep = false;
 
+// Sleep mode (17-dic, POST /sleep): screen and LEDs off, head glides home,
+// no idle moves or motion reactions, until a touch, a command or /sleep wake.
+static bool s_sleepMode = false;
+static WhaleFace s_faceBeforeSleep = WHALE_CALM;
+// The backlight is set through the AXP2101 on the internal I2C bus, which the
+// camera owns during a session: then the write waits for the session end.
+static bool s_pendingBacklight = false;
+
+void refreshBacklight() {
+    if (isCameraSessionActive()) {
+        s_pendingBacklight = true;  // applied when the session ends
+        return;
+    }
+    s_pendingBacklight = false;
+    M5.Display.setBrightness(s_sleepMode ? 0 : getDisplayBrightness());
+}
+
 bool isDeepSleep() { return s_deepSleep; }
+bool isSleepMode() { return s_sleepMode; }
 uint32_t msSinceActivity() { return s_lastActivityMs ? millis() - s_lastActivityMs : millis(); }
 
 static void wakeFromDeepSleep() {
@@ -66,10 +87,41 @@ static void setAutoFace(WhaleFace face) {
     s_seenRevision = getFaceCommandRevision();
 }
 
+void enterSleepMode() {
+    if (s_sleepMode) return;
+    WhaleFace current = WHALE_CALM;
+    if (whaleFaceFromName(getCurrentFaceName(), &current)) {
+        // Automatic or short-lived faces come back as calm.
+        // (happy/sad are also the short touch and lift faces.)
+        s_faceBeforeSleep = (current == WHALE_SLEEPY || current == WHALE_THINKING ||
+                             current == WHALE_POUTY || current == WHALE_DIZZY ||
+                             current == WHALE_HAPPY || current == WHALE_SAD) ? WHALE_CALM : current;
+    }
+    s_sleepMode = true;
+    setAutoFace(WHALE_SLEEPY);
+    refreshBacklight();  // 0 while asleep (not saved): the stored level comes back on wake
+    setLedSleep(true);
+    servoGlideHome();
+    Serial.println("[IDLE] Sleep mode on");
+}
+
+void exitSleepMode(const char* reason) {
+    if (!s_sleepMode) return;
+    s_sleepMode = false;
+    refreshBacklight();
+    setLedSleep(false);
+    setAutoFace(s_faceBeforeSleep);
+    s_lastActivityMs = millis();
+    s_deepSleep = false;
+    s_nextWanderMs = 0;
+    Serial.printf("[IDLE] Sleep mode off (%s)\n", reason ? reason : "?");
+}
+
 void noteActivity(uint32_t busyMs) {
 #if STACKCHAN_AUTO_FACE_ENABLED
     const uint32_t now = millis();
     s_lastActivityMs = now;
+    if (s_sleepMode) return;  // asleep: read-only requests keep the face
     wakeFromDeepSleep();
     if (busyMs > 0) {
         const uint32_t until = now + busyMs;
@@ -93,6 +145,15 @@ void updateIdleFace() {
         s_started = true;
         s_lastActivityMs = now;
         s_seenRevision = getFaceCommandRevision();
+    }
+    if (s_pendingBacklight && !isCameraSessionActive()) refreshBacklight();
+    if (s_sleepMode) {
+        // Asleep: no automatic faces or idle moves. Commands that wake the
+        // robot call exitSleepMode() themselves.
+        s_seenRevision = getFaceCommandRevision();
+        s_autoThinking = false;
+        s_busyPulse = false;
+        return;
     }
 
     // Any face command from elsewhere (playback, mic, touch, /face) is activity,

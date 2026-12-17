@@ -32,6 +32,8 @@
 #include "music_player.h"
 #include "ir_service.h"
 #include "brightness_service.h"
+#include "time_service.h"
+#include "sound_fx.h"
 
 // IR beacon search (robots finding each other). Off by default since 12-dic:
 // the person does not want the robots to search any more, and the always-on
@@ -129,6 +131,7 @@ void setup() {
         runWifiPortal();
     }
     endBootSplash(1000);  // no-op if the Wi-Fi toast already did it
+    initTimeService();    // NTP: quiet hours (23-8) for the boot chime and LEDs
 #if STACKCHAN_SR_ENABLED
     // Modem sleep powers the PHY up and down, and each power-up allocates
     // internal RAM (phy_track_pll_init); ESP-SR leaves little of it.
@@ -142,6 +145,16 @@ void setup() {
     initPcmStreamService();
     initHttpServer();
     initOutboundService();
+
+    // Ready (17-dic): a short rainbow on the LEDs and a hello chime, the
+    // chime only outside quiet hours (23-8; played if the clock is unknown).
+    const bool timeOk = waitForTime(1500);
+    if (!isQuietHours()) {
+        ledBootRainbow(1500);
+        playHelloChime();
+    }
+    Serial.printf("[BOOT] Ready (clock %s, quiet hours %s)\n", timeOk ? "set" : "unknown",
+                  isQuietHours() ? "yes" : "no");
 #if STACKCHAN_SR_ENABLED
     Serial.printf("[MEM] After setup: internal DMA free %u B, largest block %u B; internal free %u B\n",
                   (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),

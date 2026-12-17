@@ -50,11 +50,15 @@ bool servoMove(float yawDeg, float pitchDeg, int speedPct = 50);
 // Return to home position (center)
 bool servoHome(int speedPct = 50);
 
-// Nod "yes" gesture
-bool servoNod();
+// Slow eased glide home (~20 deg/s, like the boot glide). Used by sleep mode.
+bool servoGlideHome();
 
-// Shake "no" gesture
-bool servoShake();
+// Nod "yes" gesture. limited=true: skipped (returns false) if any gesture
+// started less than STACKCHAN_GESTURE_MIN_GAP_MS (20 s) ago ("calm head").
+bool servoNod(bool limited = false);
+
+// Shake "no" gesture (same limited rule as servoNod).
+bool servoShake(bool limited = false);
 
 // Advance any active non-blocking gesture. Call from loop().
 void updateServoGesture();

@@ -1596,7 +1596,7 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
                         duo.glide(r, duo.look_x[r], duo.look_y, SEEK_DPS)
                         duo.face(r, "calm")
                         return f"🔍 {robot_label(r)} no ha visto a nadie"
-                stackchan_duo_say(robot=r, text="¡Te veo!", mood="contento")
+                stackchan_duo_say(robot=r, text="¡Bieeen! ¡Te encontré! ¡Yujuu!", mood="contento")
                 time.sleep(2.0)
                 with duo.lock:
                     duo.glide(r, duo.look_x[r], duo.look_y, SEEK_DPS)

@@ -1604,6 +1604,28 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
                 return f"👀 {robot_label(r)} te encontró (giro {where[0]:.0f}º, inclinación {where[1]:.0f}º)"
         return safe(run)
 
+    @mcp.tool()
+    def stackchan_duo_slideshow(robot: str = "A", action: str = "start", folder: str = "/photos",
+                                seconds: int = 5) -> str:
+        """Carrusel de fotos de la SD en la pantalla del robot (A, B o both).
+        action: start (fotos .jpg de folder, por defecto /photos, seconds 2-60 cada una,
+        en bucle), stop o status. Tocar la cabeza también lo para."""
+        act = (action or "start").lower()
+        def one(c: Any) -> str:
+            url = f"{c.base_url}/sd/slideshow"
+            t = duo.config.http_command_timeout
+            if act == "status":
+                d = c.request("get", url, timeout=t).json()
+                return f"{'activo' if d.get('active') else 'parado'} {d.get('index')}/{d.get('count')} {d.get('dir', '')}"
+            body = {"stop": True} if act == "stop" else {"dir": folder, "seconds": int(seconds)}
+            d = c.request("post", url, json_body=body, timeout=t).json()
+            if d.get("success") is False:
+                return f"❌ {d.get('error', d)}"
+            return "parado" if act == "stop" else f"{d.get('count')} fotos, {int(seconds)} s cada una"
+        if act not in ("start", "stop", "status"):
+            return "❌ action: start, stop o status"
+        return safe(lambda: "🖼️ " + each(robot, "/sd/slideshow", one, None if act == "status" else "carrusel"))
+
     auto = Autopilot(duo, {
         "find_me": stackchan_duo_find_me,
         "seek": stackchan_duo_seek,

@@ -406,7 +406,12 @@ static bool isMp3(const char* name) {
     return n > 4 && strcasecmp(name + n - 4, ".mp3") == 0 && name[0] != '.';
 }
 
-static size_t appendMp3In(const char* dir, String* out, size_t count, size_t maxCount) {
+static size_t appendMp3In(const char* dir, String* out, size_t count, size_t maxCount,
+                          int depth = 0) {
+    static constexpr int MAX_SUBDIRS = 16;
+    String subdirs[MAX_SUBDIRS];
+    int nSub = 0;
+    {
     BusLock lock;
     if (!lock.ok) return count;
     File root = SD.open(openPath(String(dir)));
@@ -425,16 +430,24 @@ static size_t appendMp3In(const char* dir, String* out, size_t count, size_t max
             if (!path.endsWith("/")) path += "/";
             path += name;
             out[count++] = path;
+        } else if (isDir && depth > 0 && name[0] != '.' && nSub < MAX_SUBDIRS) {
+            String path = String(dir);
+            if (!path.endsWith("/")) path += "/";
+            subdirs[nSub++] = path + name;
         }
     }
     root.close();
+    }  // bus released before going into subfolders
+    for (int i = 0; i < nSub && count < maxCount; ++i) {
+        count = appendMp3In(subdirs[i].c_str(), out, count, maxCount, depth - 1);
+    }
     return count;
 }
 
 size_t sdFindMp3(String* out, size_t maxCount) {
     if (!sdAvailable()) return 0;
     size_t count = appendMp3In("/", out, 0, maxCount);
-    count = appendMp3In("/music", out, count, maxCount);
+    count = appendMp3In("/music", out, count, maxCount, 3);  // and its subfolders (3 levels)
     std::sort(out, out + count, [](const String& a, const String& b) { return a.compareTo(b) < 0; });
     return count;
 }

@@ -28,6 +28,7 @@ BEACON = {"A": (0, 255, 0), "B": (255, 0, 255)}
 BEACON_HUES = {"A": [(40, 90)], "B": [(135, 179), (0, 3)]}
 SEEK_YAWS = list(range(-70, 71, 14))  # 11 stops, 14 deg apart
 SEEK_PITCH = 10.0  # head down: the other robot's screen is in view
+START_DPS = 6.0                       # first turn of the search, extra gentle
 SEEK_DPS = 10.0                       # slow glide between stops (owner: never brusque)
 MAX_SECONDS = 240.0
 
@@ -148,8 +149,11 @@ def fresh_position(duo: Any, robot: str) -> None:
     """Forget the cached head position so the next glide starts from the live
     servo reading: if the head moved by itself (firmware gesture, home, touch)
     a stale cache would make the first glide step a sudden jump."""
-    duo.pos[robot] = None
-    duo.position(robot)
+    for _ in range(4):  # a failed read would make the first move a plain (fast) jump
+        duo.pos[robot] = None
+        if duo.position(robot) is not None:
+            return
+        time.sleep(0.3)
 
 
 def seek(duo: Any) -> tuple[bool, list[str]]:
@@ -162,7 +166,8 @@ def seek(duo: Any) -> tuple[bool, list[str]]:
     deadline = time.monotonic() + MAX_SECONDS
     duo.both({r: (lambda r=r: duo.face(r, "thinking")) for r in ("A", "B")})
     # Start looking somewhere else, so there is something to search.
-    duo.both({r: (lambda r=r: duo.glide(r, random.choice([-60, 60]), SEEK_PITCH, SEEK_DPS)) for r in ("A", "B")})
+    # Gentle start (owner, 18-dic): a smaller first turn, slower than the search.
+    duo.both({r: (lambda r=r: duo.glide(r, random.choice([-40, 40]), SEEK_PITCH, START_DPS)) for r in ("A", "B")})
     found: dict[str, float | None] = {"A": None, "B": None}
     first = random.choice("AB")
     try:

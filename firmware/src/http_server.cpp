@@ -2,6 +2,7 @@
 #include <WebServer.h>
 #include <uri/UriBraces.h>
 #include <ArduinoJson.h>
+#include <algorithm>
 #include "http_server.h"
 #include "types.h"
 #include "servo_service.h"
@@ -1205,6 +1206,7 @@ bool subtitlesEnabled() {  // also used by status_service.cpp
 }
 
 static void sendJsonError(int code, const char* error);  // defined below
+static void handleSlideshow();  // SD photo slideshow, defined near handleHttpServer()
 static bool readJsonBody(JsonDocument& req);
 
 static void handleMessage() {
@@ -1891,12 +1893,146 @@ void initHttpServer() {
     httpServer.on("/sd/next",      HTTP_POST, handleSdNext);
     httpServer.on("/sd/volume",    HTTP_POST, handleSdVolume);
     httpServer.on("/sd/show",      HTTP_POST, handleSdShow);
+    httpServer.on("/sd/slideshow", HTTP_POST, handleSlideshow);
+    httpServer.on("/sd/slideshow", HTTP_GET, handleSlideshow);
     httpServer.begin();
     Serial.println("[HTTP] Server started on port 80");
 }
 
+// ────────────────────────────────────────────
+// Photo slideshow from the SD (18-dic, asked by the owner)
+// POST /sd/slideshow {"dir":"/photos","seconds":5,"loop":true} → shows the
+//   .jpg files of that folder one after another on the screen.
+// POST /sd/slideshow {"stop":true} → ends it. A tap on the head ends it too.
+// GET  /sd/slideshow → {"active":bool,"dir":...,"index":n,"count":n}
+// ────────────────────────────────────────────
+static constexpr int SLIDES_MAX = 120;
+static String s_slides[SLIDES_MAX];
+static int s_slideCount = 0;
+static int s_slideIndex = 0;
+static bool s_slideActive = false;
+static bool s_slideLoop = true;
+static bool s_slideShown = false;   // one photo is on screen (overlay running)
+static uint32_t s_slideMs = 5000;
+static uint32_t s_slideNextMs = 0;
+static String s_slideDir;
+
+static bool isJpgName(const String& n) {
+    String l = n;
+    l.toLowerCase();
+    return l.endsWith(".jpg") || l.endsWith(".jpeg");
+}
+
+static void stopSlideshow(const char* why) {
+    if (!s_slideActive) return;
+    s_slideActive = false;
+    s_slideShown = false;
+    dismissOverlay();
+    Serial.printf("[SLIDES] stopped (%s)\n", why);
+}
+
+static void updateSlideshow() {
+    if (!s_slideActive) return;
+    const uint32_t now = millis();
+    // Each photo's overlay lasts longer than the interval: if it is gone
+    // early, someone tapped the head (dismissOverlay) or the face took over.
+    if (s_slideShown && !isFaceOverlayActive()) {
+        stopSlideshow("overlay closed");
+        return;
+    }
+    if (s_slideShown && (int32_t)(now - s_slideNextMs) < 0) return;
+    if (s_slideIndex >= s_slideCount) {
+        if (!s_slideLoop) {
+            stopSlideshow("end");
+            return;
+        }
+        s_slideIndex = 0;
+    }
+    const String path = (s_slideDir.endsWith("/") ? s_slideDir : s_slideDir + "/") + s_slides[s_slideIndex++];
+    size_t len = 0;
+    uint8_t* jpg = sdReadFile(path, &len, 400 * 1024);
+    bool shown = false;
+    if (jpg) {
+        shown = showCameraPreview(jpg, len, s_slideMs + 3000);
+        free(jpg);
+    }
+    static int s_slideFails = 0;
+    s_slideFails = shown ? 0 : s_slideFails + 1;
+    if (!shown) Serial.printf("[SLIDES] skip %s\n", path.c_str());
+    if (s_slideFails >= s_slideCount) {
+        s_slideFails = 0;
+        stopSlideshow("no photo could be shown");
+        return;
+    }
+    s_slideShown = shown;
+    s_slideNextMs = millis() + (shown ? s_slideMs : 200);
+}
+
+static void handleSlideshow() {
+    if (!server.hasArg("plain")) {
+        JsonDocument out;
+        out["active"] = s_slideActive;
+        out["dir"] = s_slideDir;
+        out["index"] = s_slideIndex;
+        out["count"] = s_slideCount;
+        String body;
+        serializeJson(out, body);
+        server.send(200, "application/json", body);
+        return;
+    }
+    JsonDocument doc;
+    if (deserializeJson(doc, server.arg("plain")) != DeserializationError::Ok) {
+        sendJsonError(400, "json parse error");
+        return;
+    }
+    if (doc["stop"] | false) {
+        stopSlideshow("POST stop");
+        server.send(200, "application/json", "{\"success\":true,\"active\":false}");
+        return;
+    }
+    String dir = doc["dir"] | "/photos";
+    if (!sdCleanPath(dir)) {
+        sendJsonError(400, "bad dir");
+        return;
+    }
+    while (dir.length() > 1 && dir.endsWith("/")) dir.remove(dir.length() - 1);
+    int seconds = doc["seconds"] | 5;
+    seconds = constrain(seconds, 2, 60);
+    JsonDocument list;
+    bool busy = false;
+    if (!sdList(dir, list.to<JsonArray>(), &busy)) {
+        sendJsonError(busy ? 503 : 404, busy ? "SD busy, try again" : "folder not found or no SD card");
+        return;
+    }
+    s_slideCount = 0;
+    for (JsonObject o : list.as<JsonArray>()) {
+        if (s_slideCount >= SLIDES_MAX) break;
+        if (o["dir"] | false) continue;
+        const String name = o["name"] | "";
+        if (isJpgName(name)) s_slides[s_slideCount++] = name;
+    }
+    if (s_slideCount == 0) {
+        sendJsonError(404, "no .jpg photos in that folder");
+        return;
+    }
+    std::sort(s_slides, s_slides + s_slideCount);
+    wakeForCommand();
+    noteActivity(0);
+    s_slideDir = dir;
+    s_slideIndex = 0;
+    s_slideMs = (uint32_t)seconds * 1000UL;
+    s_slideLoop = doc["loop"] | true;
+    s_slideShown = false;
+    s_slideActive = true;
+    s_slideNextMs = millis();
+    Serial.printf("[SLIDES] %d photos in %s, %d s each\n", s_slideCount, dir.c_str(), seconds);
+    String body = String("{\"success\":true,\"count\":") + s_slideCount + "}";
+    server.send(200, "application/json", body);
+}
+
 void handleHttpServer() {
     httpServer.handleClient();
+    updateSlideshow();
 }
 
 void executeFirmwareCommand(FirmwareCommand& command) {
@@ -1953,6 +2089,8 @@ void executeFirmwareCommand(FirmwareCommand& command) {
         {"POST", "/sd/next", handleSdNext},
         {"POST", "/sd/volume", handleSdVolume},
         {"POST", "/sd/show", handleSdShow},
+        {"POST", "/sd/slideshow", handleSlideshow},
+        {"GET", "/sd/slideshow", handleSlideshow},
         {"POST", "/move", handleMove},
         {"POST", "/home", handleHome},
         {"POST", "/nod", handleNod},

@@ -118,7 +118,7 @@ pre{background:var(--card2);border:1px solid var(--line);border-radius:8px;paddi
 <p>Si no encuentra el Wi-Fi, crea la red abierta <b>StackChan-Setup</b>: conéctate con el móvil y abre <code>http://192.168.4.1</code>.</p>
 
 <h3 id="botones-status">Botones en /status (sin pedírselo a Claude)</h3>
-<p>En <a href="/status">/status</a> hay una sección <b>Acciones</b> que funciona solo con el robot, sin Claude: cabeza, caras, luces, dormir y despertar, mensaje en pantalla, recordatorio y parar alarma, pomodoro, reposo, brillo automático o fijo (con deslizador), subtítulos, música de la SD y hacer una foto.</p>
+<p>En <a href="/status">/status</a> hay una sección <b>Acciones</b> que funciona solo con el robot, sin Claude: cabeza, caras, luces, dormir y despertar, mensaje en pantalla, recordatorio y parar alarma, pomodoro, reposo, brillo automático o fijo (con deslizador), subtítulos, música de la SD, hacer una foto y el carrusel de fotos (botones «▶ Carrusel» y «⏹ Parar» en la caja «Música SD y cámara»).</p>
 <p>La tarjeta <b>Radio</b> muestra la emisora y el volumen, o «apagada». Cada robot controla su propia radio. Botones: ▶ encender (vuelve a la última emisora), ⏹ apagar, ⏮ / ⏭ emisora anterior o siguiente, − / + volumen (de 10 en 10, entre 5 y 100) y un desplegable para elegir emisora. Necesita Claude Desktop abierto en el PC, que recoge el botón en 1 s; si no lo está, pone «PC desconectado (abre Claude Desktop)» y el botón pulsado se descarta a los 10 s.</p>
 <p><b>Emisoras propias:</b> en la misma tarjeta escribe un nombre y una dirección http(s) (MP3, AAC o .m3u8). «▶ Probar» la pone sin guardarla. «➕ Guardar» la prueba unos 6 a 10 s y, si suena, la añade a la lista y la pone (máximo 8 propias). «🗑 Quitar» aparece al elegir una emisora propia en el desplegable. Debajo sale el resultado («añadida», «no suena: …»). Se guardan en el PC (<code>%USERPROFILE%\.stackchan\radio_emisoras.json</code>) y valen para los dos robots.</p>
 
@@ -196,7 +196,7 @@ Start-Process http://192.168.1.243/status</pre>
 <tr><td><code>stackchan_unit_events</code></td><td>Gestos y tarjetas NFC vistos</td><td>«¿Qué gestos o tarjetas ha detectado Stack-chan?»</td></tr>
 <tr><td><code>stackchan_sd_list</code></td><td>Archivos de la microSD</td><td>«¿Qué hay en la tarjeta SD del robot?»</td></tr>
 <tr><td><code>stackchan_sd_show</code></td><td>Mostrar la SD en pantalla 10 s</td><td>«Enseña en la pantalla lo que hay en la SD»</td></tr>
-<tr><td><code>stackchan_sd_play</code></td><td>Poner un MP3, una grabación o una carpeta</td><td>«Pon la música de la carpeta /music»</td></tr>
+<tr><td><code>stackchan_sd_play</code></td><td>Poner un MP3, una grabación o una carpeta. Sin indicar nada («Poner»), suena toda la música: los MP3 de la raíz y de /music, incluidas sus subcarpetas (hasta 3 niveles), por orden de carpeta y nombre</td><td>«Pon la música de la SD»</td></tr>
 <tr><td><code>stackchan_sd_next</code></td><td>Siguiente canción</td><td>«Pasa a la siguiente canción»</td></tr>
 <tr><td><code>stackchan_sd_stop</code></td><td>Parar la música</td><td>«Para la música»</td></tr>
 <tr><td><code>stackchan_sd_volume</code></td><td>Volumen de la música (0 a 255)</td><td>«Sube un poco la música»</td></tr>
@@ -232,7 +232,8 @@ Start-Process http://192.168.1.243/status</pre>
 <tr><td><code>stackchan_duo_camera</code></td><td>Contraste y exposición de la cámara, de -2 a 2 (0 = normal); se guarda</td><td>«Sube un poco el contraste de la cámara de Claudia»</td></tr>
 <tr><td><code>stackchan_duo_follow</code></td><td>Seguir tu cara con la cabeza, suave (5 a 270 s); para sola tras 30 s sin verte. Necesita OpenCV en el PC</td><td>«Claude, sígueme con la mirada un minuto»</td></tr>
 <tr><td><code>stackchan_duo_seek</code></td><td>Los dos se buscan con la cámara (cabeza abajo, giros muy lentos; el buscado pinta la pantalla de color). Al encontrarse: «¡Te encontré!», cara tímida y arcoíris. Necesita OpenCV en el PC</td><td>«Buscaos el uno al otro»</td></tr>
-<tr><td><code>stackchan_duo_find_me</code></td><td>Un robot te busca moviendo la cabeza despacio y haciendo fotos; al verte te mira y dice «¡Te veo!». Necesita OpenCV en el PC</td><td>«Claudia, búscame»</td></tr>
+<tr><td><code>stackchan_duo_find_me</code></td><td>Un robot te busca moviendo la cabeza despacio y haciendo fotos; al verte te mira y dice «¡Bieeen! ¡Te encontré! ¡Yujuu!». Necesita OpenCV en el PC</td><td>«Claudia, búscame»</td></tr>
+<tr><td><code>stackchan_duo_slideshow</code></td><td>Carrusel de las fotos (.jpg) de una carpeta de la SD, en bucle (2 a 60 s por foto). Tocar la cabeza lo para</td><td>«Pon el carrusel de fotos en Claude»</td></tr>
 <tr><td><code>stackchan_duo_volume</code></td><td>Volumen de su voz (20 a 200 %, 100 = normal)</td><td>«Sube el volumen de Claudia a 140»</td></tr>
 <tr><td><code>stackchan_duo_sleep</code></td><td>Dormir o despertar uno o los dos</td><td>«Duerme a los dos robots» / «Despierta a Claudia»</td></tr>
 <tr><td><code>stackchan_duo_autopilot</code></td><td>Modo automático: escenas solas cada 1 a 3 min si nadie los usa (en silencio de 23 a 8)</td><td>«Apaga el modo automático» / «¿Cómo va el modo automático?»</td></tr>

@@ -168,6 +168,7 @@ static void clearUdpSubmitted() {
 }
 
 static void aw88298WriteReg(uint8_t reg, uint16_t value) {
+    value = __builtin_bswap16(value);  // the AW88298 wants big-endian (as M5Unified does)
     M5.In_I2C.writeRegister(CORE_S3_AW88298_I2C_ADDR, reg, (const uint8_t*)&value, 2, 400000);
 }
 

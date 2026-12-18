@@ -17,10 +17,11 @@ static uint8_t s_display = DISPLAY_BRIGHTNESS;
 #define STACKCHAN_NIGHT_BRIGHTNESS 12
 #endif
 // Auto-dim: in a dark room the screen goes down to this share of the saved
-// level (never off), in a bright room it uses the saved level.
-static constexpr float AUTO_MIN_FACTOR = 0.25f;
+// level (never off), in a bright room it uses the saved level. 18-dic: the
+// person found 0.25 too dark (65 -> 24) and wants it to adapt every minute.
+static constexpr float AUTO_MIN_FACTOR = 0.6f;
 static constexpr float AUTO_BRIGHT_COUNTS = 800.0f;  // raw CH0 counts = "bright"
-static constexpr uint32_t ALS_READ_MS = 2000;
+static constexpr uint32_t ALS_READ_MS = 60000;    // look at the room once a minute
 static constexpr uint8_t ALS_ADDR = 0x23;            // LTR-553ALS on the CoreS3
 static constexpr uint32_t ALS_FREQ = 400000;
 
@@ -90,6 +91,7 @@ void setLedBrightness(uint8_t pct) {
 
 void setAutoDim(bool enabled) {
     s_autoDim = enabled;
+    s_alsReadMs = 0;  // look at the room right away
     save("auto", enabled ? 1 : 0);
     refreshBacklight();
     updateBacklight();
@@ -109,7 +111,13 @@ static void readLight(uint32_t now) {
                    (log10f(1.0f + (float)ch0) / log10f(1.0f + AUTO_BRIGHT_COUNTS));
     if (target > 1.0f) target = 1.0f;
     if (target < AUTO_MIN_FACTOR) target = AUTO_MIN_FACTOR;
-    s_factor = s_factor * 0.6f + target * 0.4f;  // slow: no flicker
+    // Once a minute: take the new level straight away (a 0.6 smoothing would
+    // need several minutes to catch up) and apply it on this update.
+    if (fabsf(target - s_factor) > 0.02f) {
+        s_factor = target;
+        s_dirty = true;
+    }
+    Serial.printf("[BRIGHT] light %d -> factor %.2f\n", ch0, s_factor);
 }
 
 void updateBacklight() {

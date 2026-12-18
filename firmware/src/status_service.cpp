@@ -30,9 +30,10 @@
 // Web radio (18-dic): the PC plays it and posts its state here every ~4 s
 // (POST /radio/state); /status shows it with buttons that queue orders for
 // the PC (POST /radio/cmd, see http_server.cpp). Loop task only.
-static char s_radioState[1024] = "";
+static char s_radioState[2048] = "";
 static uint32_t s_radioStateMs = 0;
 
+bool subtitlesEnabled();  // http_server.cpp
 void setRadioState(const char* json) {  // declared in http_server.cpp
     strlcpy(s_radioState, json ? json : "", sizeof(s_radioState));
     s_radioStateMs = millis();
@@ -203,6 +204,8 @@ void buildStatusJson(JsonDocument& doc) {
     modes["display_applied"] = getAppliedBacklight();
     modes["led_pct"] = getLedBrightnessPct();
     modes["auto_dim"] = isAutoDimEnabled();
+    modes["subtitles"] = subtitlesEnabled();
+    modes["sleep"] = isSleepMode();
     modes["light_sensor"] = isLightSensorReady();
     modes["ambient"] = getAmbientLight();
     modes["alarm_ringing"] = isAlarmRinging();
@@ -324,23 +327,43 @@ td:last-child{word-break:break-word}.ok{color:var(--ok)}.bad{color:var(--bad)}
 button{background:var(--acc);color:#fff;border:0;border-radius:8px;padding:7px 12px;font:inherit;cursor:pointer}button:disabled{opacity:.5}
 code{font-size:12px}small{color:var(--mute)}
 .ab{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0}.ab b{min-width:96px;color:var(--mute);font-weight:600;font-size:12px}.ab button{padding:5px 10px}.ab input{font:inherit;padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg)}
+.ag{display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(320px,1fr))}.ac{border:1px solid var(--line);border-radius:8px;padding:8px 10px}.ac h3{font-size:12px;margin:0 0 4px;color:var(--fg)}.ac h3 small{font-weight:400;margin-left:6px}.ab b{min-width:84px}
+.tg{position:relative;display:inline-block;width:38px;height:22px}.tg input{opacity:0;width:0;height:0}.tg span{position:absolute;inset:0;background:var(--line);border-radius:22px;cursor:pointer;transition:.2s}.tg span:before{content:"";position:absolute;width:16px;height:16px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.2s}.tg input:checked+span{background:var(--acc)}.tg input:checked+span:before{transform:translateX(16px)}
 section.new{animation:hl 1.8s ease-out}@keyframes hl{from{box-shadow:0 0 0 3px var(--acc)}to{box-shadow:0 0 0 0 transparent}}
 </style></head><body>
 <header><h1>Stack-chan</h1><span id="st">loading…</span><span><a href="/ayuda" style="margin-right:10px;color:var(--acc)">Guía</a><button id="rs">Rescan Grove</button></span></header>
 <section id="acc" style="margin:0 16px 12px"><h2>Acciones</h2>
+<div class="ag">
+<div class="ac"><h3>Cabeza y cara</h3>
 <div class="ab"><b>Cabeza</b><button data-p="/nod">Asentir</button><button data-p="/shake">Negar</button><button data-p="/home">Al frente</button></div>
 <div class="ab"><b>Cara</b><button data-p="/face" data-b='{"face":"happy"}'>Feliz</button><button data-p="/face" data-b='{"face":"calm"}'>Tranquila</button><button data-p="/face" data-b='{"face":"shy"}'>Tímida</button><button data-p="/face" data-b='{"face":"smug"}'>Pícara</button><button data-p="/face" data-b='{"face":"pouty"}'>Enfado</button><button data-p="/face" data-b='{"face":"sad"}'>Triste</button><button data-p="/face" data-b='{"face":"sleepy"}'>Sueño</button><button data-p="/face" data-b='{"face":"dizzy"}'>Mareo</button></div>
-<div class="ab"><b>Luces</b><button data-p="/led" data-b='{"r":255,"g":0,"b":0}' style="background:#c0392b">Rojo</button><button data-p="/led" data-b='{"r":0,"g":200,"b":0}' style="background:#1f8a4c">Verde</button><button data-p="/led" data-b='{"r":0,"g":80,"b":255}' style="background:#2f6fdf">Azul</button><button data-p="/led" data-b='{"r":255,"g":120,"b":0}' style="background:#d97a00">Naranja</button><button data-p="/led" data-b='{"r":200,"g":0,"b":255}' style="background:#8e44ad">Morado</button><button data-p="/led" data-b='{"r":255,"g":255,"b":255}' style="background:#888">Blanco</button><button data-p="/led" data-b='{"r":0,"g":0,"b":0}' style="background:#333">Apagar</button></div>
-<div class="ab"><b>Dormir</b><button data-p="/sleep" data-b='{"sleep":true}'>Dormir</button><button data-p="/sleep" data-b='{"sleep":false}'>Despertar</button></div>
-<div class="ab"><b>Mensaje</b><input id="amsg" maxlength="90" placeholder="Texto para la pantalla"><button id="amsgb">Mostrar 10 s</button></div>
-<div class="ab"><b>Recordatorio</b><input id="arem" maxlength="60" placeholder="Qué recordar"><input id="aremm" type="number" min="1" max="1440" value="10" style="width:64px"> min<button id="aremb">Crear</button><button data-p="/reminders/stop">Parar alarma</button></div>
-<div class="ab"><b>Pomodoro</b><button data-p="/pomodoro" data-b='{"work":25,"break":5,"cycles":4}'>25/5 ×4</button><button data-p="/pomodoro" data-b='{"work":50,"break":10,"cycles":2}'>50/10 ×2</button><button data-p="/pomodoro" data-b='{"stop":true}'>Parar</button></div>
 <div class="ab"><b>Reposo</b><button data-p="/standby" data-b='{"level":"off"}'>Quieto</button><button data-p="/standby" data-b='{"level":"calm"}'>Tranquilo</button><button data-p="/standby" data-b='{"level":"normal"}'>Normal</button><button data-p="/standby" data-b='{"level":"lively"}'>Animado</button></div>
-<div class="ab"><b>Pantalla</b><button data-p="/brightness" data-b='{"auto":true}'>Brillo auto</button><button data-p="/brightness" data-b='{"auto":false}'>Brillo fijo</button><input id="abr" type="range" min="10" max="255" value="65" style="width:120px"><button id="abrb">Fijar</button><button data-p="/subtitles" data-b='{"enabled":true}'>Subtítulos sí</button><button data-p="/subtitles" data-b='{"enabled":false}'>Subtítulos no</button></div>
+<div class="ab"><b>Despierto</b><label class="tg"><input type="checkbox" id="tsl" checked><span></span></label><small id="tsll">despierto</small></div>
+</div>
+<div class="ac"><h3>Luces y pantalla</h3>
+<div class="ab"><b>Luces</b><button data-p="/led" data-b='{"r":255,"g":0,"b":0}' style="background:#c0392b">Rojo</button><button data-p="/led" data-b='{"r":0,"g":200,"b":0}' style="background:#1f8a4c">Verde</button><button data-p="/led" data-b='{"r":0,"g":80,"b":255}' style="background:#2f6fdf">Azul</button><button data-p="/led" data-b='{"r":255,"g":120,"b":0}' style="background:#d97a00">Naranja</button><button data-p="/led" data-b='{"r":200,"g":0,"b":255}' style="background:#8e44ad">Morado</button><button data-p="/led" data-b='{"r":255,"g":255,"b":255}' style="background:#888">Blanco</button><button data-p="/led" data-b='{"rainbow":true}' style="background:linear-gradient(90deg,#e74c3c,#f39c12,#f1c40f,#2ecc71,#3498db,#9b59b6)">Arcoíris</button><button data-p="/led" data-b='{"r":0,"g":0,"b":0}' style="background:#333">Apagar</button></div>
+<div class="ab"><b>Brillo auto</b><label class="tg"><input type="checkbox" id="tab"><span></span></label><input id="abr" type="range" min="10" max="255" value="65" style="width:120px"><button id="abrb">Fijar brillo</button></div>
+<div class="ab"><b>Subtítulos</b><label class="tg"><input type="checkbox" id="tsu"><span></span></label></div>
+<div class="ab"><b>Mensaje</b><input id="amsg" maxlength="90" placeholder="Texto para la pantalla"><button id="amsgb">Mostrar 10 s</button></div>
+</div>
+<div class="ac"><h3>Tiempo</h3>
+<div class="ab"><b>Recordatorio</b><input id="arem" maxlength="60" placeholder="Qué recordar"><input id="aremm" type="number" min="1" max="1440" value="10" style="width:64px"> min<button id="aremb">Crear</button></div>
+<div class="ab"><b>Pomodoro</b><button data-p="/pomodoro" data-b='{"work":25,"break":5,"cycles":4}'>25/5 ×4</button><button data-p="/pomodoro" data-b='{"work":50,"break":10,"cycles":2}'>50/10 ×2</button><button data-p="/pomodoro" data-b='{"stop":true}'>Parar</button></div>
+<div class="ab"><b>Alarma</b><button data-p="/reminders/stop">Parar alarma</button></div>
+</div>
+<div class="ac"><h3>Radio <small id="rst">—</small></h3>
+<div class="ab"><b>Encendida</b><label class="tg"><input type="checkbox" id="tra"><span></span></label><button data-r="prev">⏮</button><button data-r="next">⏭</button><button data-r="vol_down">Vol −</button><button data-r="vol_up">Vol +</button></div>
+<div class="ab"><b>Emisora</b><select id="rsel"><option value="">Elegir…</option></select><button id="rrm" style="display:none">🗑 Quitar</button></div>
+<div class="ab"><b>A mano</b><input id="rname" maxlength="24" placeholder="Nombre" style="width:110px"><input id="rurl" maxlength="300" placeholder="Dirección (http…)" style="flex:1;min-width:160px"></div>
+<div class="ab"><b></b><button id="rplay">▶ Probar</button><button id="radd">➕ Guardar</button></div>
+<div class="ab"><b></b><small id="rmsg"></small></div>
+</div>
+<div class="ac"><h3>Música SD y cámara</h3>
 <div class="ab"><b>Música SD</b><button data-p="/sd/play" data-b='{"path":""}'>Poner</button><button data-p="/sd/next">Siguiente</button><button data-p="/sd/stop">Parar</button><button data-p="/sd/volume" data-b='{"step":-16}'>Vol −</button><button data-p="/sd/volume" data-b='{"step":16}'>Vol +</button><button data-p="/sd/show">Ver la SD</button></div>
-<div class="ab"><b>Radio</b><span id="rst" style="min-width:150px">—</span><button data-r="play">▶ Encender</button><button data-r="stop">⏹ Apagar</button><button data-r="prev">⏮</button><button data-r="next">⏭</button><button data-r="vol_down">Vol −</button><button data-r="vol_up">Vol +</button><select id="rsel"><option value="">Emisora…</option></select></div>
 <div class="ab"><b>Cámara</b><button id="aph">Hacer foto</button></div>
-<div id="ares" style="color:var(--mute);font-size:12px;margin-top:6px"></div>
+</div>
+</div>
+<div id="ares" style="color:var(--mute);font-size:12px;margin-top:8px"></div>
 </section>
 <main id="m"></main>
 <script>
@@ -415,7 +438,7 @@ function render(d){
  $('#m').innerHTML=h;
 }
 let busy=false,lastSeq=-1,hist=null,lastD=null;
-async function tick(){if(busy)return;busy=true;try{const r=await fetch('/status.json',{cache:'no-store'});{const d=await r.json();render(d);try{radioInfo(d)}catch(e){}}$('#st').textContent='updated '+new Date().toLocaleTimeString();}catch(e){$('#st').textContent='offline: '+e.message}busy=false}
+async function tick(){if(busy)return;busy=true;try{const r=await fetch('/status.json',{cache:'no-store'});{const d=await r.json();render(d);try{radioInfo(d)}catch(e){}try{tgSync(d)}catch(e){}}$('#st').textContent='updated '+new Date().toLocaleTimeString();}catch(e){$('#st').textContent='offline: '+e.message}busy=false}
 $('#rs').onclick=async()=>{const b=$('#rs');b.disabled=true;try{const r=await fetch('/status/rescan-grove',{method:'POST'});if(!r.ok)$('#st').textContent='rescan refused ('+r.status+')';await tick();}finally{b.disabled=false}};
 tick();setInterval(tick,2000);loadHist();setInterval(loadHist,60000);
 // Action buttons (18-dic): POST to the robot's own endpoints.
@@ -425,10 +448,18 @@ $('#amsgb').onclick=()=>{const t=$('#amsg').value.trim();if(t)act('/message',JSO
 $('#aremb').onclick=()=>{const t=$('#arem').value.trim()||'Recordatorio';const m=parseInt($('#aremm').value,10)||10;act('/reminders',JSON.stringify({text:t,minutes:m}),$('#aremb'));};
 document.querySelectorAll('#acc button[data-r]').forEach(b=>b.onclick=()=>act('/radio/cmd',JSON.stringify({action:b.dataset.r}),b));
 $('#rsel').onchange=e=>{const v=e.target.value;if(v)act('/radio/cmd',JSON.stringify({action:'play',station:v}),null);e.target.value='';};
+let rCur='';$('#rrm').onclick=()=>{if(rCur)act('/radio/cmd',JSON.stringify({action:'remove',station:rCur}),$('#rrm'));else $('#ares').textContent='no suena ninguna emisora de la lista';};
+function rIn(){const u=$('#rurl').value.trim(),n=$('#rname').value.trim();if(!/^https?:\/\/\S+$/.test(u)||u.length>300||/["\\<>]/.test(u)){$('#ares').textContent='escribe una dirección que empiece por http:// o https://';return null;}return{u,n};}
+$('#rplay').onclick=()=>{const x=rIn();if(x)act('/radio/cmd',JSON.stringify(x.n?{action:'play',url:x.u,name:x.n}:{action:'play',url:x.u}),$('#rplay'));};
+$('#radd').onclick=()=>{const x=rIn();if(!x)return;if(!x.n){$('#ares').textContent='ponle un nombre para la lista';return;}act('/radio/cmd',JSON.stringify({action:'add',url:x.u,name:x.n}),$('#radd'));};
+// Switches: show the robot's state, unless clicked in the last 5 s.
+let tgT=0;const tgs=[['#tsl',d=>!(d.modes&&d.modes.sleep),v=>['/sleep',{sleep:!v}]],['#tab',d=>!!(d.modes&&d.modes.auto_dim),v=>['/brightness',{auto:v}]],['#tsu',d=>!!(d.modes&&d.modes.subtitles),v=>['/subtitles',{enabled:v}]],['#tra',d=>!!(d.radio&&d.radio.on),v=>['/radio/cmd',{action:v?'play':'stop'}]]];
+tgs.forEach(([id,,mk])=>{$(id).onchange=e=>{tgT=Date.now();const [p,b]=mk(e.target.checked);act(p,JSON.stringify(b),null);};});
+function tgSync(d){$('#tra').disabled=!(d.radio&&d.radio.age_s<=15);if(Date.now()-tgT<5000)return;tgs.forEach(([id,get])=>{$(id).checked=get(d)&&!$(id).disabled;});$('#tsll').textContent=(d.modes&&d.modes.sleep)?'dormido':'despierto';}
 let rsKeys='';
-function radioInfo(d){const r=d.radio,el=$('#rst');if(!r){el.textContent='sin datos del PC';return;}
+function radioInfo(d){const r=d.radio,el=$('#rst');if(!r||r.age_s>15){rCur='';$('#rrm').style.display='none';$('#rmsg').textContent='';}if(!r){el.textContent='sin datos del PC';return;}
  if(r.age_s>15){el.textContent='PC desconectado (abre Claude Desktop)';return;}
- el.textContent=r.on?('Radio: '+(r.station||r.key||'?')+' · volumen '+(r.volume!=null?r.volume:'?')):'Radio: apagada';
+ rCur=r.on&&r.key?String(r.key):'';{const cu=Array.isArray(r.custom)?r.custom:[];$('#rrm').style.display=rCur&&cu.includes(rCur)?'':'none';$('#rmsg').textContent=r.message||'';}el.textContent=r.on?('Radio: '+(r.station||r.key||'?')+' · volumen '+(r.volume!=null?r.volume:'?')):'Radio: apagada';
  const st=Array.isArray(r.stations)?r.stations:[],k=JSON.stringify(st);
  if(k!==rsKeys){rsKeys=k;const s=$('#rsel');s.length=1;st.forEach(x=>{if(Array.isArray(x)&&x.length>=2){const o=document.createElement('option');o.value=x[0];o.textContent=x[1];s.appendChild(o);}});}}
 $('#abrb').onclick=()=>act('/brightness',JSON.stringify({display:parseInt($('#abr').value,10),auto:false}),$('#abrb'));

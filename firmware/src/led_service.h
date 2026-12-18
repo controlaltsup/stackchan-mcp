@@ -29,6 +29,8 @@ void getLedState(uint8_t rgb[3], bool& uniform, bool& effectActive, uint8_t effe
 void setLedSleep(bool sleeping);
 // Boot: a short rainbow around the 12 LEDs (blocking), then the base colours.
 void ledBootRainbow(uint32_t durationMs = 1500);
+// Rainbow as the base colours (one hue per LED, kept until another /led).
+bool setLedRainbow(const char** error);
 // Battery at 15 % or less and not on USB power (read every 30 s).
 bool isBatteryLow();
 // False while the LEDs are dark because of idle time or sleep mode.

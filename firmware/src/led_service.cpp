@@ -168,6 +168,22 @@ static void hueToRgb(int hue, uint8_t& r, uint8_t& g, uint8_t& b) {
     }
 }
 
+bool setLedRainbow(const char** error) {
+    if (isCameraSessionActive()) {
+        if (error) *error = "camera session active; try again in a moment";
+        return false;
+    }
+    s_fxActive = false;
+    s_outputOn = true;
+    for (int i = 0; i < LED_COUNT; ++i) {
+        // 0-5 left and 6-11 right: each side gets the whole rainbow.
+        hueToRgb((i % 6) * 60, s_base[i][0], s_base[i][1], s_base[i][2]);
+    }
+    s_baseUniform = false;
+    showBase();
+    return true;
+}
+
 void ledBootRainbow(uint32_t durationMs) {
     if (isCameraSessionActive() || durationMs < 3) return;
     const uint32_t start = millis();

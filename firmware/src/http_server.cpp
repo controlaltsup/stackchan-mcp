@@ -901,6 +901,8 @@ static void handleCameraTune() {
 void setRadioState(const char* json);  // status_service.cpp
 static char s_radioCmdAction[12] = "";
 static char s_radioCmdStation[32] = "";
+static char s_radioCmdUrl[304] = "";   // play / add: a stream typed by hand
+static char s_radioCmdName[64] = "";   // add: name to show in the list
 static uint32_t s_radioCmdMs = 0;
 static constexpr uint32_t RADIO_CMD_MAX_AGE_MS = 10000;
 
@@ -912,7 +914,7 @@ static void handleRadioCmd() {
             return;
         }
         const char* action = doc["action"] | "";
-        static const char* const kActions[] = {"play", "stop", "next", "prev", "vol_up", "vol_down"};
+        static const char* const kActions[] = {"play", "stop", "next", "prev", "vol_up", "vol_down", "add", "remove"};
         bool ok = false;
         for (const char* a : kActions) ok = ok || strcmp(action, a) == 0;
         const char* station = doc["station"] | "";
@@ -920,12 +922,30 @@ static void handleRadioCmd() {
         for (const char* c = station; stationOk && *c; ++c) {
             stationOk = isalnum((unsigned char)*c) || *c == '_' || *c == '-';
         }
-        if (!ok || !stationOk) {
-            server.send(400, "application/json", "{\"success\":false,\"error\":\"bad action or station\"}");
+        // url: http(s)://..., at most 300 bytes, no spaces, quotes, < > or backslash.
+        const char* url = doc["url"] | "";
+        bool urlOk = strlen(url) <= 300 && (*url == 0 || strlen(url) > 8) &&
+                     (*url == 0 || strncmp(url, "http://", 7) == 0 || strncmp(url, "https://", 8) == 0);
+        for (const char* c = url; urlOk && *c; ++c) {
+            urlOk = (unsigned char)*c > 0x20 && *c != 0x7f && *c != '"' && *c != '\\' && *c != '<' && *c != '>';
+        }
+        // name: any text without control characters, under 64 bytes.
+        const char* name = doc["name"] | "";
+        bool nameOk = strlen(name) < sizeof(s_radioCmdName);
+        for (const char* c = name; nameOk && *c; ++c) nameOk = (unsigned char)*c >= 0x20 && *c != 0x7f;
+        const bool isPlay = strcmp(action, "play") == 0;
+        const bool isAdd = strcmp(action, "add") == 0;
+        const bool isRemove = strcmp(action, "remove") == 0;
+        if (ok && isAdd && (!*url || !*name)) ok = false;       // add needs both
+        if (ok && isRemove && !*station) ok = false;            // remove needs the key
+        if (!ok || !stationOk || !urlOk || !nameOk) {
+            server.send(400, "application/json", "{\"success\":false,\"error\":\"bad action, station, url or name\"}");
             return;
         }
         strlcpy(s_radioCmdAction, action, sizeof(s_radioCmdAction));
-        strlcpy(s_radioCmdStation, strcmp(action, "play") == 0 ? station : "", sizeof(s_radioCmdStation));
+        strlcpy(s_radioCmdStation, (isPlay || isRemove) ? station : "", sizeof(s_radioCmdStation));
+        strlcpy(s_radioCmdUrl, (isPlay || isAdd) ? url : "", sizeof(s_radioCmdUrl));
+        strlcpy(s_radioCmdName, (isPlay || isAdd) ? name : "", sizeof(s_radioCmdName));
         s_radioCmdMs = millis();
         if (s_radioCmdMs == 0) s_radioCmdMs = 1;
         server.send(200, "application/json", "{\"success\":true}");
@@ -940,6 +960,8 @@ static void handleRadioCmd() {
     JsonDocument out;
     out["action"] = s_radioCmdAction;
     out["station"] = s_radioCmdStation;
+    if (s_radioCmdUrl[0]) out["url"] = s_radioCmdUrl;
+    if (s_radioCmdName[0]) out["name"] = s_radioCmdName;
     out["age_ms"] = now - s_radioCmdMs;
     if (server.arg("take") == "1") s_radioCmdMs = 0;
     String body;
@@ -949,9 +971,9 @@ static void handleRadioCmd() {
 
 static void handleRadioState() {
     JsonDocument doc;
-    if (!server.hasArg("plain") || server.arg("plain").length() > 1000 ||
+    if (!server.hasArg("plain") || server.arg("plain").length() > 2000 ||
         deserializeJson(doc, server.arg("plain")) != DeserializationError::Ok || !doc.is<JsonObject>()) {
-        server.send(400, "application/json", "{\"success\":false,\"error\":\"give a JSON object under 1000 bytes\"}");
+        server.send(400, "application/json", "{\"success\":false,\"error\":\"give a JSON object under 2000 bytes\"}");
         return;
     }
     String compact;
@@ -1004,6 +1026,16 @@ static void handleLed() {
     if (!server.hasArg("plain") ||
         deserializeJson(doc, server.arg("plain")) != DeserializationError::Ok) {
         server.send(400, "application/json", "{\"success\":false,\"error\":\"json parse error\"}");
+        return;
+    }
+    if (doc["rainbow"] | false) {
+        const char* rerr = "";
+        if (!setLedRainbow(&rerr)) {
+            server.send(409, "application/json", String("{\"success\":false,\"error\":\"") + rerr + "\"}");
+            return;
+        }
+        Serial.println("[HTTP] POST /led -> rainbow");
+        server.send(200, "application/json", "{\"success\":true}");
         return;
     }
     int r = constrain((int)(doc["r"] | 0), 0, 255);
@@ -1160,7 +1192,7 @@ static void handleBrightness() {
 // ────────────────────────────────────────────
 static int8_t s_subtitlesOn = -1;  // -1: not read from NVS yet
 
-static bool subtitlesEnabled() {
+bool subtitlesEnabled() {  // also used by status_service.cpp
     if (s_subtitlesOn < 0) {
         Preferences prefs;
         s_subtitlesOn = 0;

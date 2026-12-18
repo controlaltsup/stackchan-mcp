@@ -82,7 +82,8 @@ small{color:var(--mute)}
 
 <h3 id="botones-status">Botones en /status (sin pedírselo a Claude)</h3>
 <p>En <a href="/status">/status</a> hay una sección <b>Acciones</b> que funciona solo con el robot, sin Claude: cabeza, caras, luces, dormir y despertar, mensaje en pantalla, recordatorio y parar alarma, pomodoro, reposo, brillo automático o fijo (con deslizador), subtítulos, música de la SD y hacer una foto.</p>
-<p>La fila <b>Radio</b> tiene encender, apagar, emisora anterior y siguiente, volumen − y +, y un desplegable de emisoras. Necesita Claude Desktop abierto en el PC; si no lo está, pone «PC desconectado».</p>
+<p>La tarjeta <b>Radio</b> muestra la emisora y el volumen, o «apagada». Cada robot controla su propia radio. Botones: ▶ encender (vuelve a la última emisora), ⏹ apagar, ⏮ / ⏭ emisora anterior o siguiente, − / + volumen (de 10 en 10, entre 5 y 100) y un desplegable para elegir emisora. Necesita Claude Desktop abierto en el PC, que recoge el botón en 1 s; si no lo está, pone «PC desconectado (abre Claude Desktop)» y el botón pulsado se descarta a los 10 s.</p>
+<p><b>Emisoras propias:</b> en la misma tarjeta escribe un nombre y una dirección http(s) (MP3, AAC o .m3u8). «▶ Probar» la pone sin guardarla. «➕ Guardar» la prueba unos 6 a 10 s y, si suena, la añade a la lista y la pone (máximo 8 propias). «🗑 Quitar» aparece al elegir una emisora propia en el desplegable. Debajo sale el resultado («añadida», «no suena: …»). Se guardan en el PC (<code>%USERPROFILE%\.stackchan\radio_emisoras.json</code>) y valen para los dos robots.</p>
 
 <h3 id="voz">Órdenes de voz (las entiende el PC)</h3>
 <p>Solo con Claude Desktop abierto y el modo automático encendido, y nunca de 23:00 a 8:00. Dos formas:</p>
@@ -205,12 +206,12 @@ Start-Process http://192.168.1.243/status</pre>
 <table><tr><th>Emisora</th><th>Nombre para pedirla</th></tr>
 <tr><td>Kiss FM</td><td>kiss</td></tr>
 <tr><td>Rock FM</td><td>rockfm</td></tr>
-<tr><td>FM Radio (Zeno.fm)</td><td>zeno</td></tr>
+<tr><td>FM Radio (Zeno)</td><td>zeno</td></tr>
 <tr><td>LOS40</td><td>los40</td></tr>
 <tr><td>LOS40 Classic</td><td>los40classic</td></tr>
 <tr><td>Radio 3 (RNE)</td><td>radio3</td></tr></table>
 <p>También vale cualquier dirección http(s) de una emisora (MP3, AAC o .m3u8). Robot: Claude, Claudia o los dos. Volumen 5 a 100 (60 si no dices nada); solo cambia la radio, la voz va aparte.</p>
-<p>Ejemplos: «Pon Rock FM en Claude», «Pon Radio 3 en los dos robots a volumen 40», «Baja la radio a 30», «¿Qué suena?», «Para la radio», «Comprueba las emisoras». También se maneja con la fila <b>Radio</b> de <a href="/status">/status</a>.</p>
+<p>Ejemplos: «Pon Rock FM en Claude», «Pon Radio 3 en los dos robots a volumen 40», «Baja la radio a 30», «¿Qué suena?», «Para la radio», «Comprueba las emisoras». Para emisoras propias: «Añade a la radio esta emisora: &lt;dirección&gt;, se llama X» y «Quita la emisora X». También se maneja con la fila <b>Radio</b> de <a href="/status">/status</a>.</p>
 <p><small>Si el robot habla o escucha, la radio se pausa sola y vuelve unos 6 s después. Mientras suena, el micro no oye (las órdenes de voz esperan), el modo automático no hace escenas y las fotos pueden dar «ocupado». Altavoz mono y pequeño (24 kHz). Kiss FM tarda unos 5 s en empezar y suena peor (56 kbps).</small></p>
 </section>
 

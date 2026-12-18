@@ -47,11 +47,113 @@ logger = logging.getLogger(__name__)
 STATIONS: dict[str, tuple[str, str]] = {
     "kiss": ("Kiss FM", "https://kissfm.kissfmradio.cires21.com/kissfm.mp3"),
     "rockfm": ("Rock FM", "https://rockfm-cope-rrcast.flumotion.com/cope/rockfm-low.mp3"),
-    "zeno": ("Zeno.FM (m3cdcomvtlhuv)", "https://stream.zeno.fm/m3cdcomvtlhuv"),
+    "zeno": ("FM Radio (Zeno)", "https://stream.zeno.fm/m3cdcomvtlhuv"),
     "los40": ("LOS40", "https://playerservices.streamtheworld.com/api/livestream-redirect/LOS40.mp3"),
     "los40classic": ("LOS40 Classic", "https://playerservices.streamtheworld.com/api/livestream-redirect/LOS40_CLASSIC.mp3"),
     "radio3": ("Radio 3 (RNE)", "https://rtvelivestream.rtve.es/rtvesec/rne/rne_r3_main.m3u8"),
 }
+BUILTIN_STATIONS = dict(STATIONS)
+
+# Stations the person adds by hand (from /status or with the tool). Kept outside
+# %TEMP% so they survive; keys "u1".."u8".
+CUSTOM_FILE = os.path.join(os.path.expanduser("~"), ".stackchan", "radio_emisoras.json")
+CUSTOM_MAX = 8
+NAME_MAX = 24
+URL_MAX = 300
+_custom_mtime = -1.0
+_custom_lock = threading.Lock()
+
+
+def _clean_name(name: str) -> str:
+    name = "".join(ch for ch in str(name or "") if ch.isprintable() and ch not in '"\\<>').strip()
+    return name[:NAME_MAX]
+
+
+def _valid_url(url: str) -> bool:
+    url = str(url or "").strip()
+    return (url.lower().startswith(("http://", "https://")) and len(url) <= URL_MAX
+            and all(ch.isprintable() and not ch.isspace() and ch not in '"\\<>' for ch in url))
+
+
+def refresh_custom_stations() -> None:
+    """Reload the hand-added stations if the file changed (any process may write it)."""
+    global STATIONS, _custom_mtime
+    try:
+        mtime = os.path.getmtime(CUSTOM_FILE)
+    except OSError:
+        mtime = 0.0
+    if mtime == _custom_mtime:
+        return
+    custom: dict[str, tuple[str, str]] = {}
+    if mtime:
+        try:
+            with open(CUSTOM_FILE, "r", encoding="utf-8") as f:
+                for key, (name, url) in (json.load(f) or {}).items():
+                    if str(key).startswith("u") and _valid_url(url):
+                        custom[str(key)] = (_clean_name(name) or "Mi emisora", url)
+        except Exception:
+            return  # try again next time
+    _custom_mtime = mtime
+    merged = dict(BUILTIN_STATIONS)
+    merged.update(custom)
+    STATIONS = merged  # rebind: readers iterating the old dict are not disturbed
+
+
+def _custom_stations() -> dict[str, tuple[str, str]]:
+    refresh_custom_stations()
+    return {k: v for k, v in STATIONS.items() if k not in BUILTIN_STATIONS}
+
+
+def _save_custom(custom: dict[str, tuple[str, str]]) -> None:
+    os.makedirs(os.path.dirname(CUSTOM_FILE), exist_ok=True)
+    tmp = CUSTOM_FILE + f".{os.getpid()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({k: [n, u] for k, (n, u) in custom.items()}, f, ensure_ascii=False)
+    for _ in range(50):
+        try:
+            os.replace(tmp, CUSTOM_FILE)
+            break
+        except OSError:
+            time.sleep(0.02)
+    refresh_custom_stations()
+
+
+def add_custom_station(name: str, url: str) -> tuple[bool, str]:
+    """Probe the stream and, if it plays, add it to the list. Returns (ok, message)."""
+    url = str(url or "").strip()
+    name = _clean_name(name) or "Mi emisora"
+    if not _valid_url(url):
+        return False, "la dirección debe empezar por http:// o https:// (máx. 300 caracteres)"
+    with _custom_lock:
+        custom = _custom_stations()
+        for key, (_n, u) in custom.items():
+            if u == url:
+                custom[key] = (name, url)
+                _save_custom(custom)
+                return True, f"ya estaba: renombrada a {name}"
+        if len(custom) >= CUSTOM_MAX:
+            return False, f"ya hay {CUSTOM_MAX} emisoras propias; quita una antes"
+    res = probe_station(url)
+    if not res.get("ok"):
+        return False, f"no suena: {str(res.get('error') or 'sin audio')[:80]}"
+    with _custom_lock:
+        custom = _custom_stations()
+        key = next(f"u{i}" for i in range(1, CUSTOM_MAX + 2) if f"u{i}" not in custom)
+        custom[key] = (name, url)
+        _save_custom(custom)
+    return True, f"añadida {name}"
+
+
+def remove_custom_station(key: str) -> tuple[bool, str]:
+    with _custom_lock:
+        custom = _custom_stations()
+        if key not in custom:
+            return False, "solo se pueden quitar emisoras añadidas a mano"
+        name = custom.pop(key)[0]
+        _save_custom(custom)
+    return True, f"quitada {name}"
+
+
 ALIASES = {
     "kissfm": "kiss", "kiss fm": "kiss",
     "rock": "rockfm", "rock fm": "rockfm",
@@ -73,8 +175,9 @@ RECONNECT_WAIT_S = 1.0           # pause before reopening a session the robot dr
 SEND_ERRORS_LOST = 50            # consecutive UDP send errors that count as a lost session
 STATION_STALL_S = 12.0           # no audio from ffmpeg for this long: restart it
 PCM_UDP_PORT_DEFAULT = 9091
-RESEND_LAG_FRAMES = 4            # every frame goes out twice: now and 40 ms later (Wi-Fi drops single
-                                 # packets; the firmware keeps the first copy and ignores the other)
+RESEND_LAGS = (4, 15)            # every frame goes out 3 times: now, 40 ms and 150 ms later (Wi-Fi
+                                 # drops packets, sometimes in bursts; the firmware keeps the first copy)
+BURST_GAP_S = 0.003              # spacing of the start burst, so the robot's Wi-Fi buffer does not overflow
 FFMPEG_RESTART_S = 3.0           # wait before reopening a station that dropped
 DEFAULT_VOLUME = int(os.environ.get("STACKCHAN_RADIO_VOLUME", "60"))
 _HEADER = struct.Struct("<4sBBHIIIHH")  # same packet header as post_pcm_udp_stream
@@ -197,9 +300,16 @@ def _pid_alive(pid: int) -> bool:
 
 def resolve_station(station: str) -> tuple[str, str, str]:
     """Returns (key, name, url). A station key, an alias or an http(s) URL."""
+    refresh_custom_stations()
     raw = (station or "").strip()
     if raw.lower().startswith(("http://", "https://")):
+        for key, (name, url) in STATIONS.items():
+            if url == raw:
+                return key, name, url
         return "url", raw, raw
+    for key, (name, url) in STATIONS.items():
+        if name.lower() == raw.lower():
+            return key, name, url
     key = raw.lower().replace("_", " ").strip()
     key = ALIASES.get(key, key.replace(" ", ""))
     key = ALIASES.get(key, key)
@@ -566,7 +676,7 @@ class _Sender:
         next_at = time.perf_counter()
         lost = False
         send_errors = 0
-        recent: collections.deque = collections.deque(maxlen=RESEND_LAG_FRAMES)
+        recent: collections.deque = collections.deque(maxlen=max(RESEND_LAGS))
         # HTTP checks and file writes run in another thread: a slow answer
         # from the robot must never hold the 10 ms send loop (the firmware
         # ends the session after 0.5 s without packets).
@@ -588,9 +698,10 @@ class _Sender:
                 try:
                     payload = scale_frame(frame, self.volume)
                     self._send(sock, address, token, seq, payload)
-                    if len(recent) == RESEND_LAG_FRAMES:
-                        old_seq, old_payload = recent[0]
-                        self._send(sock, address, token, old_seq, old_payload)
+                    for lag in RESEND_LAGS:
+                        if len(recent) >= lag:
+                            old_seq, old_payload = recent[-lag]
+                            self._send(sock, address, token, old_seq, old_payload)
                     recent.append((seq, payload))
                     send_errors = 0
                 except OSError as exc:  # Wi-Fi drop, no buffers...
@@ -611,6 +722,7 @@ class _Sender:
                     elif delay < -1.0:
                         next_at = time.perf_counter()  # PC stalled for a long time: rebase
                 else:
+                    time.sleep(BURST_GAP_S)
                     next_at = time.perf_counter()
                 if lost_event.is_set():
                     logger.info("Radio %s: robot closed session %s; reopening", self.robot, session_id)
@@ -694,6 +806,8 @@ class Radio:
         self.lock = threading.RLock()
         self.senders: dict[str, _Sender] = {}
         self.stations: dict[str, _Station] = {}
+        self.messages: dict[str, str] = {}     # last line for the /status card, per robot
+        self.state_dirty: set[str] = set()     # robots whose card must be refreshed now
 
     def robots(self, robot: str) -> list[str]:
         r = (robot or "A").strip().lower()
@@ -709,8 +823,10 @@ class Radio:
             raise ValueError("no hay robot B configurado (STACKCHAN_IP_B)")
         return wanted
 
-    def play(self, station: str, robot: str, volume: int) -> str:
+    def play(self, station: str, robot: str, volume: int, display: str = "") -> str:
         key, name, url = resolve_station(station)
+        if key == "url" and _clean_name(display):
+            name = _clean_name(display)
         volume = max(5, min(100, int(volume)))
         robots = self.robots(robot)
         if not shutil.which("ffmpeg"):
@@ -841,6 +957,7 @@ class Radio:
     # the PC reports with POST /radio/state. Any stackchan server polls; take
     # is atomic, so only one of them runs each press.
     def robot_state(self, robot: str) -> dict[str, Any]:
+        refresh_custom_stations()
         entry = ((_shared_read() or {}).get("robots") or {}).get(robot) or {}
         on = entry.get("state") not in (None, "apagada") and _pid_alive(int(entry.get("pid") or 0))
         key = entry.get("key") if entry.get("key") in STATIONS else ("url" if entry.get("key") == "url" else next(iter(STATIONS)))
@@ -852,7 +969,26 @@ class Radio:
             "volume": int(entry.get("volume") or DEFAULT_VOLUME),
             "state": entry.get("state") if on else "apagada",
             "stations": [[k, n] for k, (n, _u) in STATIONS.items()],
+            "custom": [k for k in STATIONS if k not in BUILTIN_STATIONS],
+            "message": self.messages.get(robot, ""),
         }
+
+    def _say_card(self, robot: str, text: str) -> None:
+        """A short line for the Radio card in /status (result of add/remove/errors)."""
+        self.messages[robot] = text[:120]
+        self.state_dirty.add(robot)
+
+    def _add_in_background(self, robot: str, name: str, url: str, then_play: bool, volume: int) -> None:
+        def work():
+            self._say_card(robot, f"Probando {_clean_name(name) or url[:40]}…")
+            ok, msg = add_custom_station(name, url)
+            self._say_card(robot, ("✅ " if ok else "❌ ") + msg)
+            if ok and then_play:
+                try:
+                    self.play(url, robot, volume)
+                except ValueError as exc:
+                    self._say_card(robot, f"❌ {exc}")
+        threading.Thread(target=work, name="radio-add", daemon=True).start()
 
     def handle_button(self, robot: str, cmd: dict[str, Any]) -> str:
         action = str(cmd.get("action") or "").lower()
@@ -860,6 +996,20 @@ class Radio:
         keys = list(STATIONS)
         key = st["key"] if st["key"] in STATIONS else keys[0]
         volume = st["volume"]
+        url = str(cmd.get("url") or "").strip()
+        if action == "play" and url:
+            if not _valid_url(url):
+                self._say_card(robot, "❌ dirección no válida (http:// o https://)")
+                return "url no válida"
+            self._say_card(robot, "")
+            return self.play(url, robot, volume, display=str(cmd.get("name") or "A mano"))  # without saving
+        if action == "add":
+            self._add_in_background(robot, str(cmd.get("name") or ""), url, True, volume)
+            return "añadiendo"
+        if action == "remove":
+            ok, msg = remove_custom_station(str(cmd.get("station") or ""))
+            self._say_card(robot, ("✅ " if ok else "❌ ") + msg)
+            return msg
         if action == "play":
             wanted = str(cmd.get("station") or "")
             if wanted in STATIONS:
@@ -903,6 +1053,9 @@ class Radio:
                         note_activity()
                         logger.info("Radio button on %s: %s -> %s", robot, cmd,
                                     self.handle_button(robot, cmd))
+                        last_state[robot] = 0.0
+                    if robot in self.state_dirty:
+                        self.state_dirty.discard(robot)
                         last_state[robot] = 0.0
                     if time.monotonic() - last_state.get(robot, 0.0) > 4.0:
                         last_state[robot] = time.monotonic()
@@ -949,13 +1102,16 @@ def register_radio_tools(mcp, client: StackchanClient, config: StackchanConfig) 
 
     @mcp.tool()
     def stackchan_radio(action: str = "play", station: str = "", robot: str = "A",
-                        volume: int = DEFAULT_VOLUME) -> str:
+                        volume: int = DEFAULT_VOLUME, name: str = "") -> str:
         """Web radio on the Stack-chans, decoded on the PC and streamed to the robots.
 
-        action: "play" (station required), "stop", "volume", "status", "list" or
-            "test" (decodes each station for a few seconds to check it works).
-        station: kiss, rockfm, zeno, los40, los40classic, radio3, or any
-            http(s) stream URL (MP3, AAC or HLS .m3u8).
+        action: "play" (station required), "stop", "volume", "status", "list",
+            "test" (decodes each station for a few seconds to check it works),
+            "add" (station = stream URL, name = name shown; it is tested first
+            and kept in the list, max 8) or "remove" (station = its key or name).
+        station: kiss, rockfm, zeno, los40, los40classic, radio3, a station
+            added by hand (key u1..u8 or its name), or any http(s) stream URL
+            (MP3, AAC or HLS .m3u8).
         robot: "A" (Claude), "B" (Claudia) or "ambos". "stop" with robot="ambos"
             stops both.
         volume: 5-100 (radio only; speech keeps its own level). Default 60.
@@ -979,6 +1135,13 @@ def register_radio_tools(mcp, client: StackchanClient, config: StackchanConfig) 
                 return radio.set_volume(robot, volume)
             if act in {"status", "estado"}:
                 return radio.status()
+            if act in {"add", "añadir", "anadir", "guardar"}:
+                ok, msg = add_custom_station(name, station)
+                return ("✅ " if ok else "❌ ") + msg
+            if act in {"remove", "borrar", "eliminar"}:
+                key = resolve_station(station)[0] if station and not station.startswith("http") else station
+                ok, msg = remove_custom_station(key)
+                return ("✅ " if ok else "❌ ") + msg
             if act in {"list", "lista"}:
                 return "📻 " + "\n".join(f"{k}: {n} — {u}" for k, (n, u) in STATIONS.items())
             if act in {"test", "probar"}:
@@ -991,7 +1154,7 @@ def register_radio_tools(mcp, client: StackchanClient, config: StackchanConfig) 
                     lines.append(f"{mark} {label}: {res.get('audio_s')} s de audio, primer audio a {res.get('first_audio_s')} s"
                                  + ("" if res["ok"] else f" — {res.get('error')}"))
                 return "\n".join(lines)
-            return "❌ action debe ser play, stop, volume, status, list o test"
+            return "❌ action debe ser play, stop, volume, status, list, test, add o remove"
         except ValueError as exc:
             return f"❌ {exc}"
 

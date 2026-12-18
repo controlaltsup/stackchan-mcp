@@ -869,9 +869,18 @@ static void handleCameraTune() {
             server.send(400, "application/json", "{\"success\":false,\"error\":\"json parse error\"}");
             return;
         }
-        if (doc["contrast"].is<int>()) contrast = doc["contrast"].as<int>();
-        if (doc["exposure"].is<int>()) exposure = doc["exposure"].as<int>();
-        if (!setCameraTune(contrast, exposure)) {
+        bool changed = false;
+        for (const char* key : {"contrast", "exposure"}) {
+            if (doc[key].isNull()) continue;
+            if (!doc[key].is<int>()) {
+                server.send(400, "application/json",
+                            "{\"success\":false,\"error\":\"contrast and exposure must be whole numbers\"}");
+                return;
+            }
+            (strcmp(key, "contrast") == 0 ? contrast : exposure) = doc[key].as<int>();
+            changed = true;
+        }
+        if (changed && !setCameraTune(contrast, exposure)) {
             server.send(400, "application/json",
                         "{\"success\":false,\"error\":\"contrast and exposure go from -2 to 2\"}");
             return;
@@ -879,6 +888,76 @@ static void handleCameraTune() {
     }
     String body = String("{\"success\":true,\"contrast\":") + contrast + ",\"exposure\":" + exposure + "}";
     server.send(200, "application/json", body);
+}
+
+// ────────────────────────────────────────────
+// Web radio buttons (18-dic). The radio runs on the PC, which polls the robot:
+//   POST /radio/cmd {"action":"play|stop|next|prev|vol_up|vol_down","station":"rockfm"}
+//        keeps only the LAST order (a new one replaces it)
+//   GET  /radio/cmd?take=1 → the order and clears it ({} if none; orders older
+//        than 10 s are dropped). Loop task only, so take is atomic.
+//   POST /radio/state {...} → kept and shown in /status.json "radio" (+ age_s)
+// ────────────────────────────────────────────
+void setRadioState(const char* json);  // status_service.cpp
+static char s_radioCmdAction[12] = "";
+static char s_radioCmdStation[32] = "";
+static uint32_t s_radioCmdMs = 0;
+static constexpr uint32_t RADIO_CMD_MAX_AGE_MS = 10000;
+
+static void handleRadioCmd() {
+    if (server.hasArg("plain")) {  // POST (GET never has a body; also works over the relay)
+        JsonDocument doc;
+        if (deserializeJson(doc, server.arg("plain")) != DeserializationError::Ok) {
+            server.send(400, "application/json", "{\"success\":false,\"error\":\"json parse error\"}");
+            return;
+        }
+        const char* action = doc["action"] | "";
+        static const char* const kActions[] = {"play", "stop", "next", "prev", "vol_up", "vol_down"};
+        bool ok = false;
+        for (const char* a : kActions) ok = ok || strcmp(action, a) == 0;
+        const char* station = doc["station"] | "";
+        bool stationOk = strlen(station) < sizeof(s_radioCmdStation);
+        for (const char* c = station; stationOk && *c; ++c) {
+            stationOk = isalnum((unsigned char)*c) || *c == '_' || *c == '-';
+        }
+        if (!ok || !stationOk) {
+            server.send(400, "application/json", "{\"success\":false,\"error\":\"bad action or station\"}");
+            return;
+        }
+        strlcpy(s_radioCmdAction, action, sizeof(s_radioCmdAction));
+        strlcpy(s_radioCmdStation, strcmp(action, "play") == 0 ? station : "", sizeof(s_radioCmdStation));
+        s_radioCmdMs = millis();
+        if (s_radioCmdMs == 0) s_radioCmdMs = 1;
+        server.send(200, "application/json", "{\"success\":true}");
+        return;
+    }
+    const uint32_t now = millis();
+    if (s_radioCmdMs && now - s_radioCmdMs > RADIO_CMD_MAX_AGE_MS) s_radioCmdMs = 0;  // too old
+    if (!s_radioCmdMs) {
+        server.send(200, "application/json", "{}");
+        return;
+    }
+    JsonDocument out;
+    out["action"] = s_radioCmdAction;
+    out["station"] = s_radioCmdStation;
+    out["age_ms"] = now - s_radioCmdMs;
+    if (server.arg("take") == "1") s_radioCmdMs = 0;
+    String body;
+    serializeJson(out, body);
+    server.send(200, "application/json", body);
+}
+
+static void handleRadioState() {
+    JsonDocument doc;
+    if (!server.hasArg("plain") || server.arg("plain").length() > 1000 ||
+        deserializeJson(doc, server.arg("plain")) != DeserializationError::Ok || !doc.is<JsonObject>()) {
+        server.send(400, "application/json", "{\"success\":false,\"error\":\"give a JSON object under 1000 bytes\"}");
+        return;
+    }
+    String compact;
+    serializeJson(doc, compact);
+    setRadioState(compact.c_str());
+    server.send(200, "application/json", "{\"success\":true}");
 }
 
 // GET /env/debug — QMP6988校准字节+原始ADC快照，电脑端验算补偿公式用
@@ -1712,6 +1791,9 @@ void initHttpServer() {
     httpServer.on("/camera/status", HTTP_GET, handleCameraSessionStatus);
     httpServer.on("/camera/tune", HTTP_GET, handleCameraTune);
     httpServer.on("/camera/tune", HTTP_POST, handleCameraTune);
+    httpServer.on("/radio/cmd", HTTP_GET, handleRadioCmd);
+    httpServer.on("/radio/cmd", HTTP_POST, handleRadioCmd);
+    httpServer.on("/radio/state", HTTP_POST, handleRadioState);
     httpServer.on("/face",         HTTP_POST, handleFace);
     httpServer.on("/face",         HTTP_GET,  handleFace);
     httpServer.on("/env",          HTTP_GET,  handleEnv);
@@ -1787,6 +1869,9 @@ void executeFirmwareCommand(FirmwareCommand& command) {
         {"GET", "/sleep", handleSleep},
         {"GET", "/camera/tune", handleCameraTune},
         {"POST", "/camera/tune", handleCameraTune},
+        {"GET", "/radio/cmd", handleRadioCmd},
+        {"POST", "/radio/cmd", handleRadioCmd},
+        {"POST", "/radio/state", handleRadioState},
         {"POST", "/sleep", handleSleep},
         {"POST", "/message", handleMessage},
         {"GET", "/subtitles", handleSubtitles},

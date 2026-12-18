@@ -18,13 +18,13 @@ from typing import Any, Callable
 
 from dataclasses import replace
 
-from .activity import tool_in_use
+from .activity import note_activity, tool_in_use
 from .face_tracking import FaceBox, FaceMotionController, FaceTrackingSettings, select_face
 from .stackchan_config import env_float
 
 logger = logging.getLogger("stackchan.face_follow")
 
-FOLLOW_MAX_SECONDS = 300
+FOLLOW_MAX_SECONDS = 270  # below the 300 s "busy" mark of activity.py
 # Slow on purpose: <= 6 deg per step, one step every >= 0.4 s -> <= 15 deg/s.
 FOLLOW_SETTINGS = FaceTrackingSettings(
     fps=2.0,
@@ -75,6 +75,10 @@ class FaceDetector:
         self.min_face = min_face_pixels
 
     def detect(self, jpeg: bytes) -> tuple[list[FaceBox], int, int]:
+        with _detect_lock:  # OpenCV objects are shared by both robots' threads
+            return self._detect(jpeg)
+
+    def _detect(self, jpeg: bytes) -> tuple[list[FaceBox], int, int]:
         image = self.cv2.imdecode(self.np.frombuffer(jpeg, dtype=self.np.uint8), self.cv2.IMREAD_COLOR)
         if image is None:
             raise ValueError("la cámara devolvió un JPEG no válido")
@@ -89,6 +93,7 @@ class FaceDetector:
 
 _detector: FaceDetector | None = None
 _detector_lock = threading.Lock()
+_detect_lock = threading.Lock()
 
 
 def get_detector() -> FaceDetector:
@@ -103,9 +108,15 @@ class FollowSession:
     """One robot following a face for up to `seconds`."""
 
     def __init__(self, robot: str, client: Any, seconds: float, home: tuple[float, float],
-                 on_end: Callable[[str, str], None] | None = None):
+                 on_end: Callable[[str, str], None] | None = None, *,
+                 get_pose: Callable[[], tuple[float, float] | None],
+                 glide: Callable[[float, float], Any]):
+        """get_pose: checked servo read (None if unknown). glide: slow smooth
+        move (Duo.glide), used for the big moves at the start and the end."""
         self.robot = robot
         self.client = client
+        self.get_pose = get_pose
+        self.glide = glide
         self.seconds = max(5.0, min(float(seconds), FOLLOW_MAX_SECONDS))
         self.home = home
         self.on_end = on_end
@@ -125,80 +136,88 @@ class FollowSession:
     def alive(self) -> bool:
         return self.thread.is_alive()
 
-    def _pose(self) -> tuple[float, float]:
-        try:
-            st = self.client.servo_status()
-            yaw = float(st.get("yaw", {}).get("position", 0)) / 10.0
-            pitch = float(st.get("pitch", {}).get("position", 250)) / 10.0
-            if -128 <= yaw <= 128 and 10 <= pitch <= 80:
-                return yaw, pitch
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("follow %s: servo status failed: %s", self.robot, exc)
-        return self.home
 
     def _run(self) -> None:
         reason = "tiempo acabado"
+        # The autopilot waits while it follows, and while the head goes back.
+        with tool_in_use():
+            camera = False
+            try:
+                camera, reason = self._follow()
+            except Exception as exc:  # noqa: BLE001
+                reason = f"error: {exc}"
+                logger.warning("follow %s: %s", self.robot, exc)
+                camera = True  # unknown state: stop it anyway
+            finally:
+                if camera:
+                    try:
+                        self.client.stop_camera_session()
+                    except Exception:  # noqa: BLE001
+                        pass
+                try:  # back to the usual pose with a slow glide
+                    self.glide(*self.home)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("follow %s: return glide failed: %s", self.robot, exc)
+                self.status = f"terminado: {reason}"
+                if self.on_end:
+                    self.on_end(self.robot, reason)
+
+    def _follow(self) -> tuple[bool, str]:
+        """Returns (camera session maybe open, why it ended)."""
+        detector = get_detector()
         controller = FaceMotionController(FOLLOW_SETTINGS)
-        camera = False
-        try:
-            detector = get_detector()
-            with tool_in_use():  # the autopilot waits while it follows
-                res = self.client.start_camera_session(8000)
-                if not res.get("success"):
-                    reason = f"la cámara no arrancó ({res.get('error', res)})"
-                    return
-                camera = True
-                yaw, pitch = self._pose()
-                # Start from a safe pitch inside the follow range.
-                controller.reset(yaw=max(-60.0, min(yaw, 60.0)), pitch=max(10.0, min(pitch, 55.0)))
+        # Start from a pose inside the follow range, reached by a slow glide.
+        pose = self.get_pose()
+        if pose is None:
+            start = self.home
+            self.glide(*start)
+        else:
+            start = (max(-60.0, min(pose[0], 60.0)), max(10.0, min(pose[1], 55.0)))
+            if abs(start[0] - pose[0]) > 1 or abs(start[1] - pose[1]) > 1:
+                self.glide(*start)
+        controller.reset(yaw=start[0], pitch=start[1])
+        res = self.client.start_camera_session(8000)
+        if not res.get("success"):
+            return True, f"la cámara no arrancó ({res.get('error', res)})"
+        self.status = "buscando una cara"
+        interval = 1.0 / FOLLOW_SETTINGS.fps
+        last_face = time.monotonic()
+        last_note = 0.0
+        previous: tuple[float, float] | None = None
+        lost = False
+        while not self.stop_event.is_set():
+            t0 = time.monotonic()
+            if t0 - self.started >= self.seconds:
+                return True, "tiempo acabado"
+            if t0 - last_note > 10.0:  # keeps the other server's autopilot waiting too
+                note_activity()
+                last_note = t0
+            jpeg, _ = self.client.snapshot_once(preview=False, camera_session=True)
+            if jpeg is None:
+                return True, "la cámara dejó de dar fotos"
+            faces, w, h = detector.detect(jpeg)
+            face = select_face(faces, previous)
+            now = time.monotonic()
+            if face is None:
                 self.status = "buscando una cara"
-                interval = 1.0 / FOLLOW_SETTINGS.fps
-                last_face = time.monotonic()
-                previous = None
-                while not self.stop_event.is_set():
-                    t0 = time.monotonic()
-                    if t0 - self.started >= self.seconds:
-                        break
-                    jpeg, _ = self.client.snapshot_once(preview=False, camera_session=True)
-                    if jpeg is None:
-                        reason = "la cámara dejó de dar fotos"
-                        break
-                    faces, w, h = detector.detect(jpeg)
-                    face = select_face(faces, previous)
-                    now = time.monotonic()
-                    if face is None:
-                        self.status = "buscando una cara"
-                        if now - last_face > 30.0:
-                            reason = "30 s sin ver ninguna cara"
-                            break
-                    else:
-                        self.faces_seen += 1
-                        self.status = "siguiendo una cara"
-                        last_face = now
-                        previous = face.center
-                        cmd = controller.observe(face, frame_width=w, frame_height=h, now=now)
-                        if cmd is not None:
-                            r = self.client.move(cmd.yaw, max(10.0, min(cmd.pitch, 80.0)),
-                                                 cmd.speed, interrupt_gesture=False)
-                            if r.get("success"):
-                                controller.accept(cmd, now=now)
-                                self.moves += 1
-                    self.stop_event.wait(max(0.05, interval - (time.monotonic() - t0)))
-                if self.stop_event.is_set():
-                    reason = "parado"
-        except Exception as exc:  # noqa: BLE001
-            reason = f"error: {exc}"
-            logger.warning("follow %s: %s", self.robot, exc)
-        finally:
-            if camera:
-                try:
-                    self.client.stop_camera_session()
-                except Exception:  # noqa: BLE001
-                    pass
-            try:  # back to the usual pose, slowly
-                self.client.move(self.home[0], self.home[1], 15, interrupt_gesture=False)
-            except Exception:  # noqa: BLE001
-                pass
-            self.status = f"terminado: {reason}"
-            if self.on_end:
-                self.on_end(self.robot, reason)
+                if not lost and now - last_face > FOLLOW_SETTINGS.lost_timeout_seconds:
+                    lost = True  # a new face later starts fresh, not smoothed to the old one
+                    previous = None
+                    controller.reset(yaw=controller.yaw, pitch=controller.pitch)
+                if now - last_face > 30.0:
+                    return True, "30 s sin ver ninguna cara"
+            else:
+                lost = False
+                self.faces_seen += 1
+                self.status = "siguiendo una cara"
+                last_face = now
+                previous = face.center
+                cmd = controller.observe(face, frame_width=w, frame_height=h, now=now)
+                if cmd is not None:
+                    r = self.client.move(cmd.yaw, max(10.0, min(cmd.pitch, 80.0)),
+                                         cmd.speed, interrupt_gesture=False)
+                    if r.get("success") and r.get("ack", True):
+                        controller.accept(cmd, now=now)
+                        self.moves += 1
+            self.stop_event.wait(max(0.05, interval - (time.monotonic() - t0)))
+        return True, "parado"

@@ -1360,6 +1360,7 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
     # ---- tanda 3 (18-dic): camera tuning and face following -----------------
 
     follow_sessions: dict[str, Any] = {}
+    follow_lock = threading.Lock()
 
     @mcp.tool()
     def stackchan_duo_camera(robot: str = "both", contrast: int | None = None,
@@ -1381,7 +1382,7 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
     def stackchan_duo_follow(robot: str = "A", action: str = "start", seconds: int = 60) -> str:
         """Seguir tu cara con la cabeza: el robot hace fotos, el PC busca la cara y gira la
         cabeza despacio para mirarte. robot: A (Claude) o B (Claudia).
-        action: start (seconds 5-300, por defecto 60), stop o status.
+        action: start (seconds 5-270, por defecto 60), stop o status.
         Para solo tras 30 s sin ver ninguna cara. Al acabar vuelve despacio al frente.
         Mientras sigue, el modo automático espera. Necesita OpenCV en el PC."""
         from .face_follow import FollowSession, get_detector
@@ -1389,9 +1390,13 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
         act = {"empezar": "start", "seguir": "start", "parar": "stop", "estado": "status"}.get(
             (action or "start").lower(), (action or "start").lower())
 
+        if act not in ("start", "stop", "status"):
+            return "❌ action: start, stop o status"
+
         def run() -> str:
             out = []
             for r in duo.targets(robot):
+              with follow_lock:
                 cur = follow_sessions.get(r)
                 if act == "stop":
                     if cur and cur.alive():
@@ -1417,7 +1422,11 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
 
                     duo.mark(f"seguir cara {r}")
                     duo.pos[r] = None
-                    s = FollowSession(r, duo.client(r), seconds, (0.0, float(duo.look_y)), ended)
+                    s = FollowSession(
+                        r, duo.client(r), seconds, (0.0, float(duo.look_y)), ended,
+                        get_pose=lambda rb=r: duo.position(rb),
+                        glide=lambda x, y, rb=r: duo.glide(rb, x, y, GLIDE_FACE_DPS),
+                    )
                     follow_sessions[r] = s
                     s.start()
                     out.append(f"{robot_label(r)}: siguiendo tu cara {int(s.seconds)} s")

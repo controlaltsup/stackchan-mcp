@@ -31,7 +31,7 @@ tr.me td{font-weight:600}
 small{color:var(--mute)}
 </style></head><body>
 <header><h1>Stack-chan: guía de uso</h1><a class="btn" href="/status">Volver a /status</a></header>
-<nav><a href="#robots">Robots</a><a href="#toques">Toques</a><a href="#botones">Botones</a><a href="#noche">Noche</a><a href="#alarmas">Alarmas</a><a href="#voz">Voz</a><a href="#web">Páginas web</a><a href="#ps">PowerShell</a><a href="#uno">Claude: un robot</a><a href="#duo">Claude: los dos</a><a href="#radio">Radio</a></nav>
+<nav><a href="#robots">Robots</a><a href="#toques">Toques</a><a href="#botones">Botones</a><a href="#noche">Noche</a><a href="#alarmas">Alarmas</a><a href="#botones-status">Botones en /status</a><a href="#voz">Voz</a><a href="#web">Páginas web</a><a href="#ps">PowerShell</a><a href="#uno">Claude: un robot</a><a href="#duo">Claude: los dos</a><a href="#radio">Radio</a></nav>
 <main>
 
 <section id="robots"><h2>Los dos robots</h2>
@@ -80,6 +80,10 @@ small{color:var(--mute)}
 <tr><td>RST mantenido 3 s, hasta el LED verde</td><td>Modo descarga, por si pio no consigue grabar</td></tr></table>
 <p>Si no encuentra el Wi-Fi, crea la red abierta <b>StackChan-Setup</b>: conéctate con el móvil y abre <code>http://192.168.4.1</code>.</p>
 
+<h3 id="botones-status">Botones en /status (sin pedírselo a Claude)</h3>
+<p>En <a href="/status">/status</a> hay una sección <b>Acciones</b> que funciona solo con el robot, sin Claude: cabeza, caras, luces, dormir y despertar, mensaje en pantalla, recordatorio y parar alarma, pomodoro, reposo, brillo automático o fijo (con deslizador), subtítulos, música de la SD y hacer una foto.</p>
+<p>La fila <b>Radio</b> tiene encender, apagar, emisora anterior y siguiente, volumen − y +, y un desplegable de emisoras. Necesita Claude Desktop abierto en el PC; si no lo está, pone «PC desconectado».</p>
+
 <h3 id="voz">Órdenes de voz (las entiende el PC)</h3>
 <p>Solo con Claude Desktop abierto y el modo automático encendido, y nunca de 23:00 a 8:00. Dos formas:</p>
 <p>1. El nombre al principio: «Oye Claude, baila», «Claudia, cuéntame un chiste», «Chicos, hablad entre vosotros». Empezar con «Oye» ayuda, porque el micro a veces se come la primera palabra.<br>
@@ -112,6 +116,8 @@ small{color:var(--mute)}
 <tr><td><a href="/standby">/standby</a></td><td>Cómo se mueve en reposo</td></tr>
 <tr><td><a href="/reminders">/reminders</a> y <a href="/pomodoro">/pomodoro</a></td><td>Recordatorios pendientes y pomodoro</td></tr>
 <tr><td><a href="/subtitles">/subtitles</a></td><td>Si los subtítulos están encendidos</td></tr>
+<tr><td><a href="/camera/tune">/camera/tune</a></td><td>Contraste y exposición de la cámara</td></tr>
+<tr><td><a href="/radio/state">/radio/state</a></td><td>Qué emisora suena y a qué volumen</td></tr>
 <tr><td><a href="/sleep">/sleep</a></td><td>Si está dormido</td></tr>
 <tr><td><a href="/face">/face</a></td><td>Cara puesta</td></tr>
 <tr><td><a href="/sd/list">/sd/list</a> y <a href="/sd/status">/sd/status</a></td><td>Archivos y estado de la microSD</td></tr>
@@ -185,6 +191,8 @@ Start-Process http://192.168.1.243/status</pre>
 <tr><td><code>stackchan_duo_standby</code></td><td>Movimiento en reposo: quieto, tranquilo, normal, animado; ritmo lento, normal, rápido; se guarda</td><td>«Pon a Claudia tranquila y lenta en reposo»</td></tr>
 <tr><td><code>stackchan_duo_reminder</code></td><td>Recordatorios: crear (en N minutos o a una hora), ver, borrar, parar la alarma</td><td>«Recuérdame en 20 minutos sacar la ropa» / «Recuérdame a las 18:30 regar las plantas»</td></tr>
 <tr><td><code>stackchan_duo_pomodoro</code></td><td>Pomodoro: empezar (trabajo, descanso, ciclos), parar, ver cómo va</td><td>«Empieza un pomodoro de 25 y 5 en Claude» / «¿Cuánto queda del pomodoro?»</td></tr>
+<tr><td><code>stackchan_duo_camera</code></td><td>Contraste y exposición de la cámara, de -2 a 2 (0 = normal); se guarda</td><td>«Sube un poco el contraste de la cámara de Claudia»</td></tr>
+<tr><td><code>stackchan_duo_follow</code></td><td>Seguir tu cara con la cabeza, suave (5 a 270 s); para sola tras 30 s sin verte. Necesita OpenCV en el PC</td><td>«Claude, sígueme con la mirada un minuto»</td></tr>
 <tr><td><code>stackchan_duo_volume</code></td><td>Volumen de su voz (20 a 200 %, 100 = normal)</td><td>«Sube el volumen de Claudia a 140»</td></tr>
 <tr><td><code>stackchan_duo_sleep</code></td><td>Dormir o despertar uno o los dos</td><td>«Duerme a los dos robots» / «Despierta a Claudia»</td></tr>
 <tr><td><code>stackchan_duo_autopilot</code></td><td>Modo automático: escenas solas cada 1 a 3 min si nadie los usa (en silencio de 23 a 8)</td><td>«Apaga el modo automático» / «¿Cómo va el modo automático?»</td></tr>
@@ -202,7 +210,7 @@ Start-Process http://192.168.1.243/status</pre>
 <tr><td>LOS40 Classic</td><td>los40classic</td></tr>
 <tr><td>Radio 3 (RNE)</td><td>radio3</td></tr></table>
 <p>También vale cualquier dirección http(s) de una emisora (MP3, AAC o .m3u8). Robot: Claude, Claudia o los dos. Volumen 5 a 100 (60 si no dices nada); solo cambia la radio, la voz va aparte.</p>
-<p>Ejemplos: «Pon Rock FM en Claude», «Pon Radio 3 en los dos robots a volumen 40», «Baja la radio a 30», «¿Qué suena?», «Para la radio», «Comprueba las emisoras».</p>
+<p>Ejemplos: «Pon Rock FM en Claude», «Pon Radio 3 en los dos robots a volumen 40», «Baja la radio a 30», «¿Qué suena?», «Para la radio», «Comprueba las emisoras». También se maneja con la fila <b>Radio</b> de <a href="/status">/status</a>.</p>
 <p><small>Si el robot habla o escucha, la radio se pausa sola y vuelve unos 6 s después. Mientras suena, el micro no oye (las órdenes de voz esperan), el modo automático no hace escenas y las fotos pueden dar «ocupado». Altavoz mono y pequeño (24 kHz). Kiss FM tarda unos 5 s en empezar y suena peor (56 kbps).</small></p>
 </section>
 

@@ -32,6 +32,7 @@
 #define CAM_PIN_PCLK    45
 
 static bool cameraReady = false;
+static void applyCameraTune();  // GC0308 tuning, defined below
 static bool cameraSessionActive = false;
 static uint32_t cameraSessionDeadlineMs = 0;
 static uint32_t cameraSessionTimeoutMs = 0;

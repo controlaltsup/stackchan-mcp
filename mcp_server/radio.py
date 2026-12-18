@@ -66,10 +66,15 @@ SILENCE = b"\x00" * PCM_UDP_FRAME_BYTES
 START_BURST_FRAMES = 40          # 0.4 s sent at once so the firmware starts (needs 12)
 QUEUE_MAX_FRAMES = 300           # 3 s per robot; older frames are dropped if the PC falls behind
 QUEUE_TARGET_FRAMES = 150        # above this the sender drops 1 frame in 50 (clock drift)
-STATUS_CHECK_S = 5.0             # how often a sender checks the robot still has our session
-RESUME_QUIET_S = float(os.environ.get("STACKCHAN_RADIO_RESUME_S", "6"))
+STATUS_CHECK_S = 2.0             # how often a sender checks the robot still has our session
+RESUME_QUIET_S = float(os.environ.get("STACKCHAN_RADIO_RESUME_S", "8"))
 BUSY_RETRY_S = 2.0
-RECONNECT_WAIT_S = 4.0           # pause before reopening a session the robot dropped
+RECONNECT_WAIT_S = 1.0           # pause before reopening a session the robot dropped
+SEND_ERRORS_LOST = 50            # consecutive UDP send errors that count as a lost session
+STATION_STALL_S = 12.0           # no audio from ffmpeg for this long: restart it
+PCM_UDP_PORT_DEFAULT = 9091
+RESEND_LAG_FRAMES = 4            # every frame goes out twice: now and 40 ms later (Wi-Fi drops single
+                                 # packets; the firmware keeps the first copy and ignores the other)
 FFMPEG_RESTART_S = 3.0           # wait before reopening a station that dropped
 DEFAULT_VOLUME = int(os.environ.get("STACKCHAN_RADIO_VOLUME", "60"))
 _HEADER = struct.Struct("<4sBBHIIIHH")  # same packet header as post_pcm_udp_stream
@@ -80,33 +85,91 @@ _HEADER = struct.Struct("<4sBBHIIIHH")  # same packet header as post_pcm_udp_str
 #   robots: {A: {gen, pid, ip, station, volume, state, updated}}
 #   yield:  {ip: wall time of the last "pause, I am going to speak"}
 SHARED_FILE = os.path.join(tempfile.gettempdir(), "stackchan_radio.json")
+LOCK_FILE = SHARED_FILE + ".lock"
 _shared_lock = threading.Lock()
 
 
-def _shared_read() -> dict:
-    try:
-        with open(SHARED_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        return data if isinstance(data, dict) else {}
-    except Exception:
-        return {}
+class _FileLock:
+    """Cross-process lock (both stackchan servers) around read-modify-write."""
+
+    def __enter__(self):
+        self.f = open(LOCK_FILE, "a+b")
+        deadline = time.monotonic() + 2.0
+        while True:
+            try:
+                if sys.platform == "win32":
+                    import msvcrt
+                    self.f.seek(0)
+                    msvcrt.locking(self.f.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(self.f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                self.locked = True
+                return self
+            except OSError:
+                if time.monotonic() > deadline:
+                    self.locked = False  # go on unlocked rather than hang
+                    return self
+                time.sleep(0.01)
+
+    def __exit__(self, *exc):
+        try:
+            if self.locked:
+                if sys.platform == "win32":
+                    import msvcrt
+                    self.f.seek(0)
+                    msvcrt.locking(self.f.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(self.f.fileno(), fcntl.LOCK_UN)
+        except OSError:
+            pass
+        self.f.close()
+        return False
 
 
-def _shared_update(change) -> dict:
-    """Read, change (a function on the dict) and write back atomically."""
-    with _shared_lock:
+def _shared_read() -> dict | None:
+    """The shared state, or None when it cannot be read right now (retry later)."""
+    for attempt in range(3):
+        try:
+            with open(SHARED_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            return data if isinstance(data, dict) else {}
+        except FileNotFoundError:
+            return {}
+        except Exception:
+            time.sleep(0.01)
+    return None
+
+
+def _shared_update(change) -> bool:
+    """Read, change (a function on the dict) and write back. False if the write failed."""
+    with _shared_lock, _FileLock():
         data = _shared_read()
+        if data is None:
+            return False
         data.setdefault("robots", {})
         data.setdefault("yield", {})
         change(data)
+        tmp = f"{SHARED_FILE}.{os.getpid()}.tmp"
         try:
-            tmp = f"{SHARED_FILE}.{os.getpid()}.tmp"
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(data, f)
-            os.replace(tmp, SHARED_FILE)
         except OSError:
-            pass
-        return data
+            return False
+        deadline = time.monotonic() + 1.0
+        while True:
+            try:
+                os.replace(tmp, SHARED_FILE)  # Windows refuses while someone has it open
+                return True
+            except OSError:
+                if time.monotonic() > deadline:
+                    try:
+                        os.remove(tmp)
+                    except OSError:
+                        pass
+                    return False
+                time.sleep(0.01)
 
 
 def _pid_alive(pid: int) -> bool:
@@ -114,12 +177,16 @@ def _pid_alive(pid: int) -> bool:
         return True
     if sys.platform == "win32":
         import ctypes
-        handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)  # QUERY_LIMITED_INFORMATION
+        from ctypes import wintypes
+        k32 = ctypes.windll.kernel32
+        k32.OpenProcess.restype = wintypes.HANDLE
+        k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        handle = k32.OpenProcess(0x1000, False, pid)  # QUERY_LIMITED_INFORMATION
         if not handle:
             return False
-        code = ctypes.c_ulong()
-        ctypes.windll.kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
-        ctypes.windll.kernel32.CloseHandle(handle)
+        code = wintypes.DWORD()
+        k32.GetExitCodeProcess(wintypes.HANDLE(handle), ctypes.byref(code))
+        k32.CloseHandle(wintypes.HANDLE(handle))
         return code.value == 259  # STILL_ACTIVE
     try:
         os.kill(pid, 0)
@@ -147,7 +214,8 @@ def ffmpeg_command(url: str, ffmpeg_bin: str) -> list[str]:
     if not url.lower().split("?")[0].endswith(".m3u8"):
         # Icecast/Shoutcast: reopen the HTTP stream if it drops.
         cmd += ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"]
-    cmd += ["-user_agent", "Mozilla/5.0 (stackchan-radio)", "-i", url,
+    cmd += ["-rw_timeout", "15000000",  # 15 s without data: fail instead of hanging
+            "-user_agent", "Mozilla/5.0 (stackchan-radio)", "-i", url,
             "-vn", "-ac", "1", "-ar", str(PCM_SAMPLE_RATE), "-f", "s16le", "pipe:1"]
     return cmd
 
@@ -167,6 +235,10 @@ def probe_station(url: str, seconds: float = 6.0) -> dict[str, Any]:
         return {"ok": False, "error": "ffmpeg no está en el PATH"}
     started = time.monotonic()
     proc = subprocess.Popen(ffmpeg_command(url, ffmpeg_bin), **_popen_kwargs())
+    stderr_tail: collections.deque = collections.deque(maxlen=20)
+    threading.Thread(target=_Station._drain_stderr, args=(proc, stderr_tail), daemon=True).start()
+    killer = threading.Timer(seconds + 10, proc.kill)  # a read that never returns
+    killer.start()
     got = bytearray()
     first_audio_s = None
     try:
@@ -178,8 +250,13 @@ def probe_station(url: str, seconds: float = 6.0) -> dict[str, Any]:
                 first_audio_s = round(time.monotonic() - started, 1)
             got.extend(chunk)
     finally:
+        killer.cancel()
         proc.kill()
-        _, err = proc.communicate(timeout=5)
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+    err = " | ".join(stderr_tail)
     samples = array.array("h")
     samples.frombytes(bytes(got[: len(got) - len(got) % 2]))
     peak = max((abs(s) for s in samples), default=0)
@@ -187,7 +264,7 @@ def probe_station(url: str, seconds: float = 6.0) -> dict[str, Any]:
     ok = audio_s >= min(3.0, seconds * 0.5) and peak > 300
     result: dict[str, Any] = {"ok": ok, "audio_s": audio_s, "first_audio_s": first_audio_s, "peak": peak}
     if not ok:
-        result["error"] = (err or b"").decode("utf-8", "replace").strip()[-300:] or "sin audio"
+        result["error"] = err[-300:] or "sin audio"
     return result
 
 
@@ -223,10 +300,11 @@ class _Station:
                 self.queues[robot] = queue
             return queue
 
-    def remove_listener(self, robot: str) -> bool:
-        """Returns True when nobody is left listening."""
+    def remove_listener(self, robot: str, queue: collections.deque) -> bool:
+        """Removes this queue (not a newer one of the same robot). True when nobody is left."""
         with self.lock:
-            self.queues.pop(robot, None)
+            if self.queues.get(robot) is queue:
+                del self.queues[robot]
             return not self.queues
 
     def start(self) -> None:
@@ -255,11 +333,14 @@ class _Station:
                 continue
             stderr_tail: collections.deque = collections.deque(maxlen=20)
             threading.Thread(target=self._drain_stderr, args=(self.proc, stderr_tail), daemon=True).start()
+            self.last_data = time.monotonic()
+            threading.Thread(target=self._watchdog, args=(self.proc,), daemon=True).start()
             pending = b""
             while not self.stop_event.is_set():
                 chunk = self.proc.stdout.read(PCM_UDP_FRAME_BYTES * 4)
                 if not chunk:
                     break
+                self.last_data = time.monotonic()
                 pending += chunk
                 usable = len(pending) - len(pending) % PCM_UDP_FRAME_BYTES
                 with self.lock:
@@ -279,6 +360,18 @@ class _Station:
             self.last_error = " | ".join(stderr_tail)[-300:] or "la emisora cortó"
             logger.warning("Radio %s: ffmpeg ended (%s); reopening", self.name, self.last_error)
             self.stop_event.wait(FFMPEG_RESTART_S)
+
+    def _watchdog(self, proc: subprocess.Popen) -> None:
+        """Kill ffmpeg if the station connection stalls without closing."""
+        while proc.poll() is None and not self.stop_event.is_set():
+            if time.monotonic() - self.last_data > STATION_STALL_S:
+                logger.warning("Radio %s: no audio for %.0f s; restarting ffmpeg", self.name, STATION_STALL_S)
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+                return
+            time.sleep(1.0)
 
     @staticmethod
     def _drain_stderr(proc: subprocess.Popen, tail: collections.deque) -> None:
@@ -315,6 +408,7 @@ class _Sender:
         self.sessions = 0
         self._shared_mtime = 0.0
         self._last_publish = 0.0
+        self.exited = False                  # on_exit already ran (guarded by Radio.lock)
         self.thread = threading.Thread(target=self._run, name=f"radio-send-{robot}", daemon=True)
 
     def start(self) -> None:
@@ -339,9 +433,13 @@ class _Sender:
         except OSError:
             mtime = 0.0
         if mtime != self._shared_mtime:
-            self._shared_mtime = mtime
             data = _shared_read()
-            entry = (data.get("robots") or {}).get(self.robot) or {}
+            if data is None:
+                return  # unreadable right now: keep the old mtime and retry next time
+            self._shared_mtime = mtime
+            entry = (data.get("robots") or {}).get(self.robot)
+            if not isinstance(entry, dict):
+                return
             if entry.get("gen") != self.gen or entry.get("pid") != os.getpid():
                 self.stop_event.set()  # stopped or replaced from somewhere else
                 return
@@ -352,8 +450,6 @@ class _Sender:
             if isinstance(asked, (int, float)) and asked > self.last_yield:
                 self.last_yield = asked
                 self.paused.set()
-        if time.monotonic() - self._last_publish > 2.0:
-            self._publish()
 
     def _publish(self) -> None:
         self._last_publish = time.monotonic()
@@ -366,52 +462,68 @@ class _Sender:
                 entry.update(state=state, sent_s=sent, silence_s=silence, restarts=self.station.restarts,
                              error=self.station.last_error if self.station.restarts else "",
                              updated=time.time())
-        data = _shared_update(change)
-        try:
-            self._shared_mtime = os.path.getmtime(SHARED_FILE)
-        except OSError:
-            pass
-        del data
+        _shared_update(change)  # leaves _shared_mtime alone: the send loop re-reads it
 
     # -- thread ---------------------------------------------------------
     def _run(self) -> None:
         try:
             while not self.stop_event.is_set():
-                self._poll_shared()
-                if self.paused.is_set():
-                    self.state = "en pausa (habla o escucha)"
-                    if not self._wait_quiet():
-                        continue
-                    self.paused.clear()
                 try:
-                    session = self.client.start_audio_session()
-                except requests.RequestException as exc:
-                    self.state = f"sin conexión con el robot ({exc.__class__.__name__})"
-                    self.stop_event.wait(BUSY_RETRY_S)
-                    continue
-                if not session.get("success"):
-                    self.state = f"robot ocupado ({session.get('error', '?')})"
-                    self.stop_event.wait(BUSY_RETRY_S)
-                    continue
-                self.sessions += 1
-                self.idle.clear()
-                try:
-                    lost = self._stream(session)
-                finally:
+                    self._run_once()
+                except Exception:
+                    logger.exception("Radio %s: sender error; retrying", self.robot)
+                    self.state = "error, reintentando"
                     self.idle.set()
-                if lost and not self.stop_event.is_set():
-                    # The robot closed the session by itself: do not reopen in a tight loop.
-                    self.state = "reconectando"
-                    self.stop_event.wait(RECONNECT_WAIT_S)
+                    self.stop_event.wait(BUSY_RETRY_S)
         finally:
             self.idle.set()
+            self.state = "apagada"
+            self._publish()  # only writes if the entry is still ours
             self.on_exit(self)
+
+    def _run_once(self) -> None:
+        self._poll_shared()
+        if time.monotonic() - self._last_publish > 2.0:
+            self._publish()
+        if self.paused.is_set():
+            self.state = "en pausa (habla o escucha)"
+            if not self._wait_quiet():
+                return
+            self.paused.clear()
+            if time.time() - self.last_yield < RESUME_QUIET_S:
+                self.paused.set()  # a new pause request arrived meanwhile
+                return
+            self.queue.clear()  # do not play the seconds buffered during the pause
+        self.idle.clear()  # from here a yield waits until our session is closed
+        try:
+            try:
+                session = self.client.start_audio_session()
+            except (requests.RequestException, ValueError) as exc:
+                self.state = f"sin conexión con el robot ({exc.__class__.__name__})"
+                self.idle.set()
+                self.stop_event.wait(BUSY_RETRY_S)
+                return
+            if not session.get("success"):
+                self.state = f"robot ocupado ({session.get('error', '?')})"
+                self.idle.set()
+                self.stop_event.wait(BUSY_RETRY_S)
+                return
+            self.sessions += 1
+            lost = self._stream(session)
+        finally:
+            self.idle.set()
+        if lost and not self.stop_event.is_set():
+            # The robot closed the session by itself: do not reopen in a tight loop.
+            self.state = "reconectando"
+            self.stop_event.wait(RECONNECT_WAIT_S)
 
     def _wait_quiet(self) -> bool:
         """True once the robot has been idle for RESUME_QUIET_S since the last pause request."""
         quiet_since = None
         while not self.stop_event.is_set():
             self._poll_shared()
+            if time.monotonic() - self._last_publish > 2.0:
+                self._publish()
             if time.time() - self.last_yield < RESUME_QUIET_S:
                 quiet_since = None
                 self.stop_event.wait(0.3)
@@ -437,7 +549,7 @@ class _Sender:
         """Streams until stopped or paused. Returns True if the robot lost the session."""
         session_id = str(session.get("session", ""))
         token = int(session.get("token", 0))
-        port = int(session.get("udp_port", 0))
+        port = int(session.get("udp_port") or PCM_UDP_PORT_DEFAULT)
         self.session_id = session_id
         address = (self.ip, port)
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -452,8 +564,16 @@ class _Sender:
             time.sleep(0.02)
         self.state = "sonando"
         next_at = time.perf_counter()
-        last_check = time.monotonic()
         lost = False
+        send_errors = 0
+        recent: collections.deque = collections.deque(maxlen=RESEND_LAG_FRAMES)
+        # HTTP checks and file writes run in another thread: a slow answer
+        # from the robot must never hold the 10 ms send loop (the firmware
+        # ends the session after 0.5 s without packets).
+        lost_event = threading.Event()
+        done_event = threading.Event()
+        threading.Thread(target=self._watch, args=(session_id, lost_event, done_event),
+                         name=f"radio-watch-{self.robot}", daemon=True).start()
         try:
             while not self.stop_event.is_set() and not self.paused.is_set():
                 burst = seq < START_BURST_FRAMES
@@ -465,7 +585,20 @@ class _Sender:
                 except IndexError:
                     frame = SILENCE
                     self.silence_frames += 1
-                self._send(sock, address, token, seq, scale_frame(frame, self.volume))
+                try:
+                    payload = scale_frame(frame, self.volume)
+                    self._send(sock, address, token, seq, payload)
+                    if len(recent) == RESEND_LAG_FRAMES:
+                        old_seq, old_payload = recent[0]
+                        self._send(sock, address, token, old_seq, old_payload)
+                    recent.append((seq, payload))
+                    send_errors = 0
+                except OSError as exc:  # Wi-Fi drop, no buffers...
+                    send_errors += 1
+                    if send_errors >= SEND_ERRORS_LOST:
+                        logger.warning("Radio %s: UDP send keeps failing (%s)", self.robot, exc)
+                        lost = True
+                        return True
                 seq += 1
                 self.frames_sent += 1
                 if seq % 10 == 0:
@@ -479,18 +612,26 @@ class _Sender:
                         next_at = time.perf_counter()  # PC stalled for a long time: rebase
                 else:
                     next_at = time.perf_counter()
-                if time.monotonic() - last_check > STATUS_CHECK_S:
-                    last_check = time.monotonic()
-                    if not self._session_alive(session_id):
-                        logger.info("Radio %s: robot closed session %s; reopening", self.robot, session_id)
-                        lost = True
-                        return True
+                if lost_event.is_set():
+                    logger.info("Radio %s: robot closed session %s; reopening", self.robot, session_id)
+                    lost = True
+                    return True
             return False
         finally:
+            done_event.set()
             # Never DELETE /audio/session: on firmware b3e8588 the HTTP stop races
             # with the pcmStream task closing the session itself and panics in
             # i2s_write. END packets make that task close it on its own.
             if not lost:
+                if seq == 0:
+                    # The firmware ignores END until it has a first frame (it
+                    # would wait for its 5 s preroll timeout): send one silent
+                    # frame first so it closes the session at once.
+                    try:
+                        self._send(sock, address, token, 0, SILENCE)
+                    except OSError:
+                        pass
+                    seq = 1
                 for _ in range(3):
                     try:
                         self._send(sock, address, token, seq, b"", end=True)
@@ -514,6 +655,17 @@ class _Sender:
             if not active or str(status.get("udp_audio_session") or "") != session_id:
                 return
             time.sleep(0.1)
+
+    def _watch(self, session_id: str, lost_event: threading.Event, done_event: threading.Event) -> None:
+        last_check = time.monotonic()
+        while not done_event.wait(1.0):
+            if time.monotonic() - self._last_publish > 2.0:
+                self._publish()
+            if time.monotonic() - last_check > STATUS_CHECK_S:
+                last_check = time.monotonic()
+                if not done_event.is_set() and not self._session_alive(session_id):
+                    lost_event.set()
+                    return
 
     def _session_alive(self, session_id: str) -> bool:
         try:
@@ -561,9 +713,11 @@ class Radio:
         key, name, url = resolve_station(station)
         volume = max(5, min(100, int(volume)))
         robots = self.robots(robot)
+        if not shutil.which("ffmpeg"):
+            raise ValueError("ffmpeg no está en el PATH del PC")
+        for r in robots:
+            self._stop_local(r)
         with self.lock:
-            for r in robots:
-                self._stop_local(r)
             gens: dict[str, int] = {}
 
             def change(data):
@@ -571,9 +725,10 @@ class Radio:
                     old = data["robots"].get(r) or {}
                     gens[r] = int(old.get("gen") or 0) + 1
                     data["robots"][r] = {"gen": gens[r], "pid": os.getpid(), "ip": self.clients[r].config.stackchan_ip,
-                                         "station": name, "volume": volume, "state": "arrancando",
+                                         "station": name, "key": key, "url": url, "volume": volume, "state": "arrancando",
                                          "updated": time.time()}
-            _shared_update(change)
+            if not _shared_update(change):
+                raise ValueError("no pude guardar el estado de la radio (archivo ocupado); prueba otra vez")
             st = self.stations.get(url)
             if st is None or st.stop_event.is_set():
                 st = _Station(key, name, url)
@@ -596,15 +751,19 @@ class Radio:
                     if _pid_alive(int(entry.get("pid") or 0)):
                         stopped.append(r)
                     entry.update(gen=int(entry.get("gen") or 0) + 1, state="apagada", updated=time.time())
-        _shared_update(change)
-        with self.lock:
-            for r in robots:
-                if self._stop_local(r) and r not in stopped:
-                    stopped.append(r)
+        saved = _shared_update(change)
+        for r in robots:
+            if self._stop_local(r) and r not in stopped:
+                stopped.append(r)
+        if not saved:
+            return "❌ No pude guardar la parada (archivo ocupado); prueba otra vez."
         return "⏹️ Radio parada en " + ", ".join(sorted(stopped)) if stopped else "La radio no estaba sonando."
 
     def _stop_local(self, robot: str) -> bool:
-        sender = self.senders.get(robot)
+        """Stops this process's sender for the robot. Never call it holding self.lock
+        (the sender's exit callback takes it, so the join would wait 3 s)."""
+        with self.lock:
+            sender = self.senders.pop(robot, None)
         if sender is None:
             return False
         sender.stop()
@@ -613,10 +772,13 @@ class Radio:
 
     def _sender_exited(self, sender: _Sender) -> None:
         with self.lock:
+            if sender.exited:
+                return
+            sender.exited = True
             if self.senders.get(sender.robot) is sender:
                 del self.senders[sender.robot]
             st = sender.station
-            if st.remove_listener(sender.robot):
+            if st.remove_listener(sender.robot, sender.queue):
                 st.stop()
                 if self.stations.get(st.url) is st:
                     del self.stations[st.url]
@@ -632,7 +794,8 @@ class Radio:
                 if entry and entry.get("state") != "apagada" and _pid_alive(int(entry.get("pid") or 0)):
                     entry["volume"] = volume
                     changed.append(r)
-        _shared_update(change)
+        if not _shared_update(change):
+            return "❌ No pude guardar el volumen (archivo ocupado); prueba otra vez."
         with self.lock:
             for r in robots:
                 if r in self.senders:
@@ -644,7 +807,7 @@ class Radio:
         ip = getattr(getattr(client, "config", None), "stackchan_ip", None)
         if not ip:
             return
-        data = _shared_read()
+        data = _shared_read() or {}
         playing_elsewhere = any(
             e.get("ip") == ip and e.get("state") != "apagada" and e.get("pid") != os.getpid()
             and _pid_alive(int(e.get("pid") or 0))
@@ -672,8 +835,87 @@ class Radio:
                 time.sleep(0.1)
         time.sleep(0.15)  # let the firmware free the speaker
 
+    # -- buttons on the robot's /status page ------------------------------
+    # The firmware keeps the last button pressed (POST /radio/cmd from the
+    # page) until the PC takes it with GET /radio/cmd?take=1, and shows what
+    # the PC reports with POST /radio/state. Any stackchan server polls; take
+    # is atomic, so only one of them runs each press.
+    def robot_state(self, robot: str) -> dict[str, Any]:
+        entry = ((_shared_read() or {}).get("robots") or {}).get(robot) or {}
+        on = entry.get("state") not in (None, "apagada") and _pid_alive(int(entry.get("pid") or 0))
+        key = entry.get("key") if entry.get("key") in STATIONS else ("url" if entry.get("key") == "url" else next(iter(STATIONS)))
+        return {
+            "on": bool(on),
+            "key": key,
+            "station": entry.get("station") or STATIONS[next(iter(STATIONS))][0],
+            "url": entry.get("url") or "",
+            "volume": int(entry.get("volume") or DEFAULT_VOLUME),
+            "state": entry.get("state") if on else "apagada",
+            "stations": [[k, n] for k, (n, _u) in STATIONS.items()],
+        }
+
+    def handle_button(self, robot: str, cmd: dict[str, Any]) -> str:
+        action = str(cmd.get("action") or "").lower()
+        st = self.robot_state(robot)
+        keys = list(STATIONS)
+        key = st["key"] if st["key"] in STATIONS else keys[0]
+        volume = st["volume"]
+        if action == "play":
+            wanted = str(cmd.get("station") or "")
+            if wanted in STATIONS:
+                return self.play(wanted, robot, volume)
+            if st["key"] == "url" and st["url"]:
+                return self.play(st["url"], robot, volume)  # resume the pasted stream
+            return self.play(key, robot, volume)
+        if action == "stop":
+            return self.stop(robot)
+        if action in {"next", "prev"}:
+            i = keys.index(key) if key in keys else 0
+            i = (i + (1 if action == "next" else -1)) % len(keys)
+            return self.play(keys[i], robot, volume)
+        if action in {"vol_up", "vol_down"}:
+            volume = max(5, min(100, volume + (10 if action == "vol_up" else -10)))
+            if st["on"]:
+                return self.set_volume(robot, volume)
+
+            def change(data):
+                entry = data["robots"].setdefault(robot, {"gen": 0, "state": "apagada"})
+                entry["volume"] = volume
+            _shared_update(change)
+            return f"volumen guardado {volume}"
+        return f"botón desconocido {action!r}"
+
+    def buttons_loop(self) -> None:
+        unsupported_until: dict[str, float] = {}
+        last_state: dict[str, float] = {}
+        while True:
+            for robot, client in self.clients.items():
+                if client is None or time.monotonic() < unsupported_until.get(robot, 0.0):
+                    continue
+                base = client.base_url
+                try:
+                    resp = client.request("get", f"{base}/radio/cmd?take=1", timeout=1.5)
+                    if resp.status_code == 404:
+                        unsupported_until[robot] = time.monotonic() + 60.0  # firmware without buttons
+                        continue
+                    cmd = resp.json() if resp.status_code == 200 else {}
+                    if cmd.get("action"):
+                        note_activity()
+                        logger.info("Radio button on %s: %s -> %s", robot, cmd,
+                                    self.handle_button(robot, cmd))
+                        last_state[robot] = 0.0
+                    if time.monotonic() - last_state.get(robot, 0.0) > 4.0:
+                        last_state[robot] = time.monotonic()
+                        client.request("post", f"{base}/radio/state", json_body={k: v for k, v in self.robot_state(robot).items() if k != "url"},
+                                       timeout=1.5)
+                except (requests.RequestException, ValueError):
+                    pass
+                except Exception:
+                    logger.exception("Radio buttons on %s failed", robot)
+            time.sleep(1.0)
+
     def status(self) -> str:
-        data = _shared_read()
+        data = _shared_read() or {}
         lines = []
         for r, e in sorted((data.get("robots") or {}).items()):
             if e.get("state") == "apagada" or not _pid_alive(int(e.get("pid") or 0)):
@@ -703,6 +945,7 @@ def register_radio_tools(mcp, client: StackchanClient, config: StackchanConfig) 
     global _RADIO
     radio = Radio(client, config)
     _RADIO = radio
+    threading.Thread(target=radio.buttons_loop, name="radio-buttons", daemon=True).start()
 
     @mcp.tool()
     def stackchan_radio(action: str = "play", station: str = "", robot: str = "A",

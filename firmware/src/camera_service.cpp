@@ -10,6 +10,7 @@
 #include "img_converters.h"
 #include <M5Unified.h>
 #include <Arduino.h>
+#include <Preferences.h>
 
 // ── CoreS3 GC0308 Camera Pin Configuration ─────────
 // From M5CoreS3 library (GC0308.cpp)
@@ -192,12 +193,65 @@ static bool initCamera() {
 
     gpio_set_direction((gpio_num_t)CAM_PIN_XCLK, GPIO_MODE_OUTPUT);  // push-pull, keeps the LEDC route
     cameraReady = true;
+    applyCameraTune();
 #if STACKCHAN_SR_ENABLED
     Serial.printf("[CAM] After init: internal DMA free %u B, largest block %u B\n",
                   (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
                   (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
 #endif
     Serial.println("[CAM] GC0308 ready (QVGA 320x240)");
+    return true;
+}
+
+// ── GC0308 tuning (tanda 3) ─────────────────────────
+static int8_t s_camContrast = 0;
+static int8_t s_camExposure = 0;
+static bool s_camTuneLoaded = false;
+
+static int clampTune(int v) { return v < -2 ? -2 : (v > 2 ? 2 : v); }
+
+static void loadCameraTune() {
+    if (s_camTuneLoaded) return;
+    s_camTuneLoaded = true;
+    Preferences prefs;
+    if (prefs.begin("camtune", true)) {  // fails harmlessly before the first save
+        s_camContrast = (int8_t)clampTune(prefs.getChar("contrast", 0));
+        s_camExposure = (int8_t)clampTune(prefs.getChar("exposure", 0));
+        prefs.end();
+    }
+}
+
+// Writes the registers over SCCB; only while the camera is initialized (it
+// owns the internal I2C bus then).
+static void applyCameraTune() {
+    loadCameraTune();
+    sensor_t* s = esp_camera_sensor_get();
+    if (!s || !s->set_reg || s->id.PID != GC0308_PID) return;
+    int err = s->set_reg(s, 0xfe, 0xff, 0x00);                        // page 0
+    err |= s->set_reg(s, 0xb3, 0xff, 0x40 + 0x10 * s_camContrast);     // CONTRAST
+    err |= s->set_reg(s, 0xd3, 0xff, 0x48 + 0x08 * s_camExposure);     // AEC_TARGET_Y
+    Serial.printf("[CAM] Tune contrast=%d exposure=%d%s\n", s_camContrast, s_camExposure,
+                  err ? " (write failed)" : "");
+}
+
+void getCameraTune(int* contrast, int* exposure) {
+    loadCameraTune();
+    if (contrast) *contrast = s_camContrast;
+    if (exposure) *exposure = s_camExposure;
+}
+
+bool setCameraTune(int contrast, int exposure) {
+    if (contrast < -2 || contrast > 2 || exposure < -2 || exposure > 2) return false;
+    loadCameraTune();
+    s_camContrast = (int8_t)contrast;
+    s_camExposure = (int8_t)exposure;
+    Preferences prefs;
+    if (prefs.begin("camtune", false)) {
+        prefs.putChar("contrast", s_camContrast);
+        prefs.putChar("exposure", s_camExposure);
+        prefs.end();
+    }
+    if (cameraReady) applyCameraTune();  // camera on now: takes effect at once
     return true;
 }
 

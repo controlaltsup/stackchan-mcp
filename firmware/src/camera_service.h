@@ -39,4 +39,10 @@ const uint8_t* lastPhoto(size_t* len, uint32_t* ageMs, uint32_t* seq);
 
 bool captureJpeg(uint8_t** outBuf, size_t* outLen, int quality = 80);
 
+// GC0308 tuning (tanda 3, 18-dic), saved in NVS "camtune" and applied each
+// time the camera starts. contrast and exposure (AE target) go -2..2; 0 is the
+// sensor default (contrast 0x40, AE target 0x48).
+void getCameraTune(int* contrast, int* exposure);
+bool setCameraTune(int contrast, int exposure);
+
 #endif

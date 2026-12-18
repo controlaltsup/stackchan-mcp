@@ -856,6 +856,31 @@ static void handleCameraSessionStatus() {
     server.send(200, "application/json", body);
 }
 
+// ────────────────────────────────────────────
+// Camera tuning (tanda 3): GET /camera/tune, POST /camera/tune
+//   {"contrast": -2..2, "exposure": -2..2}  (saved; 0 = sensor default)
+// ────────────────────────────────────────────
+static void handleCameraTune() {
+    int contrast = 0, exposure = 0;
+    getCameraTune(&contrast, &exposure);
+    if (server.hasArg("plain") && !server.arg("plain").isEmpty()) {
+        JsonDocument doc;
+        if (deserializeJson(doc, server.arg("plain")) != DeserializationError::Ok) {
+            server.send(400, "application/json", "{\"success\":false,\"error\":\"json parse error\"}");
+            return;
+        }
+        if (doc["contrast"].is<int>()) contrast = doc["contrast"].as<int>();
+        if (doc["exposure"].is<int>()) exposure = doc["exposure"].as<int>();
+        if (!setCameraTune(contrast, exposure)) {
+            server.send(400, "application/json",
+                        "{\"success\":false,\"error\":\"contrast and exposure go from -2 to 2\"}");
+            return;
+        }
+    }
+    String body = String("{\"success\":true,\"contrast\":") + contrast + ",\"exposure\":" + exposure + "}";
+    server.send(200, "application/json", body);
+}
+
 // GET /env/debug — QMP6988校准字节+原始ADC快照，电脑端验算补偿公式用
 static void handleEnvDebug() {
     // 先触发一次读取，保证rawP/rawT快照是新鲜的
@@ -1685,6 +1710,8 @@ void initHttpServer() {
     httpServer.on("/camera/session", HTTP_POST, handleCameraSessionStart);
     httpServer.on("/camera/session", HTTP_DELETE, handleCameraSessionStop);
     httpServer.on("/camera/status", HTTP_GET, handleCameraSessionStatus);
+    httpServer.on("/camera/tune", HTTP_GET, handleCameraTune);
+    httpServer.on("/camera/tune", HTTP_POST, handleCameraTune);
     httpServer.on("/face",         HTTP_POST, handleFace);
     httpServer.on("/face",         HTTP_GET,  handleFace);
     httpServer.on("/env",          HTTP_GET,  handleEnv);
@@ -1758,6 +1785,8 @@ void executeFirmwareCommand(FirmwareCommand& command) {
         {"GET", "/brightness", handleBrightness},
         {"POST", "/brightness", handleBrightness},
         {"GET", "/sleep", handleSleep},
+        {"GET", "/camera/tune", handleCameraTune},
+        {"POST", "/camera/tune", handleCameraTune},
         {"POST", "/sleep", handleSleep},
         {"POST", "/message", handleMessage},
         {"GET", "/subtitles", handleSubtitles},

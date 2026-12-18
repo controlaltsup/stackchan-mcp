@@ -1357,6 +1357,73 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
             return f"{phase} {res.get('cycle')}/{res.get('cycles')}, quedan {fmt_secs(res.get('left_s'))}"
         return safe(lambda: "🍅 " + each(robot, "/pomodoro", one, "pomodoro" if act != "status" else None))
 
+    # ---- tanda 3 (18-dic): camera tuning and face following -----------------
+
+    follow_sessions: dict[str, Any] = {}
+
+    @mcp.tool()
+    def stackchan_duo_camera(robot: str = "both", contrast: int | None = None,
+                             exposure: int | None = None) -> str:
+        """Ajuste de la cámara (GC0308) de cada robot (A, B o both); se guarda en el robot y
+        vale desde la siguiente foto. contrast: -2 a 2 (0 = de fábrica). exposure: -2 a 2,
+        el brillo que busca la exposición automática (0 = de fábrica; más = foto más clara).
+        Sin valores solo muestra el ajuste. Para afinarlo: cambia un punto y haz una foto
+        con stackchan_duo_photo para comparar; evita que quede quemada."""
+        def one(c: Any) -> str:
+            res = c.camera_tune(contrast, exposure)
+            if not res.get("success"):
+                return f"❌ {res.get('error', res)}"
+            return f"contraste {res.get('contrast')}, exposición {res.get('exposure')}"
+        return safe(lambda: "📷 " + each(robot, "/camera/tune", one,
+                                         "cámara" if (contrast is not None or exposure is not None) else None))
+
+    @mcp.tool()
+    def stackchan_duo_follow(robot: str = "A", action: str = "start", seconds: int = 60) -> str:
+        """Seguir tu cara con la cabeza: el robot hace fotos, el PC busca la cara y gira la
+        cabeza despacio para mirarte. robot: A (Claude) o B (Claudia).
+        action: start (seconds 5-300, por defecto 60), stop o status.
+        Para solo tras 30 s sin ver ninguna cara. Al acabar vuelve despacio al frente.
+        Mientras sigue, el modo automático espera. Necesita OpenCV en el PC."""
+        from .face_follow import FollowSession, get_detector
+
+        act = {"empezar": "start", "seguir": "start", "parar": "stop", "estado": "status"}.get(
+            (action or "start").lower(), (action or "start").lower())
+
+        def run() -> str:
+            out = []
+            for r in duo.targets(robot):
+                cur = follow_sessions.get(r)
+                if act == "stop":
+                    if cur and cur.alive():
+                        cur.stop()
+                        out.append(f"{robot_label(r)}: parando")
+                    else:
+                        out.append(f"{robot_label(r)}: no estaba siguiendo")
+                elif act == "status":
+                    if cur is None:
+                        out.append(f"{robot_label(r)}: sin seguimiento")
+                    else:
+                        out.append(f"{robot_label(r)}: {cur.status} (caras vistas {cur.faces_seen}, "
+                                   f"movimientos {cur.moves})")
+                else:
+                    if cur and cur.alive():
+                        out.append(f"{robot_label(r)}: ya está siguiendo")
+                        continue
+                    get_detector()  # fails here, with the install hint, if OpenCV is missing
+
+                    def ended(rb: str, why: str) -> None:
+                        duo.pos[rb] = None
+                        logger.info("follow %s ended: %s", rb, why)
+
+                    duo.mark(f"seguir cara {r}")
+                    duo.pos[r] = None
+                    s = FollowSession(r, duo.client(r), seconds, (0.0, float(duo.look_y)), ended)
+                    follow_sessions[r] = s
+                    s.start()
+                    out.append(f"{robot_label(r)}: siguiendo tu cara {int(s.seconds)} s")
+            return "👀 " + "; ".join(out)
+        return safe(run)
+
     @mcp.tool()
     def stackchan_duo_volume(robot: str = "both", percent: int | None = None, change: int | None = None) -> str:
         """Volumen de la voz y de los pitidos de cada robot (A = Claude, B = Claudia, o both).

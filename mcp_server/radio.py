@@ -507,7 +507,7 @@ class _Sender:
         deadline = time.monotonic() + limit_s
         while time.monotonic() < deadline:
             try:
-                status = self.client.audio_status()
+                status = self.client.playback_status()
             except (requests.RequestException, ValueError):
                 break
             active = bool(status.get("udp_audio_active") or status.get("udp_audio_playing"))
@@ -517,7 +517,7 @@ class _Sender:
 
     def _session_alive(self, session_id: str) -> bool:
         try:
-            status = self.client.audio_status()
+            status = self.client.playback_status()
         except (requests.RequestException, ValueError):
             return True  # cannot tell; keep sending
         current = str(status.get("udp_audio_session") or "")
@@ -664,7 +664,7 @@ class Radio:
             deadline = time.monotonic() + 2.0
             while time.monotonic() < deadline:
                 try:
-                    st = client.audio_status()
+                    st = client.playback_status()
                     if not (st.get("udp_audio_active") or st.get("udp_audio_playing")):
                         break
                 except (requests.RequestException, ValueError):

@@ -416,6 +416,10 @@ class StackchanClient:
     def cancel_reminder(self, reminder_id: int = 0) -> dict:
         return self._json("post", "/reminders/cancel", {"id": int(reminder_id)})
 
+    def camera_tune(self, contrast: int | None = None, exposure: int | None = None) -> dict:
+        body = {k: int(v) for k, v in (("contrast", contrast), ("exposure", exposure)) if v is not None}
+        return self._json("post", "/camera/tune", body) if body else self._json("get", "/camera/tune")
+
     def stop_alarm(self) -> dict:
         return self._json("post", "/reminders/stop", {})
 

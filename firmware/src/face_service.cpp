@@ -620,6 +620,26 @@ bool showTextOverlay(const char* title, const char* body, uint32_t durationMs) {
     return true;
 }
 
+bool showColourScreen(uint8_t r, uint8_t g, uint8_t b, uint32_t durationMs) {
+    if (display_mutex == nullptr || bootSplashHolding()) {
+        return false;
+    }
+    const bool wasActive = camera_preview_active.load();
+    camera_preview_until_ms.store(millis() + durationMs);
+    camera_preview_active.store(true);
+    if (!takeDisplay(pdMS_TO_TICKS(1000))) {
+        if (!wasActive) {
+            camera_preview_active.store(false);
+            gif_changed = true;
+        }
+        return false;
+    }
+    camera_preview_until_ms.store(millis() + durationMs);
+    M5.Display.fillScreen(M5.Display.color565(r, g, b));
+    releaseDisplay();
+    return true;
+}
+
 void showBootBanner(const char* title, const char* body, const char* footer, uint32_t durationMs) {
     // Boot splash phase: the face task is not drawing yet; take the lock
     // anyway so nothing else can draw meanwhile.

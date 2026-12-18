@@ -8,29 +8,66 @@ const char GUIDE_PAGE_HTML[] PROGMEM = R"HTML(<!doctype html>
 <html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Stack-chan: guía de uso</title>
+<script>try{const t=localStorage.getItem('scTheme');if(t)document.documentElement.dataset.theme=t;}catch(e){}</script>
 <style>
-:root{--bg:#f6f7f9;--card:#fff;--fg:#1d2228;--mute:#6a7380;--line:#e3e6ea;--acc:#2f6fdf}
-@media (prefers-color-scheme:dark){:root{--bg:#121417;--card:#1c1f24;--fg:#e7e9ec;--mute:#9aa3ae;--line:#2c3138;--acc:#7aa7ff}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
-header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;padding:14px 16px}
-h1{font-size:18px;margin:0}
-nav{display:flex;flex-wrap:wrap;gap:6px;padding:0 16px 12px}
-a{color:var(--acc)}nav a,.btn{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:5px 10px;text-decoration:none;font-size:13px}
-.btn{background:var(--acc);color:#fff;border:0}
-main{padding:0 16px 24px;max-width:980px}
-section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-bottom:12px}
-h2{font-size:15px;margin:0 0 8px}h3{font-size:13px;margin:14px 0 6px;color:var(--mute);text-transform:uppercase;letter-spacing:.04em}
-p{margin:6px 0}
-table{width:100%;border-collapse:collapse;margin:4px 0}
-th,td{padding:5px 6px;vertical-align:top;text-align:left;border-top:1px solid var(--line)}
-th{color:var(--mute);font-weight:600;font-size:12px;border-top:0}
-code,pre{font:12px/1.4 ui-monospace,Consolas,monospace}
-code{background:var(--bg);border-radius:4px;padding:1px 4px}
-pre{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;overflow-x:auto;margin:6px 0}
-tr.me td{font-weight:600}
-small{color:var(--mute)}
+:root{--bg:#f3f5f8;--card:#fff;--card2:#f8f9fb;--fg:#17202b;--mute:#647081;--line:#e2e6ec;--ok:#1a8a4a;--bad:#c63b2e;--acc:#2563eb;--acc2:#1d4ed8;--btn:#eef2f8;--btnfg:#1f2a37;--r:12px;--sh:0 1px 2px rgba(16,24,40,.05),0 1px 3px rgba(16,24,40,.08);--font:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--mono:ui-monospace,"Cascadia Mono",Consolas,monospace}
+@media (prefers-color-scheme:dark){:root:not([data-theme=retro]){--bg:#0f1216;--card:#171b21;--card2:#1c2128;--fg:#e8ebef;--mute:#98a2ae;--line:#2a3038;--ok:#3cc47a;--bad:#ef6b5b;--acc:#6d9bff;--acc2:#8cb0ff;--btn:#232a33;--btnfg:#e8ebef;--sh:none}}
+*{box-sizing:border-box}html,body{margin:0}body{background:var(--bg);color:var(--fg);font:14px/1.5 var(--font)}
+header{position:sticky;top:0;z-index:5;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;padding:12px 20px;background:var(--card);border-bottom:1px solid var(--line);box-shadow:var(--sh)}
+h1{font-size:17px;margin:0;letter-spacing:.01em}h1:before{content:"";display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--ok);margin-right:8px;vertical-align:1px}
+#st{color:var(--mute);font-size:12px;font-family:var(--mono)}.hd{display:flex;gap:10px;align-items:center}.hd a{color:var(--acc);text-decoration:none;font-weight:600}
+main{display:grid;gap:14px;padding:0 20px 28px;grid-template-columns:repeat(auto-fill,minmax(290px,1fr))}
+section{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:14px 16px;box-shadow:var(--sh)}
+h2{font-size:11px;margin:0 0 10px;padding-bottom:8px;border-bottom:1px solid var(--line);color:var(--mute);text-transform:uppercase;letter-spacing:.08em;font-weight:700}
+table{width:100%;border-collapse:collapse}td{padding:4px 0;vertical-align:top;border-bottom:1px dashed var(--line)}tr:last-child td{border-bottom:0}td:first-child{color:var(--mute);width:42%;padding-right:10px;font-size:13px}
+td:last-child{word-break:break-word;font-variant-numeric:tabular-nums}.ok{color:var(--ok);font-weight:600}.bad{color:var(--bad);font-weight:600}
+.sw{display:inline-block;width:12px;height:12px;border-radius:3px;border:1px solid var(--line);vertical-align:-1px;margin-right:6px}
+button{background:var(--btn);color:var(--btnfg);border:1px solid var(--line);border-radius:8px;padding:6px 11px;font:inherit;font-size:13px;cursor:pointer;transition:background .15s,border-color .15s}button:hover{border-color:var(--acc)}button:disabled{opacity:.45;cursor:default}
+#rs,#abrb,#amsgb,#aremb,#rplay,#radd,#aph{background:var(--acc);color:#fff;border-color:transparent}#rs:hover,#abrb:hover,#amsgb:hover,#aremb:hover,#rplay:hover,#radd:hover,#aph:hover{background:var(--acc2)}
+button[data-p="/led"]{color:#fff;border-color:transparent;text-shadow:0 1px 1px rgba(0,0,0,.3)}
+code{font-size:12px;font-family:var(--mono)}small{color:var(--mute)}
+select,input{font:inherit;font-size:13px;padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:var(--card2);color:var(--fg)}input:focus,select:focus{outline:2px solid var(--acc);outline-offset:-1px}
+#acc{margin:16px 20px 14px}#acc>h2{font-size:12px}
+.ag{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(330px,1fr))}
+.ac{background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.ac h3{display:flex;align-items:baseline;gap:8px;font-size:13px;margin:0 0 6px;color:var(--fg);font-weight:700}.ac h3 small{font-weight:400;font-size:12px}
+.ab{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 0;border-top:1px solid var(--line)}.ac h3+.ab{border-top:0}
+.ab b{flex:0 0 92px;color:var(--mute);font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.05em}.ab b:empty{visibility:hidden}
+.tg{position:relative;display:inline-block;width:40px;height:22px;flex:0 0 auto}.tg input{opacity:0;width:0;height:0}.tg span{position:absolute;inset:0;background:var(--line);border-radius:22px;cursor:pointer;transition:.2s}.tg span:before{content:"";position:absolute;width:16px;height:16px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.2s;box-shadow:0 1px 2px rgba(0,0,0,.25)}.tg input:checked+span{background:var(--acc)}.tg input:checked+span:before{transform:translateX(18px)}.tg input:disabled+span{opacity:.4;cursor:default}
+#ares{font-family:var(--mono)}
+section.new{animation:hl 1.8s ease-out}@keyframes hl{from{box-shadow:0 0 0 3px var(--acc)}to{box-shadow:var(--sh)}}
+/* Retro: 80s green phosphor terminal */
+[data-theme=retro]{--bg:#020a02;--card:#041204;--card2:#031003;--fg:#39ff6a;--mute:#1fae45;--line:#145c25;--ok:#7dff9b;--bad:#ff5f3a;--acc:#39ff6a;--acc2:#a8ffbd;--btn:#041204;--btnfg:#39ff6a;--r:0;--sh:none;--font:"Courier New",ui-monospace,Consolas,monospace;--mono:var(--font)}
+[data-theme=retro] body{text-shadow:0 0 4px rgba(57,255,106,.55);text-transform:uppercase;letter-spacing:.03em}
+[data-theme=retro] body:after{content:"";pointer-events:none;position:fixed;inset:0;z-index:9;background:repeating-linear-gradient(0deg,rgba(0,0,0,.28) 0 1px,transparent 1px 3px)}
+[data-theme=retro] *{border-radius:0!important}
+[data-theme=retro] h1:before{content:">";width:auto;height:auto;background:none;color:var(--fg)}[data-theme=retro] h1:after{content:"_";animation:bl 1s steps(1) infinite}@keyframes bl{50%{opacity:0}}
+[data-theme=retro] section,[data-theme=retro] .ac,[data-theme=retro] header{border:1px solid var(--fg);box-shadow:0 0 6px rgba(57,255,106,.25) inset}
+[data-theme=retro] h2:before{content:"[ "}[data-theme=retro] h2:after{content:" ]"}
+[data-theme=retro] button,[data-theme=retro] #rs,[data-theme=retro] #abrb,[data-theme=retro] #amsgb,[data-theme=retro] #aremb,[data-theme=retro] #rplay,[data-theme=retro] #radd,[data-theme=retro] #aph{background:var(--card)!important;color:var(--fg)!important;border:1px solid var(--fg)!important;text-shadow:inherit}
+[data-theme=retro] button:hover{background:var(--fg)!important;color:var(--bg)!important}
+[data-theme=retro] .tg span{border:1px solid var(--fg);background:var(--bg)}[data-theme=retro] .tg span:before{background:var(--fg);box-shadow:none;top:2px}[data-theme=retro] .tg input:checked+span{background:var(--line)}
+[data-theme=retro] img{filter:grayscale(1) sepia(1) hue-rotate(60deg) saturate(3) brightness(.9)}
+
+/* Guía: una columna y tablas de contenido (mismas variables que /status) */
+nav{display:flex;flex-wrap:wrap;gap:6px;padding:10px 20px}
+nav a{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:5px 10px;text-decoration:none;font-size:13px;color:var(--acc)}
+main{display:block;max-width:900px;margin:0 auto;padding:10px 20px 28px}
+main a{color:var(--acc)}
+section{margin-bottom:14px}
+h2{font-size:13px}
+h3{font-size:12px;margin:16px 0 6px;padding:0;border:0;color:var(--mute);text-transform:uppercase;letter-spacing:.05em}
+p{margin:8px 0}
+th{color:var(--mute);font-weight:700;font-size:12px;text-transform:uppercase;letter-spacing:.04em;border-bottom:1px solid var(--line)}
+main td{border-bottom:1px solid var(--line)}
+main td:first-child{width:auto;color:inherit;padding-right:12px;font-size:14px}
+main tr:last-child td{border-bottom:0}
+tr.me td{font-weight:700;color:var(--ok)}
+pre{background:var(--card2);border:1px solid var(--line);border-radius:8px;padding:8px 10px;overflow-x:auto;margin:6px 0;font:12px/1.4 var(--mono)}
+.hd a{color:var(--acc);text-decoration:none;font-weight:600}
+[data-theme=retro] nav a{border:1px solid var(--fg)}
 </style></head><body>
-<header><h1>Stack-chan: guía de uso</h1><a class="btn" href="/status">Volver a /status</a></header>
+<header><h1>Stack-chan: guía de uso</h1><div class="hd"><a href="/status">← /status</a><select id="thm" title="Estilo"><option value="">Estilo normal</option><option value="retro">Estilo retro 80s</option></select></div></header>
 <nav><a href="#robots">Robots</a><a href="#toques">Toques</a><a href="#botones">Botones</a><a href="#noche">Noche</a><a href="#alarmas">Alarmas</a><a href="#botones-status">Botones en /status</a><a href="#voz">Voz</a><a href="#web">Páginas web</a><a href="#ps">PowerShell</a><a href="#uno">Claude: un robot</a><a href="#duo">Claude: los dos</a><a href="#radio">Radio</a></nav>
 <main>
 
@@ -194,6 +231,8 @@ Start-Process http://192.168.1.243/status</pre>
 <tr><td><code>stackchan_duo_pomodoro</code></td><td>Pomodoro: empezar (trabajo, descanso, ciclos), parar, ver cómo va</td><td>«Empieza un pomodoro de 25 y 5 en Claude» / «¿Cuánto queda del pomodoro?»</td></tr>
 <tr><td><code>stackchan_duo_camera</code></td><td>Contraste y exposición de la cámara, de -2 a 2 (0 = normal); se guarda</td><td>«Sube un poco el contraste de la cámara de Claudia»</td></tr>
 <tr><td><code>stackchan_duo_follow</code></td><td>Seguir tu cara con la cabeza, suave (5 a 270 s); para sola tras 30 s sin verte. Necesita OpenCV en el PC</td><td>«Claude, sígueme con la mirada un minuto»</td></tr>
+<tr><td><code>stackchan_duo_seek</code></td><td>Los dos se buscan con la cámara (cabeza abajo, giros muy lentos; el buscado pinta la pantalla de color). Al encontrarse: «¡Te encontré!», cara tímida y arcoíris. Necesita OpenCV en el PC</td><td>«Buscaos el uno al otro»</td></tr>
+<tr><td><code>stackchan_duo_find_me</code></td><td>Un robot te busca moviendo la cabeza despacio y haciendo fotos; al verte te mira y dice «¡Te veo!». Necesita OpenCV en el PC</td><td>«Claudia, búscame»</td></tr>
 <tr><td><code>stackchan_duo_volume</code></td><td>Volumen de su voz (20 a 200 %, 100 = normal)</td><td>«Sube el volumen de Claudia a 140»</td></tr>
 <tr><td><code>stackchan_duo_sleep</code></td><td>Dormir o despertar uno o los dos</td><td>«Duerme a los dos robots» / «Despierta a Claudia»</td></tr>
 <tr><td><code>stackchan_duo_autopilot</code></td><td>Modo automático: escenas solas cada 1 a 3 min si nadie los usa (en silencio de 23 a 8)</td><td>«Apaga el modo automático» / «¿Cómo va el modo automático?»</td></tr>
@@ -227,4 +266,5 @@ Start-Process http://192.168.1.243/status</pre>
   }
 })();
 </script>
+<script>{const th=document.querySelector('#thm');th.value=document.documentElement.dataset.theme||'';th.onchange=()=>{const v=th.value;if(v)document.documentElement.dataset.theme=v;else delete document.documentElement.dataset.theme;try{localStorage.setItem('scTheme',v)}catch(e){}};}</script>
 </body></html>)HTML";

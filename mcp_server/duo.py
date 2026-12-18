@@ -1542,7 +1542,71 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
 
     # ---- autopilot: random duo scenes when nobody is using the robots ---------
 
+    # ---- 18-dic: find each other with the camera (asked by the owner) --------
+
+    @mcp.tool()
+    def stackchan_duo_seek() -> str:
+        """Los dos robots se buscan con la cámara: bajan la cabeza y giran despacio haciendo
+        fotos; el que es buscado pinta su pantalla de su color (Claude verde, Claudia magenta).
+        Si se encuentran frente a frente dicen "¡Te encontré!", ponen cara tímida y luces
+        arcoíris unos segundos. Tarda uno o dos minutos. Necesita OpenCV en el PC."""
+        from .duo_seek import SEEK_DPS, rainbow, seek
+
+        def run() -> str:
+            with (contextlib.nullcontext() if is_autopilot_thread() else tool_in_use()):
+                with duo.lock:
+                    try:
+                        found, log = seek(duo)
+                    except Exception:
+                        duo.both({r: (lambda r=r: duo.glide(r, duo.look_x[r], duo.look_y, SEEK_DPS)) for r in ("A", "B")})
+                        duo.both({r: (lambda r=r: (duo.face(r, "calm"), duo.led(r, duo.colour[r]))) for r in ("A", "B")})
+                        raise
+                    if not found:
+                        duo.both({r: (lambda r=r: duo.glide(r, duo.look_x[r], duo.look_y, SEEK_DPS)) for r in ("A", "B")})
+                        duo.both({r: (lambda r=r: duo.face(r, "calm")) for r in ("A", "B")})
+                        return "🔍 No se encontraron. " + " · ".join(log[-4:])
+                for r in ("A", "B"):
+                    stackchan_duo_say(robot=r, text="¡Bieeen! ¡Te encontré! ¡Yujuu!", mood="contento")
+                with duo.lock:
+                    duo.both({r: (lambda r=r: (duo.face(r, "shy"), rainbow(duo, r))) for r in ("A", "B")})
+                    time.sleep(4.0)
+                    duo.both({r: (lambda r=r: (duo.face(r, "calm"), duo.led(r, duo.colour[r]))) for r in ("A", "B")})
+                return "🤝 ¡Se encontraron! " + " · ".join(log[-4:])
+        return safe(run)
+
+    @mcp.tool()
+    def stackchan_duo_find_me(robot: str = "random") -> str:
+        """Un robot (A, B o random) te busca: mueve la cabeza despacio a un lado y a otro,
+        hace fotos y, si ve una cara, te mira y dice "¡Te veo!". Tarda hasta dos minutos.
+        Necesita OpenCV en el PC."""
+        from .duo_seek import SEEK_DPS, seek_person
+
+        def run() -> str:
+            r = random.choice("AB") if (robot or "random").lower() in ("random", "", "cualquiera") else duo.name(robot)
+            with (contextlib.nullcontext() if is_autopilot_thread() else tool_in_use()):
+                with duo.lock:
+                    duo.face(r, "thinking")
+                    try:
+                        where = seek_person(duo, r)
+                    except Exception:
+                        duo.glide(r, duo.look_x[r], duo.look_y, SEEK_DPS)
+                        duo.face(r, "calm")
+                        raise
+                    if where is None:
+                        duo.glide(r, duo.look_x[r], duo.look_y, SEEK_DPS)
+                        duo.face(r, "calm")
+                        return f"🔍 {robot_label(r)} no ha visto a nadie"
+                stackchan_duo_say(robot=r, text="¡Te veo!", mood="contento")
+                time.sleep(2.0)
+                with duo.lock:
+                    duo.glide(r, duo.look_x[r], duo.look_y, SEEK_DPS)
+                    duo.face(r, "calm")
+                return f"👀 {robot_label(r)} te encontró (giro {where[0]:.0f}º, inclinación {where[1]:.0f}º)"
+        return safe(run)
+
     auto = Autopilot(duo, {
+        "find_me": stackchan_duo_find_me,
+        "seek": stackchan_duo_seek,
         "dialogue": stackchan_duo_dialogue,
         "dance": stackchan_duo_dance,
         "chain": stackchan_duo_chain,
@@ -2071,6 +2135,8 @@ class Autopilot:
         self.last_titular = -TITULAR_MIN_INTERVAL  # monotonic time of the last "titular" question
         self.last_choreo = time.monotonic()  # first choreography no sooner than 20 min after start
         self.last_find = time.monotonic()  # first infrared search no sooner than 30 min after start
+        self.last_seek = time.monotonic()  # camera search ("verse") no sooner than 30 min after start
+        self.last_find_me = time.monotonic()  # looking for the person ("buscarte"), at most every 20 min
         # The "buscarse" scene is off unless STACKCHAN_DUO_AUTO_FIND=1 (stackchan_duo_find stays available).
         self.auto_find = os.environ.get("STACKCHAN_DUO_AUTO_FIND", "0").strip().lower() in {"1", "true", "yes", "si", "sí"}
         self.told_titles: dict[str, set[str]] = {}  # date -> headlines already told that day
@@ -2275,8 +2341,22 @@ class Autopilot:
                 and time.monotonic() - self.last_find >= FIND_MIN_INTERVAL):
             kinds.append("buscarse")
             weights.append(1)
+        if "seek" in self.tools and time.monotonic() - self.last_seek >= FIND_MIN_INTERVAL:
+            kinds.append("verse")
+            weights.append(1)
+        if "find_me" in self.tools and time.monotonic() - self.last_find_me >= CHOREO_MIN_INTERVAL:
+            kinds.append("buscarte")
+            weights.append(1)
         kind = random.choices(kinds, weights=weights)[0]
         tools = self.tools
+        if kind == "buscarte":
+            self.last_find_me = time.monotonic()
+            result = tools["find_me"]()
+            return "buscar a la persona (" + ("encontrada" if result.startswith("👀") else "nadie") + ")"
+        if kind == "verse":
+            self.last_seek = time.monotonic()
+            result = tools["seek"]()
+            return "buscarse con la cámara (" + ("cara a cara" if result.startswith("🤝") else "no se vieron") + ")"
         if kind == "titular":
             return self.play_titular()
         if kind == "buscarse":

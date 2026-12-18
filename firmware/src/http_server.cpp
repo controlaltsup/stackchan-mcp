@@ -1213,6 +1213,28 @@ static void handleMessage() {
         sendJsonError(400, "json parse error");
         return;
     }
+    // {"fill":[r,g,b],"seconds":N}: whole screen in one colour (no text).
+    if (doc["fill"].is<JsonArrayConst>()) {
+        JsonArrayConst c = doc["fill"].as<JsonArrayConst>();
+        int fs = doc["seconds"] | 5;
+        fs = constrain(fs, 1, 60);
+        if (c.size() != 3) {
+            sendJsonError(400, "fill must be [r,g,b]");
+            return;
+        }
+        wakeForCommand();
+        noteActivity(0);
+        const bool ok = showColourScreen((uint8_t)constrain((int)(c[0] | 0), 0, 255),
+                                         (uint8_t)constrain((int)(c[1] | 0), 0, 255),
+                                         (uint8_t)constrain((int)(c[2] | 0), 0, 255),
+                                         (uint32_t)fs * 1000UL);
+        if (!ok) {
+            sendJsonError(503, "screen busy");
+            return;
+        }
+        server.send(200, "application/json", "{\"success\":true}");
+        return;
+    }
     const char* text = doc["text"] | "";
     if (!*text) {
         sendJsonError(400, "give text");

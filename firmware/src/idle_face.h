@@ -33,9 +33,17 @@ bool isDeepSleep();
 bool isSleepMode();
 void enterSleepMode();
 void exitSleepMode(const char* reason);
-// Apply the backlight level (0 while asleep, else the saved brightness); waits
-// for the end of a camera session, which owns the internal I2C bus.
-void refreshBacklight();
+// Night mode (17-dic): quiet hours 23-8 (time_service) and STACKCHAN_IDLE_SLEEP_MS
+// without activity: sleepy face (as usual after 1 min), dim screen
+// (brightness_service), no idle moves, LED notifications off. Any activity
+// ends it until the next idle minute.
+bool isNightMode();
+// Standby behaviour (POST /standby, saved in NVS): level off/calm/normal/
+// lively (how far and how often the head moves while idle) and pace
+// slow/normal/fast. Unknown names: false, nothing changed. nullptr/"" keeps.
+bool setStandby(const char* level, const char* pace);
+const char* getStandbyLevelName();
+const char* getStandbyPaceName();
 // For the status page: time since the last noteActivity().
 uint32_t msSinceActivity();
 // Call from loop().

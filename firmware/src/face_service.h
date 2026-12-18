@@ -28,6 +28,12 @@ uint32_t getFaceCommandRevision();
 bool showCameraPreview(const uint8_t* jpegData, size_t jpegLen,
                        uint32_t durationMs = 6000);
 
+// Caption strip under the face (17-dic; Stack-chan face only, not the GIF
+// faces). A subtitle shows for durationMs; otherwise the status line (e.g.
+// the pomodoro countdown, "" for none) is shown.
+void showSubtitle(const char* text, uint32_t durationMs);
+void setFaceStatusLine(const char* text);
+
 // Temporarily show a short message (title + body, UTF-8) over the face, then
 // redraw the face. Uses the same gate as the camera preview.
 bool showTextOverlay(const char* title, const char* body, uint32_t durationMs = 2500);

@@ -63,6 +63,59 @@ void endBootSplash(uint32_t delayMs) {
 }
 
 // ── Face tracking ──────────────────────────────────────────────────────────
+// Caption strip at the bottom of the face (17-dic): subtitles of what the
+// robot says, or else a status line (pomodoro countdown). Written from the
+// loop, read by the face task: guarded by a spinlock.
+static portMUX_TYPE s_captionMux = portMUX_INITIALIZER_UNLOCKED;
+static char s_subtitle[192] = "";
+static uint32_t s_subtitleUntilMs = 0;
+static char s_statusLine[48] = "";
+static volatile bool s_captionChanged = false;
+
+// strlcpy that never leaves half a UTF-8 character (á, ñ…) at the end.
+static void copyUtf8Text(char* dst, const char* src, size_t size) {
+    strlcpy(dst, src ? src : "", size);
+    const size_t len = strlen(dst);
+    if (len + 1 < size) return;  // not cut
+    size_t i = len;
+    while (i > 0 && ((uint8_t)dst[i - 1] & 0xC0) == 0x80) --i;
+    if (i > 0 && ((uint8_t)dst[i - 1] & 0xC0) == 0xC0) {
+        const uint8_t lead = (uint8_t)dst[i - 1];
+        const size_t need = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : 2;
+        if (len - (i - 1) < need) dst[i - 1] = '\0';
+    }
+}
+
+void showSubtitle(const char* text, uint32_t durationMs) {
+    char clean[sizeof(s_subtitle)];
+    copyUtf8Text(clean, text, sizeof(clean));
+    portENTER_CRITICAL(&s_captionMux);
+    strlcpy(s_subtitle, clean, sizeof(s_subtitle));
+    s_subtitleUntilMs = millis() + durationMs;
+    if (s_subtitleUntilMs == 0) s_subtitleUntilMs = 1;
+    portEXIT_CRITICAL(&s_captionMux);
+    s_captionChanged = true;
+}
+
+void setFaceStatusLine(const char* text) {
+    char clean[sizeof(s_statusLine)];
+    copyUtf8Text(clean, text, sizeof(clean));
+    portENTER_CRITICAL(&s_captionMux);
+    const bool same = strcmp(s_statusLine, clean) == 0;
+    if (!same) strlcpy(s_statusLine, clean, sizeof(s_statusLine));
+    portEXIT_CRITICAL(&s_captionMux);
+    if (!same) s_captionChanged = true;
+}
+
+// Copy of what the strip should show now ("" = nothing).
+static void currentCaption(char* out, size_t outLen) {
+    portENTER_CRITICAL(&s_captionMux);
+    const bool sub = s_subtitle[0] && s_subtitleUntilMs &&
+                     (int32_t)(millis() - s_subtitleUntilMs) < 0;
+    strlcpy(out, sub ? s_subtitle : s_statusLine, outLen);
+    portEXIT_CRITICAL(&s_captionMux);
+}
+
 static volatile WhaleFace currentFace = WHALE_CALM;
 static volatile bool      isTalking   = false;
 static uint32_t  faceCommandRevision = 0;
@@ -322,6 +375,8 @@ static void faceTask(void* param) {
     WhaleFace shownFace = WHALE_CALM;
     bool shownTalking = false;
     bool first = true;
+    char caption[192] = "";
+    char shownCaption[192] = "";
 
     while (true) {
         if (bootSplashHolding()) {  // Wi-Fi toast / portal own the screen
@@ -353,9 +408,32 @@ static void faceTask(void* param) {
             dirty = true;
         }
         if (face.tick(millis())) dirty = true;
+        currentCaption(caption, sizeof(caption));
+        if (s_captionChanged || strcmp(caption, shownCaption) != 0) {
+            s_captionChanged = false;
+            strlcpy(shownCaption, caption, sizeof(shownCaption));
+            dirty = true;
+        }
 
         if (dirty) {
             avatar::draw(canvas, face, canvas.width(), canvas.height());
+            if (shownCaption[0]) {
+                // Two lines at most (16 px font: y+3..y+35), white on black,
+                // at the bottom. The PC sends long sentences in short pieces.
+                const int h = 40;
+                const int y = canvas.height() - h;
+                canvas.fillRect(0, y, canvas.width(), h, TFT_BLACK);
+                canvas.setFont(&fonts::efontJA_16);  // accents, ñ, ¿ ¡
+                canvas.setTextSize(1);
+                canvas.setTextColor(TFT_WHITE, TFT_BLACK);
+                canvas.setTextDatum(textdatum_t::top_left);
+                canvas.setTextWrap(true, false);
+                canvas.setClipRect(0, y, canvas.width(), h);
+                canvas.setCursor(6, y + 3);
+                canvas.print(shownCaption);
+                canvas.clearClipRect();
+                canvas.setFont(&fonts::Font0);
+            }
             if (takeDisplay(pdMS_TO_TICKS(200))) {
                 // A preview may have started while this task was waiting.
                 if (!camera_preview_active.load()) {

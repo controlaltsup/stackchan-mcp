@@ -26,6 +26,10 @@ class PcmPlaybackError(RuntimeError):
         self.started = started
 
 
+# base_url -> (subtitles on, time.monotonic() when checked); see subtitles_on_cached
+_SUBTITLES_ON: dict[str, tuple[bool, float]] = {}
+
+
 class CurlResponse:
     """Small requests-compatible response for macOS system-curl transport."""
 
@@ -358,6 +362,69 @@ class StackchanClient:
             json_body={"sleep": bool(sleep)},
             timeout=self.config.http_command_timeout,
         ).json()
+
+    # ---- tanda 2 (17-dic): screen message, subtitles, standby, reminders ----
+
+    def _json(self, method: str, path: str, body: dict | None = None, timeout: float | None = None) -> dict:
+        kwargs = {"timeout": timeout or self.config.http_command_timeout}
+        if body is not None:
+            kwargs["json_body"] = body
+        return self.request(method, f"{self.base_url}{path}", **kwargs).json()
+
+    def show_message(self, text: str, title: str = "Aviso", seconds: int = 5) -> dict:
+        return self._json("post", "/message", {"text": text, "title": title, "seconds": int(seconds)})
+
+    def subtitles(self, enabled: bool | None = None) -> dict:
+        if enabled is None:
+            res = self._json("get", "/subtitles", timeout=3.0)
+        else:
+            res = self._json("post", "/subtitles", {"enabled": bool(enabled)})
+        if res.get("success"):
+            _SUBTITLES_ON[self.base_url] = (bool(res.get("enabled")), time.monotonic())
+        return res
+
+    def subtitles_on_cached(self, max_age: float = 120.0) -> bool:
+        """Whether this robot shows subtitles, asked at most every max_age s.
+        Old firmware or an offline robot counts as off."""
+        cached = _SUBTITLES_ON.get(self.base_url)
+        if cached and time.monotonic() - cached[1] < max_age:
+            return cached[0]
+        try:
+            return bool(self.subtitles().get("enabled"))
+        except Exception:
+            _SUBTITLES_ON[self.base_url] = (False, time.monotonic())
+            return False
+
+    def subtitle(self, text: str, ms: int, timeout: float = 2.0) -> dict:
+        return self._json("post", "/subtitle", {"text": text, "ms": int(ms)}, timeout=timeout)
+
+    def standby(self, level: str | None = None, pace: str | None = None) -> dict:
+        body = {k: v for k, v in (("level", level), ("pace", pace)) if v}
+        return self._json("post", "/standby", body) if body else self._json("get", "/standby")
+
+    def reminders(self) -> dict:
+        return self._json("get", "/reminders")
+
+    def add_reminder(self, text: str, minutes: int | None = None, at: str | None = None) -> dict:
+        body: dict = {"text": text}
+        if minutes is not None:
+            body["minutes"] = int(minutes)
+        if at:
+            body["at"] = at
+        return self._json("post", "/reminders", body)
+
+    def cancel_reminder(self, reminder_id: int = 0) -> dict:
+        return self._json("post", "/reminders/cancel", {"id": int(reminder_id)})
+
+    def stop_alarm(self) -> dict:
+        return self._json("post", "/reminders/stop", {})
+
+    def pomodoro(self, action: str = "status", work: int = 25, rest: int = 5, cycles: int = 4) -> dict:
+        if action == "start":
+            return self._json("post", "/pomodoro", {"work": int(work), "break": int(rest), "cycles": int(cycles)})
+        if action == "stop":
+            return self._json("post", "/pomodoro", {"stop": True})
+        return self._json("get", "/pomodoro")
 
     def set_face(self, face: str) -> dict:
         return self.request(

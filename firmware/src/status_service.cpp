@@ -21,6 +21,8 @@
 #include "fw_version.h"
 #include "music_player.h"
 #include "time_service.h"
+#include "brightness_service.h"
+#include "reminder_service.h"
 #if STACKCHAN_SR_ENABLED
 #include "sr_service.h"
 #endif
@@ -172,6 +174,21 @@ void buildStatusJson(JsonDocument& doc) {
         hexColor(hex, fx);
         led["effect"] = hex;
     }
+
+    // Tanda 2 (17-dic): night mode, standby, brightness, reminders, pomodoro.
+    JsonObject modes = doc["modes"].to<JsonObject>();
+    modes["night"] = isNightMode();
+    modes["standby_level"] = getStandbyLevelName();
+    modes["standby_pace"] = getStandbyPaceName();
+    modes["display_saved"] = getDisplayBrightness();
+    modes["display_applied"] = getAppliedBacklight();
+    modes["led_pct"] = getLedBrightnessPct();
+    modes["auto_dim"] = isAutoDimEnabled();
+    modes["light_sensor"] = isLightSensorReady();
+    modes["ambient"] = getAmbientLight();
+    modes["alarm_ringing"] = isAlarmRinging();
+    remindersToJson(modes["reminders"].to<JsonObject>());
+    pomodoroToJson(modes["pomodoro"].to<JsonObject>());
 
     JsonObject audio = doc["audio"].to<JsonObject>();
     audio["mic"] = getMicStateName();
@@ -344,6 +361,8 @@ function render(d){
  h+=card('Firmware',[['Variant',esc(f.variant)],['Version',esc(f.version)],['Built',esc(f.built)],['Uptime',dur(f.uptime_s)],['Heap free',(f.heap_free/1024).toFixed(0)+' KB'],['PSRAM free',(f.psram_free/1048576).toFixed(2)+' MB']]);
  h+=card('Wi-Fi',[['Connected',yn(w.connected)],['SSID',esc(w.ssid)],['RSSI',esc(w.rssi)+' dBm'],['IP',esc(w.ip)]]);
  h+=card('Face',[['Face',esc(fa.name)],['State',esc(fa.state)],['Since activity',dur(fa.s_since_activity)],['Overlay',yn(fa.overlay)]]);
+ {const mo=d.modes||{},rm=(mo.reminders&&mo.reminders.reminders)||[],po=mo.pomodoro||{};
+  h+=card('Modos',[['Modo noche',yn(mo.night)],['Reposo',esc(mo.standby_level)+' · ritmo '+esc(mo.standby_pace)],['Pantalla',esc(mo.display_applied)+' / '+esc(mo.display_saved)+(mo.auto_dim?' (auto'+(mo.light_sensor?', luz '+esc(mo.ambient):', sin sensor')+')':'')],['LEDs',esc(mo.led_pct)+' %'],['Alarma',mo.alarm_ringing?'<b>sonando</b>':'no'],['Recordatorios',rm.length?rm.map(x=>'#'+esc(x.id)+' en '+dur(x.in_s)+': '+esc(x.text||'')).join('<br>'):'ninguno'],['Pomodoro',po.active?esc(po.phase==='work'?'trabajo':'descanso')+' '+esc(po.cycle)+'/'+esc(po.cycles)+' · quedan '+dur(po.left_s):'parado']]);}
  h+=card('Servos',[['Ready',yn(s.ready)],['Yaw',s.ready?esc(s.yaw_deg)+'°'+(s.yaw_moving?' (moving)':''):'—'],['Pitch',s.ready?esc(s.pitch_deg)+'°'+(s.pitch_moving?' (moving)':''):'—'],['Last target',esc(s.target_yaw_deg)+'° / '+esc(s.target_pitch_deg)+'°'],['Gesture',esc(s.gesture)],['Last command',dur(s.last_command_age_s)+' ago'],['Limits','yaw '+esc(s.yaw_limits)+'°, pitch '+esc(s.pitch_limits)+'°']]);
  h+=card('Power',p.valid?[['Battery',esc(p.battery_mv)+' mV ('+esc(p.battery_pct)+' %)'],['Charging',esc(p.charging)],['VBUS',esc(p.vbus_mv)+' mV']]:[['Status','not read yet']]);
  h+=card('IMU',i.valid?[['Accel (g)',[i.ax,i.ay,i.az].map(esc).join(' / ')],['Gyro (°/s)',[i.gx,i.gy,i.gz].map(esc).join(' / ')]]:[['Status','unavailable']]);

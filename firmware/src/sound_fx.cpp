@@ -37,6 +37,26 @@ bool playHelloChime() {
     return playPcmBuffer(pcm, samples, "hello-chime-");
 }
 
+bool playAlarmBeep() {
+    static constexpr uint32_t BEEP_MS = 90, GAP_MS = 60;
+    const size_t beep = FX_SAMPLE_RATE * BEEP_MS / 1000;
+    const size_t period = FX_SAMPLE_RATE * (BEEP_MS + GAP_MS) / 1000;
+    const size_t samples = period * 3;
+    int16_t* pcm = static_cast<int16_t*>(malloc(samples * sizeof(int16_t)));
+    if (!pcm) return false;
+    for (size_t i = 0; i < samples; ++i) {
+        const size_t k = i % period;
+        float v = 0.0f;
+        if (k < beep) {
+            const float t = (float)k / FX_SAMPLE_RATE;
+            const float env = k < 120 ? (float)k / 120.0f : (k > beep - 120 ? (float)(beep - k) / 120.0f : 1.0f);
+            v = sinf(2.0f * (float)M_PI * 1046.5f * t) * env * 9000.0f;
+        }
+        pcm[i] = (int16_t)v;
+    }
+    return playPcmBuffer(pcm, samples, "alarm-beep-");
+}
+
 bool playCameraClick() {
     const size_t samples = FX_SAMPLE_RATE * FX_LENGTH_MS / 1000;
     int16_t* pcm = static_cast<int16_t*>(malloc(samples * sizeof(int16_t)));

@@ -6,6 +6,7 @@
 #include "idle_face.h"
 #include "servo_service.h"
 #include "touch_service.h"
+#include "reminder_service.h"
 
 static constexpr float SHAKE_THRESHOLD_G = 0.7f;      // |accel| deviation from 1 g
 static constexpr uint8_t SHAKE_PEAKS = 3;             // peaks needed...
@@ -243,6 +244,12 @@ void updateMotionService() {
     const uint32_t oldest = s_peakTimes[s_peakIdx % SHAKE_PEAKS];
     if (now - oldest > SHAKE_WINDOW_MS || (s_shakeCooldownSet && (int32_t)(now - s_cooldownUntilMs) < 0)) return;
 
+    if (stopAlarm("shake")) {  // shaking stops a ringing reminder; no pouty face
+        s_cooldownUntilMs = now + SHAKE_COOLDOWN_MS;
+        s_shakeCooldownSet = true;
+        s_peakIdx = 0;
+        return;
+    }
     Serial.println("[MOTION] Shake detected -> pouty");
     noteActivity();
     s_tempFaceActive = false;  // the pouty face takes over

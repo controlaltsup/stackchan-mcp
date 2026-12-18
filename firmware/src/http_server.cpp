@@ -18,6 +18,9 @@
 #include "dht_service.h"
 #include "led_service.h"
 #include "brightness_service.h"
+#include "reminder_service.h"
+#include "time_service.h"
+#include <Preferences.h>
 #include "idle_face.h"
 #include "unit_service.h"
 #include "sound_fx.h"
@@ -962,11 +965,24 @@ static void handleIrStatus() {
 // GET /brightness -> {"display":0-255,"led_pct":0-100}
 // POST /brightness {"display":0-255} and/or {"led_pct":0-100}: applied now
 // and saved in NVS (kept after a reboot).
+// Since 17-dic also {"auto": true|false} (auto-dim with the light sensor,
+// saved) and the read-only "applied" (backlight shown now), "ambient" (raw
+// light) and "night" (night mode now).
 static void sendBrightness() {
     String body = "{\"success\":true,\"display\":";
     body += getDisplayBrightness();
     body += ",\"led_pct\":";
     body += getLedBrightnessPct();
+    body += ",\"auto\":";
+    body += isAutoDimEnabled() ? "true" : "false";
+    body += ",\"light_sensor\":";
+    body += isLightSensorReady() ? "true" : "false";
+    body += ",\"ambient\":";
+    body += getAmbientLight();
+    body += ",\"applied\":";
+    body += getAppliedBacklight();
+    body += ",\"night\":";
+    body += isNightMode() ? "true" : "false";
     body += "}";
     server.send(200, "application/json", body);
 }
@@ -1009,9 +1025,10 @@ static void handleBrightness() {
     }
     const bool hasDisplay = doc["display"].is<int>();
     const bool hasLed = doc["led_pct"].is<int>();
-    if (!hasDisplay && !hasLed) {
+    const bool hasAuto = doc["auto"].is<bool>();
+    if (!hasDisplay && !hasLed && !hasAuto) {
         server.send(400, "application/json",
-                    "{\"success\":false,\"error\":\"give display (0-255) and/or led_pct (0-100)\"}");
+                    "{\"success\":false,\"error\":\"give display (0-255), led_pct (0-100) and/or auto (true/false)\"}");
         return;
     }
     const int display = hasDisplay ? doc["display"].as<int>() : 0;
@@ -1023,9 +1040,218 @@ static void handleBrightness() {
     }
     if (hasDisplay) setDisplayBrightness((uint8_t)display);
     if (hasLed) setLedBrightness((uint8_t)led);
+    if (hasAuto) setAutoDim(doc["auto"].as<bool>());
     Serial.printf("[HTTP] POST /brightness -> display=%u led=%u%%\n",
                   getDisplayBrightness(), getLedBrightnessPct());
     sendBrightness();
+}
+
+// ────────────────────────────────────────────
+// Screen messages and subtitles (17-dic)
+// POST /message {"text":"...","title":"Aviso","seconds":5} → card over the
+//   face (1-60 s). Wakes the robot from sleep mode.
+// GET/POST /subtitles {"enabled":bool} → subtitles on/off (saved, off by default)
+// POST /subtitle {"text":"...","ms":4000} → caption under the face, only if
+//   subtitles are on (the PC sends one for each spoken sentence).
+// ────────────────────────────────────────────
+static int8_t s_subtitlesOn = -1;  // -1: not read from NVS yet
+
+static bool subtitlesEnabled() {
+    if (s_subtitlesOn < 0) {
+        Preferences prefs;
+        s_subtitlesOn = 0;
+        if (prefs.begin("subs", true)) {
+            s_subtitlesOn = prefs.getUChar("on", 0) ? 1 : 0;
+            prefs.end();
+        }
+    }
+    return s_subtitlesOn == 1;
+}
+
+static void sendJsonError(int code, const char* error);  // defined below
+static bool readJsonBody(JsonDocument& req);
+
+static void handleMessage() {
+    JsonDocument doc;
+    if (!server.hasArg("plain") || deserializeJson(doc, server.arg("plain")) != DeserializationError::Ok) {
+        sendJsonError(400, "json parse error");
+        return;
+    }
+    const char* text = doc["text"] | "";
+    if (!*text) {
+        sendJsonError(400, "give text");
+        return;
+    }
+    const char* title = doc["title"] | "Aviso";
+    int seconds = doc["seconds"] | 5;
+    if (seconds < 1) seconds = 1;
+    if (seconds > 60) seconds = 60;
+    wakeForCommand();
+    noteActivity(0);
+    const bool shown = showTextOverlay(title, text, (uint32_t)seconds * 1000UL);
+    Serial.printf("[HTTP] POST /message (%d s) %s\n", seconds, shown ? "shown" : "screen busy");
+    if (!shown) {
+        sendJsonError(503, "screen busy");
+        return;
+    }
+    server.send(200, "application/json", "{\"success\":true}");
+}
+
+static void handleSubtitles() {
+    if (server.hasArg("plain")) {
+        JsonDocument doc;
+        if (deserializeJson(doc, server.arg("plain")) != DeserializationError::Ok || !doc["enabled"].is<bool>()) {
+            sendJsonError(400, "give {\"enabled\": true|false}");
+            return;
+        }
+        s_subtitlesOn = doc["enabled"].as<bool>() ? 1 : 0;
+        Preferences prefs;
+        if (prefs.begin("subs", false)) {
+            prefs.putUChar("on", (uint8_t)s_subtitlesOn);
+            prefs.end();
+        }
+        if (!s_subtitlesOn) showSubtitle("", 0);
+    }
+    server.send(200, "application/json",
+                String("{\"success\":true,\"enabled\":") + (subtitlesEnabled() ? "true" : "false") + "}");
+}
+
+static void handleSubtitle() {
+    JsonDocument doc;
+    if (!server.hasArg("plain") || deserializeJson(doc, server.arg("plain")) != DeserializationError::Ok) {
+        sendJsonError(400, "json parse error");
+        return;
+    }
+    if (!subtitlesEnabled()) {
+        server.send(200, "application/json", "{\"success\":true,\"shown\":false}");
+        return;
+    }
+    int ms = doc["ms"] | 4000;
+    if (ms < 500) ms = 500;
+    if (ms > 60000) ms = 60000;
+    showSubtitle(doc["text"] | "", (uint32_t)ms);
+    server.send(200, "application/json", "{\"success\":true,\"shown\":true}");
+}
+
+// ────────────────────────────────────────────
+// Standby behaviour (17-dic): GET /standby, POST /standby
+//   {"level":"off|calm|normal|lively","pace":"slow|normal|fast"} (saved)
+// ────────────────────────────────────────────
+static void handleStandby() {
+    if (server.hasArg("plain")) {
+        JsonDocument doc;
+        if (deserializeJson(doc, server.arg("plain")) != DeserializationError::Ok) {
+            sendJsonError(400, "json parse error");
+            return;
+        }
+        if (!setStandby(doc["level"] | "", doc["pace"] | "")) {
+            sendJsonError(400, "level: off/calm/normal/lively, pace: slow/normal/fast");
+            return;
+        }
+    }
+    JsonDocument out;
+    out["success"] = true;
+    out["level"] = getStandbyLevelName();
+    out["pace"] = getStandbyPaceName();
+    out["night"] = isNightMode();
+    String body;
+    serializeJson(out, body);
+    server.send(200, "application/json", body);
+}
+
+// ────────────────────────────────────────────
+// Reminders and pomodoro (17-dic, reminder_service)
+// GET  /reminders → list, alarm state, clock
+// POST /reminders {"text":"...","minutes":N} or {"text":"...","at":"HH:MM"}
+// POST /reminders/cancel {"id":N} (0 or no id: all)
+// POST /reminders/stop → stop the ringing alarm
+// GET  /pomodoro; POST /pomodoro {"work":25,"break":5,"cycles":4} or {"stop":true}
+// ────────────────────────────────────────────
+static void sendReminders() {
+    JsonDocument doc;
+    doc["success"] = true;
+    remindersToJson(doc.as<JsonObject>());
+    String body;
+    serializeJson(doc, body);
+    server.send(200, "application/json", body);
+}
+
+static void handleReminders() {
+    if (server.hasArg("plain") && !server.arg("plain").isEmpty()) {
+        JsonDocument doc;
+        if (deserializeJson(doc, server.arg("plain")) != DeserializationError::Ok) {
+            sendJsonError(400, "json parse error");
+            return;
+        }
+        const char* text = doc["text"] | "";
+        const char* error = "give minutes (1-1440) or at (HH:MM)";
+        int id = 0;
+        if (doc["minutes"].is<int>()) {
+            const int m = doc["minutes"].as<int>();
+            id = m > 0 ? addReminderIn(text, (uint32_t)m, &error) : 0;
+            if (m <= 0) error = "minutes must be 1-1440";
+        } else if (doc["at"].is<const char*>()) {
+            int h = -1, mi = -1;
+            if (sscanf(doc["at"].as<const char*>(), "%d:%d", &h, &mi) == 2) {
+                id = addReminderAt(text, h, mi, &error);
+            } else {
+                error = "at must be HH:MM";
+            }
+        }
+        if (id <= 0) {
+            sendJsonError(400, error);
+            return;
+        }
+        // No wake: a sleeping robot stays asleep; the alarm wakes it when due.
+    }
+    sendReminders();
+}
+
+static void handleRemindersCancel() {
+    JsonDocument doc;
+    if (!readJsonBody(doc) || !doc["id"].is<int>()) {  // never "all" by mistake
+        sendJsonError(400, "give {\"id\": N} (0: all)");
+        return;
+    }
+    const int id = doc["id"].as<int>();
+    if (!cancelReminder(id) && id != 0) {
+        sendJsonError(404, "no reminder with that id");
+        return;
+    }
+    sendReminders();
+}
+
+static void handleRemindersStop() {
+    const bool was = stopAlarm("POST /reminders/stop");
+    server.send(200, "application/json",
+                String("{\"success\":true,\"stopped\":") + (was ? "true" : "false") + "}");
+}
+
+static void handlePomodoro() {
+    if (server.hasArg("plain") && !server.arg("plain").isEmpty()) {
+        JsonDocument doc;
+        if (deserializeJson(doc, server.arg("plain")) != DeserializationError::Ok) {
+            sendJsonError(400, "json parse error");
+            return;
+        }
+        if (doc["stop"] | false) {
+            stopPomodoro();
+            stopAlarm("pomodoro stop");
+        } else {
+            const char* error = "";
+            if (!startPomodoro((uint32_t)(doc["work"] | 25), (uint32_t)(doc["break"] | 5),
+                               (uint32_t)(doc["cycles"] | 4), &error)) {
+                sendJsonError(400, error);
+                return;
+            }
+        }
+    }
+    JsonDocument out;
+    out["success"] = true;
+    pomodoroToJson(out.as<JsonObject>());
+    String body;
+    serializeJson(out, body);
+    server.send(200, "application/json", body);
 }
 
 #if STACKCHAN_SR_ENABLED
@@ -1469,6 +1695,18 @@ void initHttpServer() {
     httpServer.on("/brightness",   HTTP_POST, handleBrightness);
     httpServer.on("/sleep",        HTTP_GET,  handleSleep);
     httpServer.on("/sleep",        HTTP_POST, handleSleep);
+    httpServer.on("/message",      HTTP_POST, handleMessage);
+    httpServer.on("/subtitles",    HTTP_GET,  handleSubtitles);
+    httpServer.on("/subtitles",    HTTP_POST, handleSubtitles);
+    httpServer.on("/subtitle",     HTTP_POST, handleSubtitle);
+    httpServer.on("/standby",      HTTP_GET,  handleStandby);
+    httpServer.on("/standby",      HTTP_POST, handleStandby);
+    httpServer.on("/reminders",    HTTP_GET,  handleReminders);
+    httpServer.on("/reminders",    HTTP_POST, handleReminders);
+    httpServer.on("/reminders/cancel", HTTP_POST, handleRemindersCancel);
+    httpServer.on("/reminders/stop", HTTP_POST, handleRemindersStop);
+    httpServer.on("/pomodoro",     HTTP_GET,  handlePomodoro);
+    httpServer.on("/pomodoro",     HTTP_POST, handlePomodoro);
     httpServer.on("/ir/beacon",    HTTP_POST, handleIrBeacon);
     httpServer.on("/ir/status",    HTTP_GET,  handleIrStatus);
     httpServer.on("/units/events", HTTP_GET,  handleUnitEvents);
@@ -1521,6 +1759,18 @@ void executeFirmwareCommand(FirmwareCommand& command) {
         {"POST", "/brightness", handleBrightness},
         {"GET", "/sleep", handleSleep},
         {"POST", "/sleep", handleSleep},
+        {"POST", "/message", handleMessage},
+        {"GET", "/subtitles", handleSubtitles},
+        {"POST", "/subtitles", handleSubtitles},
+        {"POST", "/subtitle", handleSubtitle},
+        {"GET", "/standby", handleStandby},
+        {"POST", "/standby", handleStandby},
+        {"GET", "/reminders", handleReminders},
+        {"POST", "/reminders", handleReminders},
+        {"POST", "/reminders/cancel", handleRemindersCancel},
+        {"POST", "/reminders/stop", handleRemindersStop},
+        {"GET", "/pomodoro", handlePomodoro},
+        {"POST", "/pomodoro", handlePomodoro},
         {"POST", "/ir/beacon", handleIrBeacon},
         {"GET", "/ir/status", handleIrStatus},
         {"GET", "/units/events", handleUnitEvents},

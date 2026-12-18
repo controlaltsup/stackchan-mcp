@@ -19,6 +19,7 @@ from starlette.responses import JSONResponse
 from .audio_server import start_audio_server
 from .logsafe import make_logging_nonblocking
 from .mcp_tools import register_tools
+from .radio import register_radio_tools
 from .stackchan_client import StackchanClient
 from .stackchan_config import StackchanConfig, config_summary, load_config
 
@@ -72,6 +73,7 @@ def create_mcp(
     client = StackchanClient(config)
     mcp = FastMCP("stackchan", host=host, port=port) if http_mode else FastMCP("stackchan")
     register_tools(mcp, client, config, Image)
+    register_radio_tools(mcp, client, config)
     return mcp
 
 

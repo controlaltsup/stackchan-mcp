@@ -34,6 +34,7 @@
 #include "brightness_service.h"
 #include "time_service.h"
 #include "sound_fx.h"
+#include "reminder_service.h"
 
 // IR beacon search (robots finding each other). Off by default since 12-dic:
 // the person does not want the robots to search any more, and the always-on
@@ -180,6 +181,8 @@ void loop() {
     updateUnitService();
     updateMotionService();
     updateLedEffect();
+    updateBacklight();     // sleep, night mode and auto-dim (brightness_service)
+    updateReminders();     // reminders, pomodoro and their alarm (reminder_service)
     updateEnvOverlay();
     updateDhtService();
     updateStatusCache();

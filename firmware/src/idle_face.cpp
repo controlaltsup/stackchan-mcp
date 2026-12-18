@@ -9,6 +9,8 @@
 #include <M5Unified.h>
 #include "brightness_service.h"
 #include "led_service.h"
+#include "time_service.h"
+#include <Preferences.h>
 
 static uint32_t s_lastActivityMs = 0;
 static uint32_t s_busyUntilMs = 0;
@@ -23,19 +25,6 @@ static bool s_deepSleep = false;
 // no idle moves or motion reactions, until a touch, a command or /sleep wake.
 static bool s_sleepMode = false;
 static WhaleFace s_faceBeforeSleep = WHALE_CALM;
-// The backlight is set through the AXP2101 on the internal I2C bus, which the
-// camera owns during a session: then the write waits for the session end.
-static bool s_pendingBacklight = false;
-
-void refreshBacklight() {
-    if (isCameraSessionActive()) {
-        s_pendingBacklight = true;  // applied when the session ends
-        return;
-    }
-    s_pendingBacklight = false;
-    M5.Display.setBrightness(s_sleepMode ? 0 : getDisplayBrightness());
-}
-
 bool isDeepSleep() { return s_deepSleep; }
 bool isSleepMode() { return s_sleepMode; }
 uint32_t msSinceActivity() { return s_lastActivityMs ? millis() - s_lastActivityMs : millis(); }
@@ -46,31 +35,89 @@ static void wakeFromDeepSleep() {
     Serial.println("[IDLE] Waking up from deep sleep");
 }
 
-// Idle wander: small, slow moves. Pitch 10-45 degrees, far from the 80 cap.
-static constexpr float WANDER_YAW_MAX = 35.0f;
-static constexpr float WANDER_PITCH_MIN = 10.0f;
-static constexpr float WANDER_PITCH_MAX = 45.0f;
+// Night mode (17-dic): quiet hours (23-8) and a minute without activity.
+bool isNightMode() {
+    return !s_sleepMode && isQuietHours() && msSinceActivity() >= STACKCHAN_IDLE_SLEEP_MS;
+}
+
+// Idle wander: small, slow moves, far from the 80 degree cap. How lively and
+// how often is the standby setting (17-dic, POST /standby, saved in NVS).
+// The speed stays 15 % at every level (the servos must never turn fast).
 static constexpr int WANDER_SPEED_PCT = 15;
+struct WanderLevel { float yawMax, pitchMin, pitchMax; uint32_t gapMinMs, gapMaxMs; };
+// off, calm, normal, lively
+static const WanderLevel kLevels[4] = {
+    {0, 0, 0, 0, 0},
+    {20.0f, 15.0f, 35.0f, 30000, 90000},
+    {35.0f, 10.0f, 45.0f, 15000, 60000},
+    {40.0f, 10.0f, 55.0f,  8000, 25000},
+};
+// Pace: the gaps above are multiplied by this (slow, normal, fast).
+static const float kPace[3] = {1.6f, 1.0f, 0.6f};
+static const char* const kLevelNames[4] = {"off", "calm", "normal", "lively"};
+static const char* const kPaceNames[3] = {"slow", "normal", "fast"};
+static uint8_t s_standbyLevel = 2;
+static uint8_t s_standbyPace = 1;
+static bool s_standbyLoaded = false;
+
+static void loadStandby() {
+    if (s_standbyLoaded) return;
+    s_standbyLoaded = true;
+    Preferences prefs;
+    if (prefs.begin("standby", true)) {  // fails harmlessly on first boot
+        const uint8_t l = prefs.getUChar("level", 2);
+        const uint8_t p = prefs.getUChar("pace", 1);
+        prefs.end();
+        if (l < 4) s_standbyLevel = l;
+        if (p < 3) s_standbyPace = p;
+    }
+}
+
+const char* getStandbyLevelName() { loadStandby(); return kLevelNames[s_standbyLevel]; }
+const char* getStandbyPaceName() { loadStandby(); return kPaceNames[s_standbyPace]; }
+
+bool setStandby(const char* level, const char* pace) {
+    loadStandby();
+    int l = -1, p = -1;
+    for (int i = 0; level && i < 4; ++i) if (strcmp(level, kLevelNames[i]) == 0) l = i;
+    for (int i = 0; pace && i < 3; ++i) if (strcmp(pace, kPaceNames[i]) == 0) p = i;
+    if ((level && *level && l < 0) || (pace && *pace && p < 0)) return false;
+    if (l >= 0) s_standbyLevel = (uint8_t)l;
+    if (p >= 0) s_standbyPace = (uint8_t)p;
+    Preferences prefs;
+    if (prefs.begin("standby", false)) {
+        prefs.putUChar("level", s_standbyLevel);
+        prefs.putUChar("pace", s_standbyPace);
+        prefs.end();
+    }
+    s_nextWanderMs = 0;  // the new rhythm starts with the next pause
+    Serial.printf("[IDLE] Standby level=%s pace=%s\n", kLevelNames[s_standbyLevel], kPaceNames[s_standbyPace]);
+    return true;
+}
 
 static void updateIdleWander(uint32_t now, bool busy) {
 #if STACKCHAN_IDLE_WANDER_ENABLED
     const uint32_t idleMs = now - s_lastActivityMs;
-    if (busy || s_deepSleep || idleMs < STACKCHAN_IDLE_WANDER_MS) {
+    loadStandby();
+    if (busy || s_deepSleep || idleMs < STACKCHAN_IDLE_WANDER_MS || s_standbyLevel == 0 ||
+        isNightMode()) {  // night mode: the head stays still
         s_nextWanderMs = 0;
         return;
     }
+    const WanderLevel& lv = kLevels[s_standbyLevel];
     // Keeps going while asleep too (a slow "dozing" move now and then).
     if (s_nextWanderMs != 0 && (int32_t)(now - s_nextWanderMs) < 0) return;
     if (servoBusyRecently(1500)) {   // someone else moved the head just now
         s_nextWanderMs = now + 2000;
         return;
     }
-    const float yaw = (float)random(-(long)WANDER_YAW_MAX, (long)WANDER_YAW_MAX + 1);
-    float pitch = (float)random((long)WANDER_PITCH_MIN, (long)WANDER_PITCH_MAX + 1);
+    const float yaw = (float)random(-(long)lv.yawMax, (long)lv.yawMax + 1);
+    float pitch = (float)random((long)lv.pitchMin, (long)lv.pitchMax + 1);
     if (pitch > 80.0f) pitch = 80.0f;  // belt and braces; servoMove also caps
     servoMove(yaw, pitch, WANDER_SPEED_PCT);
-    // One gentle move, then a random pause of 15-60 s before the next one.
-    s_nextWanderMs = now + (uint32_t)random(15000, 60001);
+    // One gentle move, then a random pause before the next one.
+    const float k = kPace[s_standbyPace];
+    s_nextWanderMs = now + (uint32_t)random((long)(lv.gapMinMs * k), (long)(lv.gapMaxMs * k) + 1);
 #else
     (void)now; (void)busy;
 #endif
@@ -146,7 +193,6 @@ void updateIdleFace() {
         s_lastActivityMs = now;
         s_seenRevision = getFaceCommandRevision();
     }
-    if (s_pendingBacklight && !isCameraSessionActive()) refreshBacklight();
     if (s_sleepMode) {
         // Asleep: no automatic faces or idle moves. Commands that wake the
         // robot call exitSleepMode() themselves.

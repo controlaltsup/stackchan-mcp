@@ -1164,10 +1164,13 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
 
     @mcp.tool()
     def stackchan_duo_brightness(robot: str = "both", display: int | None = None,
-                                 led_pct: int | None = None, change_pct: int | None = None) -> str:
+                                 led_pct: int | None = None, change_pct: int | None = None,
+                                 auto: bool | None = None) -> str:
         """Brillo de la pantalla y de los LEDs (robot A, B o both). Se guarda en el robot
         y se mantiene al reiniciar. display: 0-255 (pantalla); led_pct: 0-100 (LEDs).
         change_pct: cambio relativo de los dos a la vez, p. ej. -10 = un 10 % menos.
+        auto: True/False enciende o apaga el brillo automático con el sensor de luz
+        (nunca sube por encima del valor guardado; de 23 a 8 manda el modo noche).
         Sin valores solo muestra el brillo actual. Necesita el firmware "Claude" con /brightness."""
         def run() -> str:
             def one(r: str) -> str:
@@ -1186,12 +1189,20 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
                     body["display"] = max(0, min(255, int(display)))
                 if led_pct is not None:
                     body["led_pct"] = max(0, min(100, int(led_pct)))
+                if auto is not None:
+                    body["auto"] = bool(auto)
                 if body:
                     duo.mark(f"brillo {r}")
                     cur = client.request("post", url, json_body=body, timeout=timeout).json()
                     if not cur.get("success"):
                         return f"{robot_label(r)}: ❌ {cur}"
-                return f"{robot_label(r)}: pantalla {cur['display']}/255, LEDs {cur['led_pct']} %"
+                extra = ""
+                if "auto" in cur:
+                    extra = f", automático {'sí' if cur.get('auto') else 'no'}"
+                    if cur.get("applied") is not None:
+                        extra += f" (ahora {cur['applied']}/255"
+                        extra += ", modo noche)" if cur.get("night") else ")"
+                return f"{robot_label(r)}: pantalla {cur['display']}/255, LEDs {cur['led_pct']} %{extra}"
             out = []
             for r in duo.targets(robot):
                 try:
@@ -1223,6 +1234,128 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
                     out.append(f"{robot_label(r)}: ❌ {exc} (¿firmware sin /sleep?)")
             return ("😴 " if sleep else "🌞 ") + "; ".join(out)
         return safe(run)
+
+    # ---- tanda 2 (17-dic): messages, subtitles, standby, reminders, pomodoro ----
+
+    def each(robot: str, what: str, fn: Callable[[Any], str], mark: str | None = None) -> str:
+        out = []
+        for r in duo.targets(robot):
+            try:
+                if mark:
+                    duo.mark(f"{mark} {r}")
+                out.append(f"{robot_label(r)}: {fn(duo.client(r))}")
+            except Exception as exc:
+                out.append(f"{robot_label(r)}: ❌ {exc} (¿firmware sin {what}?)")
+        return "; ".join(out)
+
+    def fmt_secs(s: Any) -> str:
+        s = int(s or 0)
+        return f"{s // 60} min {s % 60:02d} s" if s >= 60 else f"{s} s"
+
+    @mcp.tool()
+    def stackchan_duo_message(text: str, robot: str = "both", title: str = "Aviso", seconds: int = 5) -> str:
+        """Muestra un mensaje escrito en la pantalla del robot (A = Claude, B = Claudia, o both),
+        en una tarjeta con título, sin hablar. seconds: 1-60. Lo despierta si dormía.
+        Necesita el firmware "Claude" con /message."""
+        def one(c: Any) -> str:
+            res = c.show_message(text, title, max(1, min(60, int(seconds))))
+            return "mostrado" if res.get("success") else f"❌ {res}"
+        return safe(lambda: "🪧 " + each(robot, "/message", one, "mensaje"))
+
+    @mcp.tool()
+    def stackchan_duo_subtitles(robot: str = "both", enabled: bool | None = None) -> str:
+        """Subtítulos: el robot escribe abajo en la pantalla lo que dice (A, B o both).
+        enabled True/False los enciende o apaga (se guarda en el robot; vienen apagados).
+        Sin valor solo dice si están encendidos."""
+        def one(c: Any) -> str:
+            res = c.subtitles(enabled)
+            if not res.get("success"):
+                return f"❌ {res}"
+            return "encendidos" if res.get("enabled") else "apagados"
+        return safe(lambda: "💬 Subtítulos " + each(robot, "/subtitles", one))
+
+    @mcp.tool()
+    def stackchan_duo_standby(robot: str = "both", level: str | None = None, pace: str | None = None) -> str:
+        """Cómo se mueve el robot en reposo (A, B o both); se guarda en el robot.
+        level: off (quieto), calm (tranquilo), normal, lively (animado).
+        pace: slow (lento), normal, fast (rápido): cada cuánto mira a otro sitio.
+        Los movimientos siempre son suaves. De 23 a 8 (modo noche) no se mueve.
+        Sin valores solo muestra el ajuste actual."""
+        names = {"tranquilo": "calm", "animado": "lively", "quieto": "off", "apagado": "off",
+                 "lento": "slow", "rapido": "fast", "rápido": "fast"}
+        lv = (level or "").strip().lower() or None
+        pc = (pace or "").strip().lower() or None
+        lv = names.get(lv, lv) if lv else None
+        pc = names.get(pc, pc) if pc else None
+        def one(c: Any) -> str:
+            res = c.standby(lv, pc)
+            if not res.get("success"):
+                return f"❌ {res.get('error', res)}"
+            night = ", ahora en modo noche" if res.get("night") else ""
+            return f"nivel {res.get('level')}, ritmo {res.get('pace')}{night}"
+        return safe(lambda: "🧘 " + each(robot, "/standby", one, "reposo" if (lv or pc) else None))
+
+    @mcp.tool()
+    def stackchan_duo_reminder(action: str = "list", robot: str = "A", text: str = "",
+                               minutes: int | None = None, time: str | None = None,
+                               reminder_id: int | None = None) -> str:
+        """Recordatorios guardados en el robot (suenan aunque el PC esté apagado; se borran
+        al reiniciarlo). robot: A (Claude), B (Claudia) o both.
+        action: create (text + minutes 1-1440, o time "HH:MM"), list, delete (reminder_id;
+        0 = todos, solo si la persona pide borrarlos todos) o stop (para la alarma que suena).
+        Cuando toca: tarjeta en la pantalla, pitidos y LEDs naranjas hasta 2 min; de 23 a 8
+        sin sonido. Se para tocándole la cabeza o la pantalla, o agitándolo."""
+        act = (action or "list").lower()
+        def one(c: Any) -> str:
+            if act in ("create", "crear", "add"):
+                if minutes is None and not time:
+                    return "❌ falta minutes o time"
+                res = c.add_reminder(text or "Recordatorio", minutes, time)
+            elif act in ("delete", "borrar", "cancel"):
+                if reminder_id is None:
+                    return "❌ falta reminder_id (0 = borrar todos)"
+                res = c.cancel_reminder(reminder_id)
+            elif act in ("stop", "parar"):
+                res = c.stop_alarm()
+                return "alarma parada" if res.get("stopped") else "no sonaba ninguna alarma"
+            else:
+                res = c.reminders()
+            if not res.get("success"):
+                return f"❌ {res.get('error', res)}"
+            items = res.get("reminders") or []
+            listed = ", ".join(f"#{x['id']} «{x['text']}» en {fmt_secs(x.get('in_s'))}" for x in items)
+            ring = " (¡alarma sonando!)" if res.get("alarm_ringing") else ""
+            note = ""
+            if act in ("create", "crear", "add"):
+                due_h = None
+                if time:
+                    with contextlib.suppress(ValueError):
+                        due_h = int(time.split(":")[0])
+                elif minutes is not None:
+                    import datetime as _dt
+                    due_h = (_dt.datetime.now() + _dt.timedelta(minutes=int(minutes))).hour
+                if due_h is not None and (due_h >= 23 or due_h < 8):
+                    note = " (de 23 a 8 suena sin pitidos: solo tarjeta y luz tenue)"
+            return (listed or "ninguno") + ring + note
+        return safe(lambda: "⏰ " + each(robot, "/reminders", one, "recordatorio" if act != "list" else None))
+
+    @mcp.tool()
+    def stackchan_duo_pomodoro(action: str = "status", robot: str = "A", work: int = 25,
+                               rest: int = 5, cycles: int = 4) -> str:
+        """Pomodoro en el robot (A, B o both): bloques de trabajo y descanso con cuenta atrás
+        debajo de la cara y una alarma en cada cambio.
+        action: start (work 1-180 min, rest 1-60 min, cycles 1-12), stop o status."""
+        act = (action or "status").lower()
+        act = {"empezar": "start", "iniciar": "start", "parar": "stop", "estado": "status"}.get(act, act)
+        def one(c: Any) -> str:
+            res = c.pomodoro(act, work, rest, cycles)
+            if not res.get("success"):
+                return f"❌ {res.get('error', res)}"
+            if not res.get("active"):
+                return "parado"
+            phase = "trabajo" if res.get("phase") == "work" else "descanso"
+            return f"{phase} {res.get('cycle')}/{res.get('cycles')}, quedan {fmt_secs(res.get('left_s'))}"
+        return safe(lambda: "🍅 " + each(robot, "/pomodoro", one, "pomodoro" if act != "status" else None))
 
     @mcp.tool()
     def stackchan_duo_volume(robot: str = "both", percent: int | None = None, change: int | None = None) -> str:

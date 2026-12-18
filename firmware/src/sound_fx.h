@@ -6,4 +6,6 @@
 bool playCameraClick();
 // Short rising "hello" chime (two soft notes, ~0.35 s) for the end of boot.
 bool playHelloChime();
+// Alarm: three short beeps (~0.45 s) for reminders and pomodoro.
+bool playAlarmBeep();
 #endif

@@ -15,6 +15,7 @@
 #include "idle_face.h"
 #include "led_service.h"
 #include "music_player.h"
+#include "reminder_service.h"
 
 namespace {
 
@@ -40,6 +41,8 @@ uint16_t contactIntensity[3] = {0, 0, 0};
 bool contactActive = false;
 int8_t lastClickZone = -1;
 uint32_t lastContactMs = 0;  // last frame with any pad touched
+bool alarmTouch = false;     // the current contact stopped an alarm
+uint32_t alarmTouchStartMs = 0;
 
 void clearIntensities() {
     for (uint8_t& intensity : status.intensities) {
@@ -163,12 +166,27 @@ void updateTouchService() {
             for (auto& v : contactIntensity) v = 0;
             // Any touch ends sleep mode (the touch itself still counts).
             if (isSleepMode()) exitSleepMode("touch");
+            // A ringing reminder/pomodoro alarm: the touch only stops it.
+            if (stopAlarm("head touch")) {
+                alarmTouch = true;
+                alarmTouchStartMs = nowMs;
+            }
         }
         for (size_t i = 0; i < 3; ++i) {
             if (contactIntensity[i] < 60000) contactIntensity[i] += intensities[i];
         }
     } else {
         contactActive = false;
+    }
+    if (alarmTouch) {
+        // This contact stopped an alarm: no tap, double tap or hold for it.
+        // A short contact ends as a click whose count is decided later (that
+        // event resets -2 to -1). A contact past the hold time (500 ms) gives
+        // no click at all, so -2 would stick and eat the next tap: use -1.
+        const bool longContact = nowMs - alarmTouchStartMs >= 450;
+        lastClickZone = longContact ? -1 : -2;
+        if (!anyTouched) alarmTouch = false;
+        return;
     }
 
     const TouchTrajectoryResult trajectory = trajectoryDetector.update(status.intensities);

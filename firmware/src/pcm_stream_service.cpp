@@ -56,6 +56,11 @@ static WiFiServer s_streamServer(PCM_STREAM_PORT);
 static WiFiUDP s_udpServer;
 static TaskHandle_t s_streamTask = nullptr;
 static bool s_udpI2sRunning = false;
+// Stop asked by HTTP (loop task); done by the pcmStream task, which owns the
+// UDP session and the speaker I2S, so the two never close it at once.
+// Holds the token of the session to stop (0: none), so a late request can
+// never stop a newer session.
+static volatile uint32_t s_udpStopToken = 0;
 static volatile bool s_active = false;
 static volatile bool s_playing = false;
 static volatile bool s_clientConnected = false;
@@ -190,6 +195,7 @@ static i2s_chan_handle_t s_spkTxChan = nullptr;
 
 static void stopUdpI2s() {
     if (s_udpI2sRunning && s_spkTxChan) {
+        s_udpI2sRunning = false;
         i2s_channel_disable(s_spkTxChan);
         i2s_del_channel(s_spkTxChan);
         s_spkTxChan = nullptr;
@@ -249,6 +255,7 @@ static esp_err_t spkI2sWrite(const void* data, size_t size, size_t* written) {
 #else
 static void stopUdpI2s() {
     if (s_udpI2sRunning) {
+        s_udpI2sRunning = false;
         i2s_zero_dma_buffer(CORE_S3_SPK_I2S_PORT);
         i2s_stop(CORE_S3_SPK_I2S_PORT);
         i2s_driver_uninstall(CORE_S3_SPK_I2S_PORT);
@@ -471,9 +478,12 @@ static void finishUdpSession(const char* reason, bool waitForDrain = true) {
     s_udpLastFramesLate = s_udpFramesLate;
     s_udpLastUnderruns = s_udpUnderruns;
     s_udpLastFirstAudioMs = s_udpFirstAudioMs;
-    resetUdpState(false);
+    resetUdpState(true);   // still active here: begin() cannot start a new one yet
     setMouthOpen(0.0f);
     setFaceExpression(FACE_IDLE);
+    s_udpSession = "";
+    s_udpToken = 0;
+    s_udpActive = false;   // last: from here a new session may start
 }
 
 static bool takeUdpFrame(uint32_t seq, uint8_t* out) {
@@ -918,6 +928,13 @@ static void pcmStreamTask(void*) {
         if (client) {
             handleStreamClient(client);
         }
+        if (s_udpStopToken != 0) {
+            const uint32_t stopToken = s_udpStopToken;
+            s_udpStopToken = 0;
+            if (s_udpActive && stopToken == s_udpToken) {
+                finishUdpSession("stopped");
+            }
+        }
         handleUdpPackets();
         pumpUdpPlayback();
         vTaskDelay(pdMS_TO_TICKS(1));
@@ -972,6 +989,7 @@ UdpPcmSessionResult beginUdpPcmSession() {
         return result;
     }
     resetUdpState(false);
+    s_udpStopToken = 0;
     s_udpActive = true;
     s_udpToken = esp_random();
     if (s_udpToken == 0) {
@@ -991,7 +1009,17 @@ bool stopUdpPcmSession(const String& sessionId) {
     if (!s_udpActive || (sessionId.length() > 0 && sessionId != s_udpSession)) {
         return false;
     }
-    finishUdpSession("stopped");
+    if (!s_streamTask) {
+        finishUdpSession("stopped");
+        return true;
+    }
+    // Called from the HTTP server (loop task): let the pcmStream task stop it
+    // and wait a little so the reply comes after the speaker is closed.
+    s_udpStopToken = s_udpToken;
+    const uint32_t startMs = millis();
+    while (s_udpActive && millis() - startMs < 500) {
+        vTaskDelay(pdMS_TO_TICKS(2));
+    }
     return true;
 }
 

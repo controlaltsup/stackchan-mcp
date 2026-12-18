@@ -31,7 +31,7 @@ tr.me td{font-weight:600}
 small{color:var(--mute)}
 </style></head><body>
 <header><h1>Stack-chan: guía de uso</h1><a class="btn" href="/status">Volver a /status</a></header>
-<nav><a href="#robots">Robots</a><a href="#toques">Toques</a><a href="#botones">Botones</a><a href="#voz">Voz</a><a href="#web">Páginas web</a><a href="#ps">PowerShell</a><a href="#uno">Claude: un robot</a><a href="#duo">Claude: los dos</a></nav>
+<nav><a href="#robots">Robots</a><a href="#toques">Toques</a><a href="#botones">Botones</a><a href="#noche">Noche</a><a href="#alarmas">Alarmas</a><a href="#voz">Voz</a><a href="#web">Páginas web</a><a href="#ps">PowerShell</a><a href="#uno">Claude: un robot</a><a href="#duo">Claude: los dos</a><a href="#radio">Radio</a></nav>
 <main>
 
 <section id="robots"><h2>Los dos robots</h2>
@@ -55,14 +55,24 @@ small{color:var(--mute)}
 <tr><td>Acariciar: deslizar el dedo adelante y atrás varias veces</td><td>Cara feliz, mueve la cabeza y avisa al PC</td></tr>
 <tr><td>Levantar el robot</td><td>Cara feliz unos 2,5 s</td></tr>
 <tr><td>Inclinarlo más de 30°</td><td>Cara de mareo hasta que lo pongas recto</td></tr>
-<tr><td>Agitar el robot</td><td>Cara de enfado unos 3 s</td></tr>
-<tr><td>30 s sin usarlo</td><td>Mueve la cabeza solo, despacito</td></tr>
+<tr><td>Agitar el robot</td><td>Cara de enfado unos 3 s (si suena una alarma, la para)</td></tr>
+<tr><td>Tocar la cabeza o la pantalla mientras suena una alarma</td><td>Para la alarma (ese toque no cuenta como toque normal)</td></tr>
+<tr><td>30 s sin usarlo</td><td>Mueve la cabeza solo, despacito. Cuánto y cada cuánto se ajusta con <code>stackchan_duo_standby</code> (quieto, tranquilo, normal, animado)</td></tr>
 <tr><td>1 min sin usarlo</td><td>Cara dormida; los LEDs se apagan y vuelven al hablar o tocar</td></tr>
 <tr><td>5 min sin usarlo</td><td>Mira al frente y se queda quieto. Un toque o una orden lo despierta</td></tr>
 <tr><td>Modo dormir (se lo pides a Claude)</td><td>Pantalla y LEDs apagados. Un toque en la cabeza lo despierta</td></tr>
 <tr><td>Mano delante del sensor de gestos, o tarjeta NFC</td><td>No cambia la pantalla; queda en /status («Avisos») y Claude lo puede leer</td></tr>
 </table>
 <p><small>En diálogos y en el modo automático hace como mucho un gesto de cabeza cada 20 s. Al arrancar saluda con un sonido corto y un arcoíris de LEDs (sin sonido de 23 a 8).</small></p>
+
+<h3 id="noche">De noche (23:00 a 8:00)</h3>
+<p>Con la hora de internet (NTP, hora de España). Tras 1 min sin usarlo entra en <b>modo noche</b>: cara dormida, pantalla muy tenue, no mueve la cabeza solo y los LEDs solo avisan de batería baja o de un error. No suena el saludo al arrancar ni los pitidos de las alarmas (la tarjeta sí sale). Si lo tocas o le pides algo se despierta como siempre y vuelve al modo noche al rato.</p>
+<p>De día, si el <b>brillo automático</b> está encendido, la pantalla baja sola cuando hay poca luz (sensor de luz de la CoreS3). Nunca sube por encima del brillo que hayas guardado.</p>
+
+<h3 id="alarmas">Recordatorios y pomodoro</h3>
+<p>Se crean pidiéndoselo a Claude y se guardan en el robot, así que suenan aunque el PC esté apagado (al reiniciar el robot se borran). Cuando toca sale una tarjeta con el texto, pita cada pocos segundos y los LEDs se ponen naranjas, hasta 2 min. Para pararla: toca la cabeza o la pantalla, o agita el robot. Si suena estando dormido, vuelve a dormirse al pararla. De 23 a 8 no pita: solo la tarjeta y una luz tenue.</p>
+<p>El pomodoro alterna trabajo y descanso (25 y 5 min si no dices otra cosa). Debajo de la cara se ve la cuenta atrás, por ejemplo «Trabajo 1/4  24:59», y suena una alarma en cada cambio.</p>
+<p>Si los <b>subtítulos</b> están encendidos, debajo de la cara aparece escrito lo que dice, en trozos cortos. Vienen apagados.</p>
 
 <h3 id="botones">Botones</h3>
 <table><tr><th>Botón</th><th>Para qué</th></tr>
@@ -95,10 +105,13 @@ small{color:var(--mute)}
 <h3 id="web">Páginas web del robot</h3>
 <p>Cambia la IP según el robot (.235 Claude, .243 Claudia). Los enlaces abren las de este robot.</p>
 <table><tr><th>Dirección</th><th>Qué muestra</th></tr>
-<tr><td><a href="/status">/status</a></td><td>Estado: ambiente, avisos, gráfica de 24 h, servos, batería, Wi-Fi, última foto</td></tr>
+<tr><td><a href="/status">/status</a></td><td>Estado: ambiente, avisos, gráfica de 24 h, modos (noche, reposo, brillo, recordatorios, pomodoro), servos, batería, Wi-Fi, última foto</td></tr>
 <tr><td><a href="/status.json">/status.json</a></td><td>Lo mismo en datos</td></tr>
 <tr><td><a href="/env">/env</a> y <a href="/env/history">/env/history</a></td><td>Temperatura, humedad y presión, ahora y en 24 h</td></tr>
-<tr><td><a href="/brightness">/brightness</a></td><td>Brillo de pantalla y LEDs</td></tr>
+<tr><td><a href="/brightness">/brightness</a></td><td>Brillo de pantalla y LEDs, brillo automático, luz que ve el sensor y si está en modo noche</td></tr>
+<tr><td><a href="/standby">/standby</a></td><td>Cómo se mueve en reposo</td></tr>
+<tr><td><a href="/reminders">/reminders</a> y <a href="/pomodoro">/pomodoro</a></td><td>Recordatorios pendientes y pomodoro</td></tr>
+<tr><td><a href="/subtitles">/subtitles</a></td><td>Si los subtítulos están encendidos</td></tr>
 <tr><td><a href="/sleep">/sleep</a></td><td>Si está dormido</td></tr>
 <tr><td><a href="/face">/face</a></td><td>Cara puesta</td></tr>
 <tr><td><a href="/sd/list">/sd/list</a> y <a href="/sd/status">/sd/status</a></td><td>Archivos y estado de la microSD</td></tr>
@@ -116,6 +129,9 @@ pio run -e m5stack-cores3 -t upload --upload-port COM5</pre>
 <p>Comprobar si un robot responde y abrir su página:</p>
 <pre>Invoke-RestMethod http://192.168.1.235/status.json
 Start-Process http://192.168.1.243/status</pre>
+<p>Escribir un mensaje en la pantalla sin pasar por Claude:</p>
+<pre>Invoke-RestMethod -Method Post http://192.168.1.235/message -ContentType 'application/json; charset=utf-8' -Body '{"title":"Aviso","text":"La cena está lista","seconds":10}'</pre>
+<p>Parar una alarma desde el PC:</p><pre>Invoke-RestMethod -Method Post http://192.168.1.235/reminders/stop</pre>
 <p><small>El firmware «voz» (ESP-SR, «Hi ESP», órdenes en inglés) está en la rama esp-sr; mira <code>docs/esp-sr-voice-commands.md</code> en esa rama. Los cambios se suben con GitHub Desktop.</small></p>
 </section>
 
@@ -163,13 +179,32 @@ Start-Process http://192.168.1.243/status</pre>
 <tr><td><code>stackchan_duo_photo</code></td><td>Uno hace una foto y el otro reacciona</td><td>«Que Claudia haga una foto y Claude la comente»</td></tr>
 <tr><td><code>stackchan_duo_chain</code></td><td>Efectos en cadena: pingpong, luces, contagio, susto, eco</td><td>«Haz el efecto susto empezando por Claudia»</td></tr>
 <tr><td><code>stackchan_duo_sound</code></td><td>Pitidos: ping, pong, subida, bajada, susto, flash, ta-da</td><td>«Que los dos hagan ta-da»</td></tr>
-<tr><td><code>stackchan_duo_brightness</code></td><td>Brillo de pantalla (0 a 255) y LEDs (0 a 100 %); se guarda</td><td>«Baja un 20 % el brillo de los dos»</td></tr>
+<tr><td><code>stackchan_duo_brightness</code></td><td>Brillo de pantalla (0 a 255) y LEDs (0 a 100 %); brillo automático con el sensor de luz; se guarda</td><td>«Baja un 20 % el brillo de los dos» / «Apaga el brillo automático de Claudia»</td></tr>
+<tr><td><code>stackchan_duo_message</code></td><td>Mensaje escrito en la pantalla, sin hablar (1 a 60 s)</td><td>«Pon en la pantalla de Claude: la cena está lista»</td></tr>
+<tr><td><code>stackchan_duo_subtitles</code></td><td>Subtítulos de lo que dicen; se guarda (vienen apagados)</td><td>«Enciende los subtítulos de los dos»</td></tr>
+<tr><td><code>stackchan_duo_standby</code></td><td>Movimiento en reposo: quieto, tranquilo, normal, animado; ritmo lento, normal, rápido; se guarda</td><td>«Pon a Claudia tranquila y lenta en reposo»</td></tr>
+<tr><td><code>stackchan_duo_reminder</code></td><td>Recordatorios: crear (en N minutos o a una hora), ver, borrar, parar la alarma</td><td>«Recuérdame en 20 minutos sacar la ropa» / «Recuérdame a las 18:30 regar las plantas»</td></tr>
+<tr><td><code>stackchan_duo_pomodoro</code></td><td>Pomodoro: empezar (trabajo, descanso, ciclos), parar, ver cómo va</td><td>«Empieza un pomodoro de 25 y 5 en Claude» / «¿Cuánto queda del pomodoro?»</td></tr>
 <tr><td><code>stackchan_duo_volume</code></td><td>Volumen de su voz (20 a 200 %, 100 = normal)</td><td>«Sube el volumen de Claudia a 140»</td></tr>
 <tr><td><code>stackchan_duo_sleep</code></td><td>Dormir o despertar uno o los dos</td><td>«Duerme a los dos robots» / «Despierta a Claudia»</td></tr>
 <tr><td><code>stackchan_duo_autopilot</code></td><td>Modo automático: escenas solas cada 1 a 3 min si nadie los usa (en silencio de 23 a 8)</td><td>«Apaga el modo automático» / «¿Cómo va el modo automático?»</td></tr>
 <tr><td><code>stackchan_duo_ir_test</code></td><td>Prueba de infrarrojos (ahora no funciona: IR apagado)</td><td>«Haz la prueba de infrarrojos»</td></tr>
 <tr><td><code>stackchan_duo_find</code></td><td>Buscarse con infrarrojos (ahora no funciona: IR apagado)</td><td>«Que Claude y Claudia se busquen»</td></tr>
 </table></section>
+
+<section id="radio"><h2>Radio web (pidiéndoselo a Claude)</h2>
+<p>La descodifica el PC y la manda al robot, así que necesita Claude Desktop abierto. Herramienta <code>stackchan_radio</code>: poner, parar, volumen, qué suena, lista de emisoras y prueba de emisoras.</p>
+<table><tr><th>Emisora</th><th>Nombre para pedirla</th></tr>
+<tr><td>Kiss FM</td><td>kiss</td></tr>
+<tr><td>Rock FM</td><td>rockfm</td></tr>
+<tr><td>FM Radio (Zeno.fm)</td><td>zeno</td></tr>
+<tr><td>LOS40</td><td>los40</td></tr>
+<tr><td>LOS40 Classic</td><td>los40classic</td></tr>
+<tr><td>Radio 3 (RNE)</td><td>radio3</td></tr></table>
+<p>También vale cualquier dirección http(s) de una emisora (MP3, AAC o .m3u8). Robot: Claude, Claudia o los dos. Volumen 5 a 100 (60 si no dices nada); solo cambia la radio, la voz va aparte.</p>
+<p>Ejemplos: «Pon Rock FM en Claude», «Pon Radio 3 en los dos robots a volumen 40», «Baja la radio a 30», «¿Qué suena?», «Para la radio», «Comprueba las emisoras».</p>
+<p><small>Si el robot habla o escucha, la radio se pausa sola y vuelve unos 6 s después. Mientras suena, el micro no oye (las órdenes de voz esperan), el modo automático no hace escenas y las fotos pueden dar «ocupado». Altavoz mono y pequeño (24 kHz). Kiss FM tarda unos 5 s en empezar y suena peor (56 kbps).</small></p>
+</section>
 
 </main>
 <script>

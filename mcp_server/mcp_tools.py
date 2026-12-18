@@ -2,6 +2,7 @@ import json
 import logging
 import os
 import shutil
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,7 @@ from .activity import note_activity
 from .audio_server import AUDIO_DIR, audio_url, start_audio_server
 from .face_tracking import signal_face_tracking
 from .listening import capture_ready_recording, format_listen_result
+from .radio import radio_yield
 from .stackchan_client import (
     PcmPlaybackError,
     StackchanClient,
@@ -90,6 +92,43 @@ def format_speech_confirmation(text: str) -> str:
     preview = text[:60]
     suffix = "…" if len(text) > 60 else ""
     return f"🗣️ Stack-chan is saying: \"{preview}{suffix}\""
+
+
+def _subtitle_pieces(text: str, limit: int = 64) -> list[str]:
+    """Split a sentence into pieces that fit the robot's two subtitle lines."""
+    pieces: list[str] = []
+    cur = ""
+    for word in text.split():
+        if cur and len(cur) + 1 + len(word) > limit:
+            pieces.append(cur)
+            cur = word
+        else:
+            cur = f"{cur} {word}" if cur else word
+    if cur:
+        pieces.append(cur[:limit * 2])
+    return pieces
+
+
+def _start_subtitles(client: Any, text: str, delay: float = 1.0) -> None:
+    """Subtitles (tanda 2): show what the robot says, piece by piece, from a
+    background thread so speech never waits for it. Only in direct transport
+    and only when the robot has them switched on (cached check)."""
+    if getattr(getattr(client, "config", None), "transport", "direct") != "direct":
+        return
+
+    def run() -> None:
+        try:
+            if not client.subtitles_on_cached():
+                return
+            time.sleep(delay)  # roughly when the voice starts
+            for piece in _subtitle_pieces(text):
+                ms = max(1500, 75 * len(piece))
+                client.subtitle(piece, ms + 400)
+                time.sleep(ms / 1000)
+        except Exception:
+            pass
+
+    threading.Thread(target=run, name="stackchan-subtitles", daemon=True).start()
 
 
 def speech_tracking_duration(text: str) -> float:
@@ -246,6 +285,8 @@ def register_tools(mcp, client: Any, config: StackchanConfig, image_cls):
             lang=lang,
             text_len=len(text),
         )
+        radio_yield(client)  # web radio on this robot pauses while it speaks
+        _start_subtitles(client, text, delay=0.3 if wav_path is not None else 1.0)
         if config.transport == "direct" and track_face:
             signal_face_tracking(
                 "stackchan_say",
@@ -463,6 +504,7 @@ def register_tools(mcp, client: Any, config: StackchanConfig, image_cls):
     @mcp.tool()
     def stackchan_listen(lang: str = "zh") -> str:
         audit_tool_call("stackchan_listen", lang=lang)
+        radio_yield(client)  # the mic cannot hear while the radio plays
         try:
             result = capture_ready_recording(client, config, lang=lang, audio_dir=AUDIO_DIR)
             return format_listen_result(result)

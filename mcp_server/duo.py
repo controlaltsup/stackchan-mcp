@@ -719,21 +719,17 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
                     if i == 0:
                         wav = pad_wav_start(wav, FIRST_LINE_LEAD_MS)
                     seconds = wav_seconds(wav)
-                    # LEDs and face go out while the robot downloads its line,
-                    # instead of before it (they were 3-5 HTTP calls in a row).
-                    looks = duo.pool.submit(lambda r=robot, l=listener, m=mood, t=text: (
-                        duo.both({
-                            r: lambda: duo.led(r, duo.colour[r]),
-                            l: lambda: duo.led(l, dim(duo.colour[l])),
-                        }),
-                        show_tone(r, m, t),
-                    )[1])
+                    # LEDs and face all at once, but BEFORE /play: sending them
+                    # while the robot starts its speaker made Claudia crackle (19-dic).
+                    looks = duo.both({
+                        robot: lambda r=robot: duo.led(r, duo.colour[r]),
+                        listener: lambda r=listener: duo.led(r, dim(duo.colour[r])),
+                        "tone": lambda r=robot, m=mood, t=text: show_tone(r, m, t),
+                    })
+                    tone = looks.get("tone")
+                    face_err = tone[0] if isinstance(tone, tuple) else f"cara: {tone}"
                     result = say(robot, text, wav)
                     started = time.monotonic()
-                    try:
-                        face_err, _ = looks.result(timeout=10)
-                    except Exception as exc:
-                        face_err = f"cara: {exc}"
                     ok = not result.startswith("❌")
                     last = i + 1 == len(script)
                     if ok:
@@ -1996,7 +1992,9 @@ def scale_wav(path: Any, gain: float) -> Any:
 
 # edge-tts leaves ~0.2 s of silence before each line and ~0.9 s after it
 # (measured 19-dic on the PC's WAVs): over a second of dead air per turn.
-TRIM_KEEP_LEAD_MS = int(_env_float("STACKCHAN_DUO_TRIM_LEAD_MS", 60))
+# The lead stays at 200 ms (about what edge-tts gives): with 60 ms Claudia
+# crackled at the start (19-dic), like the speaker-start crackle of 12-dic.
+TRIM_KEEP_LEAD_MS = int(_env_float("STACKCHAN_DUO_TRIM_LEAD_MS", 200))
 TRIM_KEEP_TAIL_MS = int(_env_float("STACKCHAN_DUO_TRIM_TAIL_MS", 120))
 TRIM_THRESHOLD = 120  # |sample| below this counts as silence (16-bit)
 

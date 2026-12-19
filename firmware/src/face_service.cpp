@@ -620,6 +620,31 @@ bool showTextOverlay(const char* title, const char* body, uint32_t durationMs) {
     return true;
 }
 
+bool showJpegFullScreen(const uint8_t* jpegData, size_t jpegLen, uint32_t durationMs) {
+    if (jpegData == nullptr || jpegLen == 0 || display_mutex == nullptr || bootSplashHolding()) {
+        return false;
+    }
+    camera_preview_until_ms.store(millis() + durationMs);
+    camera_preview_active.store(true);
+    if (!takeDisplay(pdMS_TO_TICKS(2000))) {
+        camera_preview_active.store(false);
+        gif_changed = true;
+        return false;
+    }
+    M5.Display.fillScreen(TFT_BLACK);
+    // scale 0 = fit that axis to the given width/height (LovyanGFX), so any
+    // photo size fills the whole 320x240 screen.
+    const bool drawn = M5.Display.drawJpg(jpegData, static_cast<uint32_t>(jpegLen), 0, 0,
+                                          M5.Display.width(), M5.Display.height(), 0, 0, 0.0f, 0.0f);
+    releaseDisplay();
+    if (!drawn) {
+        camera_preview_active.store(false);
+        gif_changed = true;
+        return false;
+    }
+    return true;
+}
+
 bool showColourScreen(uint8_t r, uint8_t g, uint8_t b, uint32_t durationMs) {
     if (display_mutex == nullptr || bootSplashHolding()) {
         return false;

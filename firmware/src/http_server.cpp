@@ -1901,7 +1901,7 @@ void initHttpServer() {
 
 // ────────────────────────────────────────────
 // Photo slideshow from the SD (18-dic, asked by the owner)
-// POST /sd/slideshow {"dir":"/photos","seconds":5,"loop":true} → shows the
+// POST /sd/slideshow {"dir":"/fotos","seconds":5,"loop":true} → shows the
 //   .jpg files of that folder one after another on the screen.
 // POST /sd/slideshow {"stop":true} → ends it. A tap on the head ends it too.
 // GET  /sd/slideshow → {"active":bool,"dir":...,"index":n,"count":n}
@@ -1953,7 +1953,7 @@ static void updateSlideshow() {
     uint8_t* jpg = sdReadFile(path, &len, 400 * 1024);
     bool shown = false;
     if (jpg) {
-        shown = showCameraPreview(jpg, len, s_slideMs + 3000);
+        shown = showJpegFullScreen(jpg, len, s_slideMs + 3000);
         free(jpg);
     }
     static int s_slideFails = 0;
@@ -1990,11 +1990,7 @@ static void handleSlideshow() {
         server.send(200, "application/json", "{\"success\":true,\"active\":false}");
         return;
     }
-    String dir = doc["dir"] | "/photos";
-    if (!sdCleanPath(dir)) {
-        sendJsonError(400, "bad dir");
-        return;
-    }
+    String dir = "/fotos";  // owner (18-dic): only /fotos
     while (dir.length() > 1 && dir.endsWith("/")) dir.remove(dir.length() - 1);
     int seconds = doc["seconds"] | 5;
     seconds = constrain(seconds, 2, 60);

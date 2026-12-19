@@ -1605,10 +1605,10 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
         return safe(run)
 
     @mcp.tool()
-    def stackchan_duo_slideshow(robot: str = "A", action: str = "start", folder: str = "/photos",
+    def stackchan_duo_slideshow(robot: str = "A", action: str = "start", folder: str = "/fotos",
                                 seconds: int = 5) -> str:
         """Carrusel de fotos de la SD en la pantalla del robot (A, B o both).
-        action: start (fotos .jpg de folder, por defecto /photos, seconds 2-60 cada una,
+        action: start (fotos .jpg de folder, por defecto /fotos, seconds 2-60 cada una,
         en bucle), stop o status. Tocar la cabeza también lo para."""
         act = (action or "start").lower()
         def one(c: Any) -> str:

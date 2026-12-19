@@ -233,7 +233,7 @@ Start-Process http://192.168.1.243/status</pre>
 <tr><td><code>stackchan_duo_follow</code></td><td>Seguir tu cara con la cabeza, suave (5 a 270 s); para sola tras 30 s sin verte. Necesita OpenCV en el PC</td><td>«Claude, sígueme con la mirada un minuto»</td></tr>
 <tr><td><code>stackchan_duo_seek</code></td><td>Los dos se buscan con la cámara (cabeza abajo, giros muy lentos; el buscado pinta la pantalla de color). Al encontrarse: «¡Te encontré!», cara tímida y arcoíris. Necesita OpenCV en el PC</td><td>«Buscaos el uno al otro»</td></tr>
 <tr><td><code>stackchan_duo_find_me</code></td><td>Un robot te busca moviendo la cabeza despacio y haciendo fotos; al verte te mira y dice «¡Bieeen! ¡Te encontré! ¡Yujuu!». Necesita OpenCV en el PC</td><td>«Claudia, búscame»</td></tr>
-<tr><td><code>stackchan_duo_slideshow</code></td><td>Carrusel de las fotos (.jpg) de una carpeta de la SD, en bucle (2 a 60 s por foto). Tocar la cabeza lo para</td><td>«Pon el carrusel de fotos en Claude»</td></tr>
+<tr><td><code>stackchan_duo_slideshow</code></td><td>Carrusel de las fotos (.jpg) de /fotos (SD), en bucle (2 a 60 s por foto), cada una a pantalla completa. Tocar la cabeza lo para</td><td>«Pon el carrusel de fotos en Claude»</td></tr>
 <tr><td><code>stackchan_duo_volume</code></td><td>Volumen de su voz (20 a 200 %, 100 = normal)</td><td>«Sube el volumen de Claudia a 140»</td></tr>
 <tr><td><code>stackchan_duo_sleep</code></td><td>Dormir o despertar uno o los dos</td><td>«Duerme a los dos robots» / «Despierta a Claudia»</td></tr>
 <tr><td><code>stackchan_duo_autopilot</code></td><td>Modo automático: escenas solas cada 1 a 3 min si nadie los usa (en silencio de 23 a 8)</td><td>«Apaga el modo automático» / «¿Cómo va el modo automático?»</td></tr>

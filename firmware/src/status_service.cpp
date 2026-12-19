@@ -381,8 +381,8 @@ section.new{animation:hl 1.8s ease-out}@keyframes hl{from{box-shadow:0 0 0 3px v
 <div class="ab"><b></b><small id="rmsg"></small></div>
 </div>
 <div class="ac"><h3>Música SD y cámara</h3>
-<div class="ab"><b>Música SD</b><button data-p="/sd/play" data-b='{"path":""}'>Poner</button><button data-p="/sd/next">Siguiente</button><button data-p="/sd/stop">Parar</button><button data-p="/sd/volume" data-b='{"step":-16}'>Vol −</button><button data-p="/sd/volume" data-b='{"step":16}'>Vol +</button><button data-p="/sd/show">Ver la SD</button></div>
-<div class="ab"><b>Fotos SD</b><button data-p="/sd/slideshow" data-b='{"dir":"/photos","seconds":5}'>▶ Carrusel</button><button data-p="/sd/slideshow" data-b='{"stop":true}'>⏹ Parar</button></div>
+<div class="ab"><b>Música SD</b><button data-p="/sd/play" data-b='{"path":""}'>Poner</button><button data-p="/sd/next">Siguiente</button><button data-p="/sd/stop">Parar</button><button data-p="/sd/volume" data-b='{"step":-1}'>Vol −</button><button data-p="/sd/volume" data-b='{"step":1}'>Vol +</button><button data-p="/sd/show">Ver la SD</button></div>
+<div class="ab"><b>Fotos SD</b><button data-p="/sd/slideshow" data-b='{"dir":"/fotos","seconds":5}'>▶ Carrusel</button><button data-p="/sd/slideshow" data-b='{"stop":true}'>⏹ Parar</button></div>
 <div class="ab"><b>Cámara</b><button id="aph">Hacer foto</button></div>
 </div>
 </div>

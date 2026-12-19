@@ -5,10 +5,20 @@
 
 static constexpr uint32_t FX_SAMPLE_RATE = 24000;  // same as the PCM stream path
 static constexpr uint32_t FX_LENGTH_MS = 90;
+// Silence in front of every effect: the amplifier pops/crackles if the sound
+// starts right as the speaker powers up (19-dic: boot "pi, pi" crackled; the
+// PC already pads its voice lines the same way).
+static constexpr size_t FX_LEAD_SAMPLES = FX_SAMPLE_RATE * 150 / 1000;
+
+// calloc so the lead is zero; effects write after it.
+static int16_t* allocFx(size_t samples) {
+    return static_cast<int16_t*>(calloc(FX_LEAD_SAMPLES + samples, sizeof(int16_t)));
+}
 
 static bool playPcmBuffer(int16_t* pcm, size_t samples, const char* tag) {
+    // pcm comes from allocFx(): FX_LEAD_SAMPLES of silence, then `samples`.
     const PcmPlaybackResult r = startPcmPlayback(reinterpret_cast<uint8_t*>(pcm),
-                                                 samples * sizeof(int16_t),
+                                                 (FX_LEAD_SAMPLES + samples) * sizeof(int16_t),
                                                  String(tag) + String(millis()), true);
     if (r == PCM_PLAYBACK_OK || r == PCM_PLAYBACK_QUEUED || r == PCM_PLAYBACK_SPEAKER_FAILED) {
         return r != PCM_PLAYBACK_SPEAKER_FAILED;  // buffer now owned by playback
@@ -23,8 +33,9 @@ bool playHelloChime() {
     static constexpr uint32_t NOTE_MS = 170;
     const size_t perNote = FX_SAMPLE_RATE * NOTE_MS / 1000;
     const size_t samples = perNote * 2;
-    int16_t* pcm = static_cast<int16_t*>(malloc(samples * sizeof(int16_t)));
-    if (!pcm) return false;
+    int16_t* buf = allocFx(samples);
+    if (!buf) return false;
+    int16_t* pcm = buf + FX_LEAD_SAMPLES;
     for (size_t i = 0; i < samples; ++i) {
         const size_t n = i / perNote;
         const size_t k = i % perNote;
@@ -34,7 +45,7 @@ bool playHelloChime() {
         const float v = sinf(2.0f * (float)M_PI * NOTE_HZ[n] * t) * attack * decay * 9000.0f;
         pcm[i] = (int16_t)v;
     }
-    return playPcmBuffer(pcm, samples, "hello-chime-");
+    return playPcmBuffer(buf, samples, "hello-chime-");
 }
 
 bool playAlarmBeep() {
@@ -42,8 +53,9 @@ bool playAlarmBeep() {
     const size_t beep = FX_SAMPLE_RATE * BEEP_MS / 1000;
     const size_t period = FX_SAMPLE_RATE * (BEEP_MS + GAP_MS) / 1000;
     const size_t samples = period * 3;
-    int16_t* pcm = static_cast<int16_t*>(malloc(samples * sizeof(int16_t)));
-    if (!pcm) return false;
+    int16_t* buf = allocFx(samples);
+    if (!buf) return false;
+    int16_t* pcm = buf + FX_LEAD_SAMPLES;
     for (size_t i = 0; i < samples; ++i) {
         const size_t k = i % period;
         float v = 0.0f;
@@ -54,13 +66,14 @@ bool playAlarmBeep() {
         }
         pcm[i] = (int16_t)v;
     }
-    return playPcmBuffer(pcm, samples, "alarm-beep-");
+    return playPcmBuffer(buf, samples, "alarm-beep-");
 }
 
 bool playCameraClick() {
     const size_t samples = FX_SAMPLE_RATE * FX_LENGTH_MS / 1000;
-    int16_t* pcm = static_cast<int16_t*>(malloc(samples * sizeof(int16_t)));
-    if (!pcm) return false;
+    int16_t* buf = allocFx(samples);
+    if (!buf) return false;
+    int16_t* pcm = buf + FX_LEAD_SAMPLES;
 
     // Two quick decaying noise bursts (shutter open + close).
     uint32_t rng = 0x12345678u;
@@ -80,5 +93,5 @@ bool playCameraClick() {
         pcm[i] = (int16_t)v;
     }
 
-    return playPcmBuffer(pcm, samples, "camera-click-");
+    return playPcmBuffer(buf, samples, "camera-click-");
 }

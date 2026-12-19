@@ -57,7 +57,7 @@ from .listening import capture_ready_recording
 from .news import DEFAULT_NEWS_RSS, fetch_random_headline, parse_answer
 from .stackchan_client import StackchanClient
 from .stackchan_config import PCM_SAMPLE_RATE, VALID_FACES, StackchanConfig
-from .voice_commands import Order, VoiceListener, find_name, time_in_words, voice_log
+from .voice_commands import Order, VoiceListener, find_name, time_in_words, voice_log, whisper_hint
 from .voice_inbox import append_event
 
 logger = logging.getLogger(__name__)
@@ -2416,7 +2416,8 @@ class Autopilot:
             config = duo.config
             self.voice = VoiceListener(
                 clients=lambda r: duo.clients.get(r),
-                transcribe=lambda path: str(audio_processing.transcribe_audio(path, "es", config).get("text", "") or ""),
+                transcribe=lambda path: str(audio_processing.transcribe_audio(
+                    path, "es", config, prompt=whisper_hint()).get("text", "") or ""),
                 audio_dir=AUDIO_DIR,
                 poll_s=_env_float("STACKCHAN_VOICE_POLL_S", 1.0),
                 probe_timeout=min(3.0, config.http_probe_timeout),

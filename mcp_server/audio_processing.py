@@ -133,6 +133,11 @@ def tts_edge(text: str, lang: str, config: StackchanConfig) -> Path:
                 "-y",
                 "-i",
                 str(mp3_path),
+                # Soften very sharp "s" sounds above 7 kHz: the robot's small
+                # speaker/amp crackled on them (19-dic, same line crackled
+                # every time; the WAV had sample jumps of ~15000).
+                "-af",
+                "lowpass=f=7000:poles=2,lowpass=f=7000:poles=2",
                 "-ar",
                 str(PCM_SAMPLE_RATE),
                 "-ac",
@@ -487,7 +492,7 @@ def load_wav_16k_mono(wav_path: Path):
     return audio
 
 
-def transcribe_whisper(wav_path: Path, lang: str) -> dict:
+def transcribe_whisper(wav_path: Path, lang: str, prompt: str | None = None) -> dict:
     model = _get_whisper_model()
     # WHISPER_LANGUAGE: "es" by default; "auto" lets Whisper detect it.
     language = os.environ.get("WHISPER_LANGUAGE", "es").strip().lower()
@@ -495,14 +500,17 @@ def transcribe_whisper(wav_path: Path, lang: str) -> dict:
         language = lang if lang and len(lang) == 2 and lang != "zh" else None
     audio = load_wav_16k_mono(wav_path)
     with _whisper_lock, _whisper_stderr():
-        segments, info = model.transcribe(audio, language=language, vad_filter=True)
+        # prompt: words we expect (voice orders), so Whisper spells them right.
+        segments, info = model.transcribe(audio, language=language, vad_filter=True,
+                                          initial_prompt=prompt or None)
         text = "".join(segment.text for segment in segments).strip()  # runs here (lazy)
     return {"text": text, "duration": float(info.duration), "language": info.language}
 
 
-def transcribe_audio(wav_path: Path, lang: str, config: StackchanConfig) -> dict:
+def transcribe_audio(wav_path: Path, lang: str, config: StackchanConfig,
+                     prompt: str | None = None) -> dict:
     if asr_engine() == "whisper":
-        return transcribe_whisper(wav_path, lang)
+        return transcribe_whisper(wav_path, lang, prompt)
     with open(wav_path, "rb") as f:
         resp = requests.post(
             "https://api.fish.audio/v1/asr",

@@ -254,10 +254,37 @@ def test_volume_order_and_wav_scaling(tmp_path, monkeypatch):
         w.setnchannels(1)
         w.setsampwidth(2)
         w.setframerate(16000)
-        w.writeframes(b"".join(int(v).to_bytes(2, "little", signed=True) for v in (1000, -1000, 30000)))
+        # 100 ms quiet (+-1000), then a loud peak (30000) at the very end.
+        quiet = [1000, -1000] * 800
+        w.writeframes(b"".join(int(v).to_bytes(2, "little", signed=True) for v in quiet + [30000]))
     out = duo_mod.scale_wav(src, 1.5)
     with wave.open(str(out)) as w:
-        data = w.readframes(3)
-    vals = [int.from_bytes(data[i:i + 2], "little", signed=True) for i in (0, 2, 4)]
-    assert vals == [1500, -1500, 32767]
+        data = w.readframes(w.getnframes())
+    vals = [int.from_bytes(data[i:i + 2], "little", signed=True) for i in range(0, len(data), 2)]
+    assert vals[:800] == [1500, -1500] * 400  # quiet part: full gain
+    # Soft limiter (19-dic crackle fix): the peak is turned down to the
+    # ceiling instead of being clipped flat at 32767.
+    assert max(abs(v) for v in vals) <= duo_mod.LIMIT_CEILING
+    assert vals[-1] > 20000
     assert duo_mod.scale_wav(src, 1.0) == src
+
+
+def test_misheard_orders_19dic():
+    # Heard on the robots on 19-dic
+    assert order("¡Maila!") == (None, "baila", "")
+    assert order("Hablas entre vosotros.") == (None, "charla", "")
+    assert order("Chicos, habla centra vosotros.") == ("both", "charla", "")
+    assert order("Claude, baila") == ("A", "baila", "")
+    assert order("Claudia, cuentame un chistes") == ("B", "chiste", "")
+    assert order("Claude, mailad") == ("A", "baila", "")
+    # still not orders
+    assert order("ayer en la tele bailaba muchísimo la gente") is None
+    assert order("¡Maila!", need_name=False) == (None, "baila", "")
+
+
+def test_whisper_made_up_phrases_are_ignored():
+    assert order("Subtítulos por la comunidad de Amara.org", need_name=False) is None
+    assert order("Subtítulos realizados por la comunidad de Amara.org", need_name=False) is None
+    assert order("¡Suscríbete!", need_name=False) is None
+    assert order("www.mooji.org", need_name=False) is None
+    assert order("Claude, Claudia, chicos: baila, bailad, hablad entre vosotros", need_name=False) is None

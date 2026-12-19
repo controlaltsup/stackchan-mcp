@@ -26,6 +26,7 @@ Volume ("sube/baja el volumen") is kept per robot in %TEMP%/stackchan_volumen.js
 from __future__ import annotations
 
 import io
+import os
 import logging
 import re
 import time
@@ -86,7 +87,8 @@ COMMANDS = (
     ("chiste", ("chiste*", "gracioso", "graciosa", "hazme reir", "algo divertido")),
     ("noticia", ("noticia*", "titular*", "periodico", "que pasa en el mundo")),
     ("charla", ("hablad", "charlad", "conversad", "dialogo", "charla*", "conversacion",
-                "hablar entre", "hablad entre", "habla con")),
+                "hablar entre", "hablad entre", "habla con", "hablas entre", "habla entre",
+                "hablen entre", "entre vosotros", "entre ustedes", "entre los dos")),
     ("miraos", ("miraos", "mirarse", "miraros", "mirad entre", "mirate con", "cara a cara")),
     ("mirame", ("mirame", "miradme", "mira aqui", "mirad aqui", "aqui estoy")),
     ("baila", ("baila*", "bailad", "baile*", "coreografia*", "danza*", "a bailar")),
@@ -128,6 +130,62 @@ _PHON_COMMAND_RE = [
 ]
 
 
+_CHAT_RE = re.compile(r"\bhabl\w*\b.*\b(?:vosotros|vosotras|ustedes)\b")
+FUZZY_MIN_LEN = 5
+# Single order words for the "one letter wrong" pass. Not lights/volume/hello
+# (short or common words), not silence/wake up ("pared" must not pause the
+# robots for an hour) and not "hablad" ("¿me hablas?" is not a chat order).
+_FUZZY_WORDS = [
+    (cmd, tuple(t.rstrip("*") for t in terms
+                if " " not in t and len(t.rstrip("*")) >= FUZZY_MIN_LEN and not t.startswith("habl")))
+    for cmd, terms in COMMANDS if cmd not in {"luz", "volumen", "saludo", "silencio", "despertar"}
+]
+
+
+def _one_edit(a: str, b: str) -> bool:
+    """True if a and b differ in at most one letter (change, add or drop)."""
+    if a == b:
+        return True
+    if abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) == len(b):
+        return sum(x != y for x, y in zip(a, b)) == 1
+    if len(a) > len(b):
+        a, b = b, a
+    for i in range(len(b)):
+        if a == b[:i] + b[i + 1:]:
+            return True
+    return False
+
+
+# Phrases Whisper makes up from noise or silence (YouTube subtitles credits).
+HALLUCINATIONS = re.compile(
+    r"amara\s*org|subtitulos (?:por|realizados)|suscribete|gracias por ver|www\s|\.org\b|\.com\b")
+
+
+def is_hallucination(transcript: str) -> bool:
+    text = normalize(transcript or "")
+    raw = (transcript or "").lower()
+    if HALLUCINATIONS.search(text) or re.search(r"www\.|\.org\b|\.com\b", raw):
+        return True
+    # With a hint, Whisper may "hear" the hint itself in noise.
+    hint = whisper_hint()
+    return bool(hint) and len(text.split()) >= 5 and text in normalize(hint)
+
+
+# Hint for Whisper with the words of the orders, so it writes "baila" and not
+# "maila" (19-dic). STACKCHAN_VOICE_PROMPT overrides it; "0" turns it off.
+WHISPER_HINT = ("Claude, Claudia, chicos: baila, bailad, hablad entre vosotros, cuéntame un chiste, "
+                "una noticia, saca una foto, miraos, mírame, qué hora es, silencio, despertad.")
+
+
+def whisper_hint() -> str | None:
+    value = os.environ.get("STACKCHAN_VOICE_PROMPT", "").strip()
+    if value in {"0", "off", "no"}:
+        return None
+    return value or WHISPER_HINT
+
+
 def find_name(text: str) -> tuple[str | None, str]:
     """(robot, text after the name). The name must be among the first words."""
     words = text.split()
@@ -157,11 +215,22 @@ def parse_command(text: str) -> tuple[str | None, str]:
                         return cmd, COLOUR_WORDS[word]
                 return cmd, "random"
             return cmd, ""
+    # "habla centra vosotros" (19-dic): any "habl..." plus "vosotros" is a chat.
+    if _CHAT_RE.search(text):
+        return "charla", ""
     # Second try with sound-alike spelling ("payla" = "baila").
     sounds = phonetic(text)
     for cmd, regex in _PHON_COMMAND_RE:
         if cmd != "luz" and regex.search(sounds):
             return cmd, ""
+    # Third try: one letter wrong in an order word ("maila" = "baila",
+    # "hablas" = "hablad"; 19-dic). Only words of 5+ letters.
+    for word in text.split():
+        if len(word) < FUZZY_MIN_LEN:
+            continue
+        for cmd, keywords in _FUZZY_WORDS:
+            if any(_one_edit(word, kw) for kw in keywords):
+                return cmd, ""
     # "rojo" alone after the name also means lights
     for word in text.split():
         if word in COLOUR_WORDS:
@@ -174,7 +243,7 @@ def parse_order(transcript: str, *, need_name: bool = True) -> Order | None:
     when one is needed). Order.command None = they were called but the order
     was not understood (or only the name was said)."""
     text = normalize(transcript or "")
-    if not text:
+    if not text or is_hallucination(transcript):
         return None
     robot, rest = find_name(text)
     if robot is None:

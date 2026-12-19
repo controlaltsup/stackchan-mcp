@@ -33,6 +33,13 @@ bool showCameraPreview(const uint8_t* jpegData, size_t jpegLen,
 // the pomodoro countdown, "" for none) is shown.
 void showSubtitle(const char* text, uint32_t durationMs);
 void setFaceStatusLine(const char* text);
+// Subtitle letter size in percent of the 16 px font (80-150, 19-dic; set
+// from /status). Saved in NVS "subs"/"size"; the strip grows to fit 2 lines.
+static constexpr uint8_t SUBTITLE_SIZE_MIN = 80;
+static constexpr uint8_t SUBTITLE_SIZE_MAX = 150;
+static constexpr uint8_t SUBTITLE_SIZE_DEFAULT = 105;
+uint8_t getSubtitleSizePct();
+uint8_t setSubtitleSizePct(int pct);  // clamps, saves, redraws; returns the value kept
 
 // Temporarily show a short message (title + body, UTF-8) over the face, then
 // redraw the face. Uses the same gate as the camera preview.

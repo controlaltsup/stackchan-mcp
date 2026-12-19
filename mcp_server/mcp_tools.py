@@ -109,6 +109,14 @@ def _subtitle_pieces(text: str, limit: int = 64) -> list[str]:
     return pieces
 
 
+def _subtitle_limit(size_pct: int) -> int:
+    """Characters per piece for the robot's two subtitle lines at this letter
+    size (16 px font, 8 px per letter at 100 %, 308 px usable): 64 at up to
+    ~110 %, fewer when the letters are bigger (set from /status)."""
+    per_line = int(308 / (8 * max(50, size_pct) / 100))
+    return max(20, min(64, 2 * per_line - 6))
+
+
 def _start_subtitles(client: Any, text: str, delay: float = 1.0) -> None:
     """Subtitles (tanda 2): show what the robot says, piece by piece, from a
     background thread so speech never waits for it. Only in direct transport
@@ -121,7 +129,8 @@ def _start_subtitles(client: Any, text: str, delay: float = 1.0) -> None:
             if not client.subtitles_on_cached():
                 return
             time.sleep(delay)  # roughly when the voice starts
-            for piece in _subtitle_pieces(text):
+            size = client.subtitle_size_cached() if hasattr(client, "subtitle_size_cached") else 100
+            for piece in _subtitle_pieces(text, _subtitle_limit(size)):
                 ms = max(1500, 75 * len(piece))
                 client.subtitle(piece, ms + 400)
                 time.sleep(ms / 1000)

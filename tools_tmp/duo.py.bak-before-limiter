@@ -1,0 +1,2907 @@
+"""Coordinated interactions between two Stack-chan robots.
+
+Robot A is the robot in STACKCHAN_IP (the normal one). Robot B is the robot in
+STACKCHAN_IP_B. Both must run the stackchan-mcp firmware. The same MCP server
+drives both by calling their HTTP endpoints.
+
+Optional settings in .env:
+  STACKCHAN_IP_B="192.168.1.x"           IP of the second robot (required for B)
+  STACKCHAN_DUO_VOICE_A="es-ES-AlvaroNeural"
+  STACKCHAN_DUO_VOICE_B="es-ES-ElviraNeural"
+  STACKCHAN_DUO_LOOK_X_A="40"            yaw that makes A look at B (sign depends on placement)
+  STACKCHAN_DUO_LOOK_X_B="-40"           yaw that makes B look at A
+  STACKCHAN_DUO_LOOK_Y="25"              tilt used while they look at each other
+  STACKCHAN_IR_FACE_OFFSET="180"         degrees between the IR window (back of the head) and the face
+  STACKCHAN_DUO_LED_A="cyan"             "speaking" LED colour for A
+  STACKCHAN_DUO_LED_B="pink"             "speaking" LED colour for B
+  STACKCHAN_DUO_AUTO="1"                 autopilot on at start (0 = off)
+  STACKCHAN_DUO_AUTO_MIN_SEC="60"        autopilot waits a random time between
+  STACKCHAN_DUO_AUTO_MAX_SEC="180"       these two values of no activity
+  STACKCHAN_DUO_AUTO_QUIET="23-8"        hours when the autopilot stays quiet ("" = never)
+  STACKCHAN_VOICE_COMMANDS="1"           spoken orders ("Claude, baila"), see voice_commands.py
+
+Hard rule of this project: tilt (Y) is always clamped to 10-80 degrees.
+"""
+
+from __future__ import annotations
+
+import array
+import contextlib
+import faulthandler
+import json
+import logging
+import math
+import os
+import random
+import re
+import struct
+import sys
+import tempfile
+import threading
+import time
+import traceback
+import uuid
+import wave
+from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import replace
+from pathlib import Path
+from typing import Any, Callable
+
+import requests
+
+from . import audio_processing
+from .activity import (autopilot_context, is_autopilot_thread, note_activity, person_busy,
+                       seconds_idle, tool_in_use)
+from .audio_server import AUDIO_DIR, audio_url, start_audio_server
+from .listening import capture_ready_recording
+from .news import DEFAULT_NEWS_RSS, fetch_random_headline, parse_answer
+from .stackchan_client import StackchanClient
+from .stackchan_config import PCM_SAMPLE_RATE, VALID_FACES, StackchanConfig
+from .voice_commands import Order, VoiceListener, find_name, time_in_words, voice_log
+from .voice_inbox import append_event
+
+logger = logging.getLogger(__name__)
+
+X_MIN, X_MAX = -128.0, 128.0
+# Servo safety: a single move bigger than GLIDE_JUMP_DEG becomes a smoothstep
+# glide in small steps (like the firmware boot glide): GLIDE_AVG_DPS on
+# average, 1.5x that at the fastest point. The face-to-face half turn after
+# the infrared search uses the slower GLIDE_FACE_DPS.
+GLIDE_JUMP_DEG = 60.0
+GLIDE_AVG_DPS = 20.0   # peak 30 deg/s
+GLIDE_FACE_DPS = 12.0  # peak 18 deg/s
+GLIDE_STEP_S = 0.1
+GLIDE_STEP_SPEED = 40  # firmware speed for each small step
+Y_MIN, Y_MAX = 10.0, 80.0  # docs say 5-85; the person wants a 5 degree margin
+MAX_DIALOGUE_LINES = 30
+# Dialogue pacing (19-dic, person: "bastante retraso entre que un robot habla y
+# el otro le contesta"). TTS_AHEAD lines are generated in advance; the next
+# robot gets its /play HANDOFF_MS before the current line ends, because it
+# needs ~0.4-0.7 s to download the WAV, stop its mic and start the speaker.
+TTS_AHEAD = 3
+HANDOFF_MS = int(os.environ.get("STACKCHAN_DUO_HANDOFF_MS", "300") or 0)
+IR_MIN_INTERVAL_MS = 500     # firmware clamps beacons to >= 500 ms between frames
+TITULAR_MIN_INTERVAL = 3600.0  # the "titular" autopilot question at most once an hour
+TITULAR_ANSWER_START_S = 8.0   # time to start answering after the question
+# (the mic only starts recording after ~0.3 s of continuous voice, so a bare
+# "sí" can be too short: the question asks for "sí, por favor")
+TITULAR_ANSWER_MAX_S = 15.0    # hard limit until the answer recording is ready
+
+NAMED_COLOURS = {
+    "off": (0, 0, 0), "red": (255, 0, 0), "green": (0, 255, 0),
+    "blue": (0, 0, 255), "yellow": (255, 200, 0), "orange": (255, 100, 0),
+    "purple": (160, 0, 255), "pink": (255, 60, 150), "cyan": (0, 255, 255),
+    "white": (255, 255, 255), "warm": (255, 150, 60),
+}
+SPANISH_COLOURS = {
+    "apagado": "off", "apaga": "off", "negro": "off", "rojo": "red",
+    "verde": "green", "azul": "blue", "amarillo": "yellow", "naranja": "orange",
+    "morado": "purple", "lila": "purple", "violeta": "purple", "rosa": "pink",
+    "cian": "cyan", "blanco": "white", "calido": "warm", "cálido": "warm",
+}
+
+# mood -> (face, gesture or None, LED colour)
+MOODS = {
+    "contento": ("happy", "nod", "yellow"),
+    "sorprendido": ("shy", None, "white"),
+    "pensativo": ("thinking", None, "blue"),
+    "enfadado": ("pouty", "shake", "red"),
+    "vergüenza": ("shy", None, "pink"),
+    "verguenza": ("shy", None, "pink"),
+    "chulo": ("smug", None, "purple"),
+    "aburrido": ("sleepy", None, "warm"),
+    "tranquilo": ("calm", None, "green"),
+    "de acuerdo": ("happy", "nod", "green"),
+    "en desacuerdo": ("pouty", "shake", "orange"),
+    "triste": ("sad", None, "blue"),
+    "mareado": ("dizzy", None, "white"),
+    "confundido": ("dizzy", None, "white"),
+}
+
+# When a line has no mood, guess it from the words and punctuation so the
+# face (Stack-chan face: heart, anger mark, sweat, blush...) follows the tone.
+# Whole words only; a trailing "*" means "starts with" (aburr* = aburro,
+# aburrido...). A guessed mood only changes the face, never LEDs or gestures.
+TONE_WORDS = [
+    ("enfadado", ("odio", "harto", "harta", "fastidio", "qué rabia", "que rabia", "basta ya", "déjame", "dejame",
+                  "tonto", "tonta", "grr*", "me enfada*", "enfadad*")),
+    ("triste", ("triste*", "qué pena", "que pena", "lo siento", "llor*", "echo de menos", "qué lástima",
+                "que lastima", "snif*")),
+    ("vergüenza", ("vergüenza", "verguenza", "gracias", "qué mono", "que mono", "guapa", "guapo",
+                   "estupend*", "me sonrojo", "jiji*", "te quiero")),
+    ("mareado", ("mare*", "no entiendo", "qué lío", "que lio", "vueltas")),
+    ("aburrido", ("aburr*", "qué sueño", "que sueño", "tengo sueño", "dormir", "bostez*", "cansad*", "zzz*")),
+    ("chulo", ("claro que sí", "claro que si", "obvio", "pues claro", "soy el mejor", "soy la mejor", "trampa*",
+               "ya te dije", "lo sabía", "lo sabia")),
+    ("contento", ("genial", "qué bien", "que bien", "muy bien", "guay", "me encanta", "jaja*", "hola",
+                  "bailamos", "perfecto", "fantástico", "fantastico", "yupi", "bravo", "viva")),
+]
+_TONE_RE = [
+    (mood, re.compile("|".join(
+        r"\b" + re.escape(w.rstrip("*")) + ("" if w.endswith("*") else r"\b") for w in words)))
+    for mood, words in TONE_WORDS
+]
+
+
+def guess_mood(text: str) -> str:
+    """Rough tone of a Spanish line -> a MOODS key."""
+    t = (text or "").lower()
+    for mood, rx in _TONE_RE:
+        if rx.search(t):
+            return mood
+    if "?" in t:
+        return "pensativo"
+    if "!" in t:
+        return "contento"
+    return "tranquilo"
+
+
+def clamp(value: float, low: float, high: float) -> float:
+    return max(low, min(high, value))
+
+
+def parse_colour(colour: str) -> tuple[int, int, int]:
+    value = (colour or "off").strip().lower()
+    value = SPANISH_COLOURS.get(value, value)
+    if value in NAMED_COLOURS:
+        return NAMED_COLOURS[value]
+    hex_value = value.lstrip("#")
+    if len(hex_value) == 3:
+        hex_value = "".join(ch * 2 for ch in hex_value)
+    if len(hex_value) != 6:
+        raise ValueError(f"colour desconocido: {colour}")
+    return tuple(int(hex_value[i:i + 2], 16) for i in (0, 2, 4))  # type: ignore[return-value]
+
+
+# Animated LED effects in the firmware (19-dic). Spanish names accepted.
+LED_EFFECTS = {
+    "breathe": "breathe", "respirar": "breathe", "respira": "breathe", "parpadeo": "breathe",
+    "wave": "wave", "ola": "wave",
+    "rainbow": "rainbow", "arcoiris": "rainbow", "arcoíris": "rainbow", "arco": "rainbow",
+    "random": "random", "aleatorio": "random", "fiesta": "random",
+    "none": "none", "parar": "none", "ninguno": "none",
+}
+LED_EFFECT_LABELS = {"breathe": "respirar", "wave": "ola", "rainbow": "arcoíris girando",
+                     "random": "aleatorio", "none": "sin efecto"}
+
+
+def parse_led_spec(spec: str) -> tuple[str | None, tuple[int, int, int] | None]:
+    """'azul' -> (None, rgb); 'ola', 'ola azul', 'respirar:rosa', 'aleatorio'
+    -> (effect, rgb or None)."""
+    words = [w for w in re.split(r"[\s:,/+]+", (spec or "").strip().lower()) if w]
+    if words and words[0] in LED_EFFECTS:
+        rest = " ".join(words[2:] if words[0] == "arco" and words[1:2] == ["iris"] else words[1:])
+        return LED_EFFECTS[words[0]], (parse_colour(rest) if rest else None)
+    return None, parse_colour(spec)
+
+
+def dim(rgb: tuple[int, int, int], factor: float = 0.15) -> tuple[int, int, int]:
+    return tuple(int(c * factor) for c in rgb)  # type: ignore[return-value]
+
+
+def _env_float(name: str, default: float) -> float:
+    try:
+        return float(os.environ.get(name, default))
+    except ValueError:
+        return default
+
+
+# What the person calls each robot: A has the male voice, B the female one.
+ROBOT_NAMES = {
+    "A": os.environ.get("STACKCHAN_DUO_NAME_A", "Claude").strip() or "Claude",
+    "B": os.environ.get("STACKCHAN_DUO_NAME_B", "Claudia").strip() or "Claudia",
+}
+
+
+def robot_label(robot: str) -> str:
+    """"Claude (A)" / "Claudia (B)" for status texts."""
+    return f"{ROBOT_NAMES[robot]} ({robot})"
+
+
+class Duo:
+    """Holds both robot clients and the shared helpers."""
+
+    def __init__(self, client_a: StackchanClient, config: StackchanConfig):
+        self.config = config
+        self.clients: dict[str, StackchanClient | None] = {"A": client_a, "B": None}
+        ip_b = os.environ.get("STACKCHAN_IP_B", "").strip()
+        if ip_b:
+            port_b = int(os.environ.get("STACKCHAN_PORT_B", config.stackchan_port))
+            self.clients["B"] = StackchanClient(replace(config, stackchan_ip=ip_b, stackchan_port=port_b))
+        edge = config.tts_engine == "edge-tts"
+        self.voice = {
+            "A": os.environ.get("STACKCHAN_DUO_VOICE_A", "es-ES-AlvaroNeural") if edge else "es",
+            "B": os.environ.get("STACKCHAN_DUO_VOICE_B", "es-ES-ElviraNeural") if edge else "es",
+        }
+        self.look_x = {
+            "A": _env_float("STACKCHAN_DUO_LOOK_X_A", 40.0),
+            "B": _env_float("STACKCHAN_DUO_LOOK_X_B", -40.0),
+        }
+        self.look_y = clamp(_env_float("STACKCHAN_DUO_LOOK_Y", 25.0), Y_MIN, Y_MAX)
+        self.colour = {
+            "A": parse_colour(os.environ.get("STACKCHAN_DUO_LED_A", "cyan")),
+            "B": parse_colour(os.environ.get("STACKCHAN_DUO_LED_B", "pink")),
+        }
+        self.pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="duo")
+        # TTS of upcoming dialogue lines, apart from self.pool so several lines
+        # generating at once never hold up LEDs/faces/heads.
+        self.tts_pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="duo-tts")
+        self.lock = threading.Lock()  # one choreography at a time
+        # Last commanded head position per robot (None = unknown: read it).
+        self.pos: dict[str, tuple[float, float] | None] = {"A": None, "B": None}
+        self.last_op = ""  # last robot operation started (shown while a scene seems stuck)
+
+    def mark(self, op: str) -> None:
+        self.last_op = f"{time.strftime('%H:%M:%S')} {op}"
+
+    # ---- basics -------------------------------------------------------------
+
+    @staticmethod
+    def name(robot: str) -> str:
+        key = str(robot).strip().upper()
+        if key in {"A", "1", ROBOT_NAMES["A"].upper()}:
+            return "A"
+        if key in {"B", "2", ROBOT_NAMES["B"].upper()}:
+            return "B"
+        raise ValueError(f"robot debe ser 'A' ({ROBOT_NAMES['A']}) o 'B' ({ROBOT_NAMES['B']})")
+
+    @staticmethod
+    def other(robot: str) -> str:
+        return "B" if robot == "A" else "A"
+
+    def client(self, robot: str) -> StackchanClient:
+        robot = self.name(robot)
+        client = self.clients[robot]
+        if client is None:
+            raise RuntimeError("Falta STACKCHAN_IP_B en el archivo .env (IP del robot B)")
+        return client
+
+    def targets(self, robots: str) -> list[str]:
+        value = str(robots).strip().lower()
+        names = f"{ROBOT_NAMES['A']} y {ROBOT_NAMES['B']}".lower()
+        if value in {"both", "ambos", "los dos", "ab", "a+b", "", names}:
+            return ["A", "B"]
+        return [self.name(value)]
+
+    def both(self, fn_by_robot: dict[str, Callable[[], Any]]) -> dict[str, Any]:
+        """Run one callable per robot at the same time; collect results or errors."""
+        futures = {robot: self.pool.submit(fn) for robot, fn in fn_by_robot.items()}
+        results: dict[str, Any] = {}
+        for robot, future in futures.items():
+            try:
+                results[robot] = future.result(timeout=30)
+            except Exception as exc:  # report, never crash the choreography
+                results[robot] = {"success": False, "error": str(exc)}
+        return results
+
+    def position(self, robot: str) -> tuple[float, float] | None:
+        """Where the head is: the last command, or the robot's own reading."""
+        known = self.pos.get(robot)
+        if known is not None:
+            return known
+        client = self.client(robot)
+        try:
+            # Live servo reading (0.1 degree units). /status.json only refreshes
+            # its servo cache while it is being polled, so it can be stale.
+            servo = client.request("get", f"{client.base_url}/servo/status",
+                                   timeout=self.config.http_status_timeout).json()
+            yaw = servo["yaw"]
+            pitch = servo["pitch"]
+            if not (yaw.get("ok") and pitch.get("ok")):
+                return None
+            yaw_raw, pitch_raw = int(yaw["position"]), int(pitch["position"])
+            # A failed UART read gives -1 -> -1280 / 0 or 900: not trusted.
+            if not (-1280 < yaw_raw < 1280 and 0 <= pitch_raw < 900):
+                return None
+            known = (yaw_raw / 10.0, pitch_raw / 10.0)
+        except Exception:
+            return None
+        self.pos[robot] = known
+        return known
+
+    def _move(self, robot: str, x: float, y: float, speed: int) -> dict:
+        self.mark(f"mover {robot}")
+        result = self.client(robot).move(x, y, speed)
+        self.pos[robot] = (x, y)
+        return result
+
+    def move(self, robot: str, x: float, y: float, speed: int = 60) -> dict:
+        """Move the head; a jump bigger than GLIDE_JUMP_DEG (or from an unknown
+        position) becomes a gentle glide instead."""
+        x = clamp(x, X_MIN, X_MAX)
+        y = clamp(y, Y_MIN, Y_MAX)
+        speed = int(clamp(speed, 0, 100))
+        start = self.position(robot)
+        if start is None or max(abs(x - start[0]), abs(y - start[1])) > GLIDE_JUMP_DEG:
+            return self.glide(robot, x, y)
+        return self._move(robot, x, y, speed)
+
+    def glide(self, robot: str, x: float, y: float, avg_dps: float = GLIDE_AVG_DPS) -> dict:
+        """Smoothstep path in GLIDE_STEP_S steps: soft start and stop, peak
+        speed 1.5 x avg_dps. Blocks until the head is there."""
+        x = clamp(x, X_MIN, X_MAX)
+        y = clamp(y, Y_MIN, Y_MAX)
+        start = self.position(robot)
+        if start is None:  # cannot read where it is: one slow move
+            return self._move(robot, x, y, 10)
+        x0, y0 = start
+        dist = max(abs(x - x0), abs(y - y0))
+        if dist < 1.0:
+            return self._move(robot, x, y, GLIDE_STEP_SPEED)
+        duration = max(0.5, dist / max(1.0, avg_dps))
+        steps = max(2, math.ceil(duration / GLIDE_STEP_S))
+        t0 = time.monotonic()
+        result: dict = {}
+        for i in range(1, steps + 1):
+            t = i / steps
+            e = t * t * (3 - 2 * t)
+            result = self._move(robot, x0 + (x - x0) * e, y0 + (y - y0) * e, GLIDE_STEP_SPEED)
+            delay = t0 + i * duration / steps - time.monotonic()
+            if delay > 0:
+                time.sleep(delay)
+        return result
+
+    def led(self, robot: str, rgb: tuple[int, int, int], index: int = -1) -> dict:
+        self.mark(f"luces {robot}")
+        return self.client(robot).set_led(*rgb, index)
+
+    def led_fx(self, robot: str, effect: str, rgb: tuple[int, int, int] | None = None,
+               seconds: float = 0, period_ms: int = 0) -> dict:
+        """Firmware LED animation. A robot on older firmware (no "effect" in
+        the answer, LEDs set to black) gets a plain colour instead."""
+        self.mark(f"luces {robot}")
+        client = self.client(robot)
+        res = client.set_led_effect(effect, rgb, period_ms, int(max(0.0, seconds) * 1000))
+        if res.get("success") and "effect" not in res:
+            if effect == "none":
+                return client.set_led(*self.colour[robot])
+            fallback = rgb or (self.colour[robot] if effect in ("breathe", "wave") else parse_colour("purple"))
+            return client.set_led(*fallback)
+        return res
+
+    def face(self, robot: str, face: str) -> dict:
+        if face not in VALID_FACES:
+            raise ValueError(f"cara desconocida '{face}'. Opciones: {', '.join(VALID_FACES)}")
+        self.mark(f"cara {robot} {face}")
+        return self.client(robot).set_face(face)
+
+    def gesture(self, robot: str, gesture: str, limited: bool = False) -> dict:
+        """limited=True (dialogues, autopilot): the firmware skips it if the
+        robot made any gesture less than 20 s ago ("cabeza tranquila")."""
+        if gesture not in {"nod", "shake", "home"}:
+            raise ValueError("gesto debe ser nod, shake o home")
+        if gesture == "home":  # firmware home (0, 10) could be a big fast turn: glide there
+            return self.glide(robot, 0, Y_MIN)
+        return self.client(robot).gesture(gesture, limited=limited)
+
+    def look_at_each_other(self, speed: int = 60) -> dict[str, Any]:
+        return self.both({
+            r: (lambda r=r: self.move(r, self.look_x[r], self.look_y, speed)) for r in ("A", "B")
+        })
+
+    def wait_playback_end(self, robot: str, text_len: int = 0, max_wait: float | None = None,
+                          handoff_at: float | None = None, expected_end: float | None = None) -> bool:
+        """Poll the robot until it stops playing. Returns False on timeout.
+        handoff_at (time.monotonic()): return then even if it still sounds,
+        so the other robot can start downloading its line (dialogues).
+        expected_end: when the line should end; no polling until just before
+        it, then fast polling. Without either, the old slow polling (0.25 s):
+        polling twice as often during a long line (a news headline) went with
+        a crackle on Claude (19-dic), so the robot is left alone while it talks."""
+        self.mark(f"esperar a que {robot} acabe de hablar")
+        client = self.client(robot)
+        limit = max_wait if max_wait is not None else min(5.0 + text_len * 0.12, 90.0)
+        deadline = time.monotonic() + limit
+        fast = handoff_at is not None or expected_end is not None
+        if handoff_at is not None:
+            deadline = min(deadline, max(handoff_at, time.monotonic() + 0.1))
+        wake = handoff_at if handoff_at is not None else expected_end
+        if wake is not None:
+            # Nothing to learn from polling while the line is surely playing.
+            nap = wake - time.monotonic() - 0.6
+            if nap > 0:
+                time.sleep(nap)
+        time.sleep(0.15 if fast else 0.4)
+        poll = 0.12 if fast else 0.25
+        quiet_polls = 0
+        while time.monotonic() < deadline:
+            try:
+                status = client.playback_status()
+            except requests.RequestException:
+                time.sleep(0.3)
+                continue
+            busy = (
+                bool(status.get("playing"))
+                or int(status.get("audio_queue_depth") or 0) > 0
+                or int(status.get("download_queue_depth") or 0) > 0
+                or bool(status.get("download_in_flight"))
+            )
+            quiet_polls = 0 if busy else quiet_polls + 1
+            if quiet_polls >= 2:
+                return True
+            time.sleep(poll)
+        return handoff_at is not None
+
+    # ---- sounds generated on the PC (no audio files needed) ----------------
+
+    def tone_file(self, notes: list[tuple[float, float]], volume: float = 0.45, gain: float = 1.0) -> str:
+        """Write a short WAV made of (frequency Hz, seconds) notes; 0 Hz = silence."""
+        level = min(1.0, volume * gain)
+        samples = bytearray()
+        for freq, seconds in notes:
+            count = int(PCM_SAMPLE_RATE * seconds)
+            fade = max(1, int(PCM_SAMPLE_RATE * 0.008))
+            for i in range(count):
+                if freq <= 0:
+                    value = 0.0
+                else:
+                    env = min(1.0, i / fade, (count - i) / fade)
+                    value = math.sin(2 * math.pi * freq * i / PCM_SAMPLE_RATE) * level * env
+                samples += struct.pack("<h", int(value * 32767))
+        name = f"duo_fx_{int(time.time() * 1000)}_{uuid.uuid4().hex[:8]}.wav"
+        path = AUDIO_DIR / name
+        with wave.open(str(path), "wb") as wav:
+            wav.setnchannels(1)
+            wav.setsampwidth(2)
+            wav.setframerate(PCM_SAMPLE_RATE)
+            wav.writeframes(bytes(samples))
+        return name
+
+    def play_fx(self, robot: str, notes: list[tuple[float, float]]) -> dict:
+        if self.config.transport != "direct":
+            return {"success": False, "error": "efectos de sonido solo en modo direct"}
+        start_audio_server(self.config.audio_serve_port)
+        name = self.tone_file(notes, gain=get_volume(robot) / 100.0)
+        return self.client(robot).play(audio_url(self.config.mac_ip, self.config.audio_serve_port, name))
+
+
+    # ---- infrared (needs firmware with /ir/beacon and /ir/status) ----------
+
+    def ir_beacon(self, robot: str, duration_ms: int, interval_ms: int = IR_MIN_INTERVAL_MS) -> dict:
+        resp = self.client(robot).request(
+            "post", f"{self.client(robot).base_url}/ir/beacon",
+            json_body={"id": IR_IDS[robot], "duration_ms": int(duration_ms),
+                       "interval_ms": max(IR_MIN_INTERVAL_MS, int(interval_ms))},
+            timeout=self.config.http_command_timeout,
+        )
+        if resp.status_code == 404:
+            raise RuntimeError(f"el robot {robot} no tiene el firmware con infrarrojos (falta /ir/beacon)")
+        return resp.json()
+
+    def ir_count(self, listener: str, sender: str) -> int:
+        """Beacon frames from `sender` that `listener` has received since it booted."""
+        resp = self.client(listener).request(
+            "get", f"{self.client(listener).base_url}/ir/status",
+            timeout=self.config.http_status_timeout,
+        )
+        if resp.status_code == 404:
+            raise RuntimeError(f"el robot {listener} no tiene el firmware con infrarrojos (falta /ir/status)")
+        counts = resp.json().get("counts") or {}
+        return int((counts.get(str(IR_IDS[sender])) or {}).get("count", 0))
+
+    def ir_scan(self, listener: str, yaws: list[float], dwell: float = 1.3) -> dict[float, int]:
+        """The other robot sends its beacon while `listener` turns through `yaws`
+        and counts the frames it receives at each one."""
+        sender = self.other(listener)
+        results: dict[float, int] = {}
+        try:
+            for yaw in yaws:
+                self.move(listener, yaw, self.look_y, 40)
+                # Re-arm per yaw: a new beacon sends at once, so the counting
+                # window below always holds the same frames, and a slow scan can
+                # never outlive the firmware's 30 s beacon limit.
+                self.ir_beacon(sender, int((dwell + 1.5) * 1000))
+                time.sleep(0.45)
+                before = self.ir_count(listener, sender)
+                time.sleep(dwell)
+                results[yaw] = self.ir_count(listener, sender) - before
+        finally:
+            self.ir_beacon(sender, 0)
+        return results
+
+
+IR_IDS = {"A": 161, "B": 178}
+
+
+def ir_best_yaw(results: dict[float, int]) -> float | None:
+    """Weighted centre of the yaws that heard at least 60 % of the best count."""
+    if not results or max(results.values()) <= 0:
+        return None
+    peak = max(results.values())
+    best = max(results, key=lambda y: results[y])
+    # Only the cluster around the peak (a reflection elsewhere must not pull it).
+    strong = {y: c for y, c in results.items() if c >= 0.6 * peak and abs(y - best) <= 40}
+    return sum(y * c for y, c in strong.items()) / sum(strong.values())
+
+
+def facing_yaw(back_yaw: float, offset: float) -> float:
+    """Yaw that points the face where the IR window pointed (IR is on the back)."""
+    yaw = back_yaw + offset
+    while yaw > 180:
+        yaw -= 360
+    while yaw <= -180:
+        yaw += 360
+    return yaw
+
+
+def yaw_range(centre: float, half_width: float, step: float) -> list[float]:
+    start = max(X_MIN, centre - half_width)
+    end = min(X_MAX, centre + half_width)
+    out, yaw = [], start
+    while yaw <= end + 0.01:
+        out.append(round(yaw, 1))
+        yaw += step
+    return out
+
+
+FX = {
+    "ping": [(1320, 0.07), (1760, 0.09)],
+    "pong": [(660, 0.07), (880, 0.09)],
+    "subida": [(523, 0.07), (659, 0.07), (784, 0.07), (1047, 0.12)],
+    "bajada": [(1047, 0.07), (784, 0.07), (659, 0.07), (523, 0.14)],
+    "susto": [(1400, 0.05), (0, 0.03), (1400, 0.05), (0, 0.03), (300, 0.2)],
+    "flash": [(2000, 0.04), (0, 0.02), (2600, 0.06)],
+    "ta-da": [(784, 0.1), (0, 0.04), (1047, 0.25)],
+}
+
+# Longer timed choreographies (20-40 s) for stackchan_duo_dance and, now and
+# then, the autopilot. Name -> one-line description (shown by the tool).
+CHOREOGRAPHIES = {
+    "vals": "vals a tres tiempos en espejo: balanceo amplio en el 1, luces rosa y lila, y el 'pom-pa-pa' alternando",
+    "disco": "robot disco: luces arcoíris a ritmo rápido, poses por turnos y pose final con flashes",
+    "canon": "canon: uno hace una frase de movimientos y el otro la repite medio segundo después; luego al revés",
+    "duelo": "duelo de baile: reto y respuesta cada vez más rápidos y más agudos, y al final hacen las paces",
+    "marea": "marea: una ola de luz y de cabeza que pasa de un robot al otro, ida y vuelta",
+}
+CHOREO_MIN_INTERVAL = 1200.0  # the autopilot plays one at most every 20 min
+FIND_MIN_INTERVAL = 1800.0    # the infrared "buscarse" scene at most every 30 min
+RAINBOW = ("red", "orange", "yellow", "green", "cyan", "blue", "purple", "pink")
+
+
+def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, image_cls,
+                       say_on: Callable[..., str],
+                       prepare_wav: Callable[[str, str], Any] | None = None) -> None:
+    duo = Duo(client_a, config)
+
+    def say(robot: str, text: str, wav_path: Any = None) -> str:
+        robot = duo.name(robot)
+        duo.mark(f"hablar {robot}: {text[:30]}")
+        gain = get_volume(robot) / 100.0
+        if abs(gain - 1.0) >= 0.01:
+            if wav_path is None and prepare_wav is not None:
+                try:
+                    wav_path = prepare_wav(text, duo.voice[robot])
+                except Exception as exc:
+                    logger.warning("Duo volume: TTS not prepared, normal volume: %s", exc)
+                    wav_path = None
+            wav_path = scale_wav(wav_path, gain)
+        if wav_path is not None:
+            return say_on(duo.client(robot), text, duo.voice[robot], track_face=False, wav_path=wav_path)
+        return say_on(duo.client(robot), text, duo.voice[robot], track_face=False)
+
+    def prepare_trimmed(text: str, voice: str) -> Any:
+        wav = prepare_wav(text, voice)  # type: ignore[misc]
+        return trim_wav_silence(wav) if TRIM_KEEP_LEAD_MS >= 0 else wav
+
+    def prefetch(robot: str, text: str) -> Future | None:
+        """Start generating a line's TTS in the background (None = not possible).
+        The WAV comes back without edge-tts' long silences at both ends."""
+        if prepare_wav is None:
+            return None
+        try:
+            return duo.tts_pool.submit(prepare_trimmed, text, duo.voice[robot])
+        except Exception as exc:
+            logger.warning("Duo TTS prefetch not started: %s", exc)
+            return None
+
+    def prefetched(future: Future | None) -> Any:
+        """The prepared WAV, or None to fall back to the normal say path."""
+        if future is None:
+            return None
+        duo.mark("esperar la voz preparada")
+        try:
+            return future.result(timeout=45)
+        except Exception as exc:
+            logger.warning("Duo TTS prefetch failed, generating normally: %s", exc)
+            return None
+
+    def safe(fn: Callable[[], str]) -> str:
+        # Busy for the whole call (shared with the other stackchan server), so
+        # the autopilot never starts a scene over a dialogue the person asked for.
+        try:
+            with tool_in_use():
+                return fn()
+        except Exception as exc:
+            return f"❌ Error: {exc}"
+
+    def show_tone(robot: str, mood: str, text: str) -> tuple[str, bool]:
+        """Face for one spoken line. An explicit mood also sets LEDs/gesture; a
+        guessed one only the face. Never raises: a robot on older firmware
+        (no "sad"/"dizzy") or a timeout must not stop a dialogue."""
+        guessed = not mood
+        try:
+            if guessed:
+                duo.face(robot, MOODS[guess_mood(text)][0])
+            else:
+                apply_mood(robot, mood)
+            return "", guessed
+        except Exception as exc:
+            return f"cara: {exc}", guessed
+
+    def apply_mood(robot: str, mood: str) -> str | None:
+        if not mood:
+            return None
+        key = mood.strip().lower()
+        if key in VALID_FACES:
+            duo.face(robot, key)
+            return key
+        if key not in MOODS:
+            raise ValueError(f"ánimo desconocido '{mood}'. Opciones: {', '.join(MOODS)} o una cara: {', '.join(VALID_FACES)}")
+        face, gesture, colour = MOODS[key]
+        duo.face(robot, face)
+        duo.led(robot, parse_colour(colour))
+        if gesture:
+            duo.gesture(robot, gesture, limited=True)
+        return key
+
+    @mcp.tool()
+    def stackchan_duo_status() -> str:
+        """Comprueba si los dos Stack-chan (A y B) responden y muestra su IP y voz."""
+        lines = []
+        for robot in ("A", "B"):
+            c = duo.clients[robot]
+            if c is None:
+                lines.append(f"{robot_label(robot)}: sin configurar (falta STACKCHAN_IP_B en .env)")
+                continue
+            try:
+                st = c.playback_status(timeout=config.http_probe_timeout)
+                lines.append(
+                    f"{robot_label(robot)}: ✅ {c.config.stackchan_ip} voz={duo.voice[robot]} "
+                    f"playing={st.get('playing', '?')} heap={st.get('free_heap', '?')}"
+                )
+            except Exception as exc:
+                lines.append(f"{robot_label(robot)}: ❌ {c.config.stackchan_ip} no responde ({exc.__class__.__name__})")
+        lines.append(f"Mirarse: A x={duo.look_x['A']:.0f} B x={duo.look_x['B']:.0f} y={duo.look_y:.0f}")
+        return "\n".join(lines)
+
+    @mcp.tool()
+    def stackchan_duo_say(robot: str, text: str, mood: str = "", wait: bool = True) -> str:
+        """Hace hablar a un robot ("A" = Claude o "B" = Claudia) en castellano con su propia voz.
+        mood: el tono con el que habla; la cara del robot lo muestra mientras habla
+        (contento = corazón, enfadado = símbolo de enfado, pensativo = gota de sudor,
+        vergüenza = rubor, triste, chulo, aburrido, mareado, tranquilo, sorprendido,
+        de acuerdo, en desacuerdo), o una cara directa
+        (calm, thinking, happy, sleepy, shy, smug, pouty, sad, dizzy).
+        Pon siempre el mood que encaje con el tono; si falta, se adivina por el texto.
+        wait=True espera a que termine de hablar antes de devolver."""
+        def run() -> str:
+            r = duo.name(robot)
+            with duo.lock:
+                if mood:
+                    apply_mood(r, mood)  # explicit mood: a wrong name is reported
+                    guessed = False
+                else:
+                    _, guessed = show_tone(r, "", text)
+                result = say(r, text)
+                if wait and not result.startswith("❌"):
+                    duo.wait_playback_end(r, len(text))
+                    if guessed:  # do not leave a guessed face on afterwards
+                        try:
+                            duo.face(r, "calm")
+                        except Exception:
+                            pass
+            return f"{r}: {result}"
+        return safe(run)
+
+    @mcp.tool()
+    def stackchan_duo_dialogue(lines: list[dict[str, str]], look_at_each_other: bool = True,
+                               pause_ms: int = 0) -> str:
+        """Diálogo por turnos entre los dos robots. Cada línea es un objeto con:
+        robot ("A" = Claude o "B" = Claudia), text (lo que dice, en castellano) y opcionalmente
+        mood (como en stackchan_duo_say; pon en CADA línea el tono con el que se habla,
+        porque la cara del que habla lo muestra; si falta se adivina por el texto)
+        y gesture (nod o shake, al terminar de hablar).
+        El que habla enciende sus LEDs; el que escucha los atenúa y le mira.
+        Máximo 30 líneas."""
+        def run() -> str:
+            if not lines:
+                return "❌ No hay líneas"
+            if len(lines) > MAX_DIALOGUE_LINES:
+                return f"❌ Máximo {MAX_DIALOGUE_LINES} líneas"
+            script = []
+            for i, line in enumerate(lines, 1):
+                text = str(line.get("text", "")).strip()
+                if not text:
+                    return f"❌ La línea {i} no tiene text"
+                script.append((duo.name(line.get("robot", "A")), text,
+                               str(line.get("mood", "") or ""), str(line.get("gesture", "") or "")))
+            duo.client("B")  # fail early if B is not configured
+            log = []
+            with duo.lock:
+                # TTS runs a few lines ahead (it takes 1.5-3 s, longer than a
+                # short line): the first ones are made while the heads turn.
+                futures: dict[int, Future | None] = {}
+
+                def ensure_prefetch(upto: int) -> None:
+                    for k in range(min(upto, len(script))):
+                        if k not in futures:
+                            futures[k] = prefetch(script[k][0], script[k][1])
+
+                ensure_prefetch(TTS_AHEAD + 1)
+                if look_at_each_other:
+                    duo.look_at_each_other()
+                for i, (robot, text, mood, gesture) in enumerate(script):
+                    if i and is_autopilot_thread() and person_busy():
+                        # The person asked for something (maybe from the other
+                        # server): stop the autopilot's dialogue so the two
+                        # never talk over each other (choppy audio, 12-dic).
+                        log.append("(diálogo del modo automático cortado: la persona pidió algo)")
+                        break
+                    ensure_prefetch(i + TTS_AHEAD + 1)
+                    listener = duo.other(robot)
+                    wav = prefetched(futures.get(i))
+                    if i == 0:
+                        wav = pad_wav_start(wav, FIRST_LINE_LEAD_MS)
+                    seconds = wav_seconds(wav)
+                    # LEDs and face all at once, but BEFORE /play: sending them
+                    # while the robot starts its speaker made Claudia crackle (19-dic).
+                    looks = duo.both({
+                        robot: lambda r=robot: duo.led(r, duo.colour[r]),
+                        listener: lambda r=listener: duo.led(r, dim(duo.colour[r])),
+                        "tone": lambda r=robot, m=mood, t=text: show_tone(r, m, t),
+                    })
+                    tone = looks.get("tone")
+                    face_err = tone[0] if isinstance(tone, tuple) else f"cara: {tone}"
+                    result = say(robot, text, wav)
+                    started = time.monotonic()
+                    ok = not result.startswith("❌")
+                    last = i + 1 == len(script)
+                    if ok:
+                        handoff = None
+                        # Early handoff only when the start was confirmed (no ⚠️)
+                        # and we know how long the line is; never on the last line.
+                        if (not last and seconds and HANDOFF_MS > 0 and pause_ms <= 0
+                                and not gesture and not result.startswith("⚠️")):
+                            handoff = started + seconds - HANDOFF_MS / 1000
+                        duo.wait_playback_end(robot, len(text), handoff_at=handoff,
+                                              expected_end=started + seconds if seconds else None)
+                    if gesture in {"nod", "shake"}:
+                        duo.gesture(robot, gesture, limited=True)
+                    log.append(f"{robot}: {text}" + ("" if ok else f"  [{result}]")
+                               + (f"  [{face_err}]" if face_err else ""))
+                    time.sleep(clamp(pause_ms, 0, 3000) / 1000)
+                for fut in futures.values():  # lines not spoken (cut short)
+                    if fut is not None:
+                        fut.cancel()
+                duo.both({r: (lambda r=r: (duo.led(r, dim(duo.colour[r], 0.3)), duo.face(r, "calm")))
+                          for r in ("A", "B")})
+            return "🎭 Diálogo terminado:\n" + "\n".join(log)
+        return safe(run)
+
+    @mcp.tool()
+    def stackchan_duo_look(mode: str = "each_other", speed: int = 60) -> str:
+        """Mueve las dos cabezas a la vez. mode:
+        each_other (se miran), front (los dos al frente), away (se dan la espalda,
+        ofendidos), same_left / same_right (los dos miran al mismo lado),
+        up (miran arriba), down (miran abajo)."""
+        def run() -> str:
+            y = duo.look_y
+            plan = {
+                "each_other": {r: (duo.look_x[r], y) for r in ("A", "B")},
+                "front": {"A": (0, y), "B": (0, y)},
+                "away": {r: (-duo.look_x[r], y) for r in ("A", "B")},
+                "same_left": {"A": (45, y), "B": (45, y)},
+                "same_right": {"A": (-45, y), "B": (-45, y)},
+                "up": {"A": (0, 60), "B": (0, 60)},
+                "down": {"A": (0, 10), "B": (0, 10)},
+            }.get(mode)
+            if plan is None:
+                return "❌ mode: each_other, front, away, same_left, same_right, up, down"
+            res = duo.both({r: (lambda r=r, p=p: duo.move(r, p[0], p[1], speed)) for r, p in plan.items()})
+            return f"👀 {mode}: " + ", ".join(f"{r}={'ok' if v.get('success') else v}" for r, v in res.items())
+        return safe(run)
+
+    @mcp.tool()
+    def stackchan_duo_move(robot: str, x: float = 0, y: float = 25, speed: int = 50) -> str:
+        """Mueve la cabeza de un robot ("A", "B" o "both"). x giro (-128..128),
+        y inclinación (siempre limitada a 10-80)."""
+        def run() -> str:
+            res = duo.both({r: (lambda r=r: duo.move(r, x, y, speed)) for r in duo.targets(robot)})
+            return "🤖 " + ", ".join(f"{r}={'ok' if v.get('success') else v}" for r, v in res.items())
+        return safe(run)
+
+    @mcp.tool()
+    def stackchan_duo_pose(face_a: str = "", face_b: str = "", led_a: str = "", led_b: str = "") -> str:
+        """Pone a la vez caras y/o LEDs de los dos robots. Deja vacío lo que no quieras cambiar.
+        Caras: calm, thinking, happy, sleepy, shy, smug, pouty, sad, dizzy. LEDs: nombre (rojo, azul,
+        verde, rosa...), código hex o un efecto animado: respirar, ola, arcoiris, aleatorio
+        (con color opcional: "ola azul", "respirar rosa")."""
+        def run() -> str:
+            jobs: dict[str, Callable[[], Any]] = {}
+            for r, face, colour in (("A", face_a, led_a), ("B", face_b, led_b)):
+                if not face and not colour:
+                    continue
+                fx, rgb = parse_led_spec(colour) if colour else (None, None)
+                if face and face not in VALID_FACES:
+                    return f"❌ cara desconocida '{face}'"
+
+                def job(r=r, face=face, rgb=rgb, fx=fx):
+                    if face:
+                        duo.face(r, face)
+                    if fx:
+                        duo.led_fx(r, fx, rgb)
+                    elif rgb is not None:
+                        duo.led(r, rgb)
+                    return {"success": True}
+                jobs[r] = job
+            if not jobs:
+                return "Nada que cambiar"
+            res = duo.both(jobs)
+            return "🎨 " + ", ".join(f"{r}={'ok' if v.get('success') else v}" for r, v in res.items())
+        return safe(run)
+
+    @mcp.tool()
+    def stackchan_duo_gesture(gesture: str = "nod", robots: str = "both", delay_ms: int = 0,
+                              limited: bool = False) -> str:
+        """Gesto sincronizado: nod (sí), shake (no) o home. robots: both, A (Claude) o B (Claudia).
+        delay_ms > 0 hace que B empiece después de A (efecto eco).
+        limited=True: el robot se lo salta si hizo un gesto hace menos de 20 s."""
+        def run() -> str:
+            targets = duo.targets(robots)
+            if delay_ms <= 0 or len(targets) == 1:
+                res = duo.both({r: (lambda r=r: duo.gesture(r, gesture, limited)) for r in targets})
+            else:
+                res = {"A": duo.gesture("A", gesture, limited)}
+                time.sleep(clamp(delay_ms, 0, 5000) / 1000)
+                res["B"] = duo.gesture("B", gesture, limited)
+            return f"🤖 {gesture}: " + ", ".join(f"{r}={'ok' if v.get('success') else v}" for r, v in res.items())
+        return safe(run)
+
+    @mcp.tool()
+    def stackchan_duo_lights(effect: str = "random", robot: str = "both", colour: str = "",
+                             seconds: int = 0, speed_ms: int = 0) -> str:
+        """Efectos de luz animados en los 12 LEDs: respirar (sube y baja la luz), ola (se
+        encienden los siguientes mientras se apagan los anteriores), arcoiris (arcoíris que gira),
+        aleatorio (va cambiando entre los tres y de color) o parar. robot: both, A (Claude) o
+        B (Claudia). colour opcional (nombre o hex) para respirar/ola; vacío = el color que
+        tienen puesto, o colores cambiantes si están apagados. seconds 0 = hasta otro color
+        (se apagan solos si nadie interactúa); si no, vuelve al color de antes. speed_ms =
+        duración de un ciclo (vacío = velocidad normal)."""
+        def run() -> str:
+            fx = LED_EFFECTS.get((effect or "").strip().lower())
+            if not fx:
+                return "❌ effect: respirar, ola, arcoiris, aleatorio o parar"
+            rgb = parse_colour(colour) if colour else None
+            secs = clamp(seconds, 0, 600)
+            res = duo.both({r: (lambda r=r: duo.led_fx(r, fx, rgb, secs, int(clamp(speed_ms, 0, 20000))))
+                            for r in duo.targets(robot)})
+            return f"✨ Luces {LED_EFFECT_LABELS[fx]}: " + ", ".join(
+                f"{r}={'ok' if v.get('success') else v}" for r, v in res.items())
+        return safe(run)
+
+    # ---- choreographies: timed scenes for both robots ------------------------
+    # duo.move() clamps yaw to -128..128 and pitch to 10..80; callers hold duo.lock.
+
+    def choreo_clock() -> Callable[[float], None]:
+        """at(t) sleeps until t seconds after the choreography started."""
+        t0 = time.monotonic()
+
+        def at(t: float) -> None:
+            delay = t0 + t - time.monotonic()
+            if delay > 0:
+                time.sleep(delay)
+        return at
+
+    def choreo_finish() -> None:
+        duo.both({r: (lambda r=r: (duo.gesture(r, "home"), duo.face(r, "calm"), duo.led(r, duo.colour[r])))
+                  for r in ("A", "B")})
+
+    def choreo_vals() -> None:
+        at = choreo_clock()
+        beat = 0.6
+        rose, lilac = parse_colour("pink"), parse_colour("purple")
+        oompah = [(196, 0.15), (0, 0.45), (392, 0.1), (0, 0.5), (392, 0.1)]
+        duo.both({r: (lambda r=r: (duo.face(r, "happy"), duo.led(r, rose))) for r in ("A", "B")})
+        for bar in range(12):
+            t = 0.6 + bar * 3 * beat
+            side = 1 if bar % 2 == 0 else -1
+            col = rose if side > 0 else lilac
+            drummer = "A" if bar % 2 == 0 else "B"
+            at(t)
+            duo.both({
+                "A": lambda s=side, c=col, d=drummer: (duo.move("A", 35 * s, 40, 70), duo.led("A", c),
+                                                        d == "A" and duo.play_fx("A", oompah)),
+                "B": lambda s=side, c=col, d=drummer: (duo.move("B", -35 * s, 40, 70), duo.led("B", c),
+                                                        d == "B" and duo.play_fx("B", oompah)),
+            })
+            at(t + beat)
+            duo.both({"A": lambda s=side: duo.move("A", 20 * s, 30, 50),
+                      "B": lambda s=side: duo.move("B", -20 * s, 30, 50)})
+            at(t + 2 * beat)
+            duo.both({"A": lambda s=side: duo.move("A", 10 * s, 33, 40),
+                      "B": lambda s=side: duo.move("B", -10 * s, 33, 40)})
+            if bar == 8:
+                duo.both({r: (lambda r=r: duo.face(r, "shy")) for r in ("A", "B")})
+        at(0.6 + 12 * 3 * beat)
+        duo.both({r: (lambda r=r: (duo.move(r, duo.look_x[r], duo.look_y, 50), duo.gesture(r, "nod")))
+                  for r in ("A", "B")})
+        time.sleep(1.2)
+
+    def choreo_disco() -> None:
+        at = choreo_clock()
+        beat = 0.5
+        palette = [parse_colour(c) for c in RAINBOW]
+        white = parse_colour("white")
+        duo.both({r: (lambda r=r: (duo.face(r, "smug"), duo.play_fx(r, FX["subida"]))) for r in ("A", "B")})
+        t = 0.8
+        for i in range(16):
+            at(t + i * beat)
+            x = 25 if i % 2 == 0 else -25
+            y = 45 if i % 4 < 2 else 20
+            duo.both({
+                "A": lambda i=i, x=x, y=y: (duo.move("A", x, y, 90), duo.led("A", palette[i % 8]),
+                                            i % 4 == 0 and duo.play_fx("A", FX["ping"])),
+                "B": lambda i=i, x=x, y=y: (duo.move("B", x, y, 90), duo.led("B", palette[(i + 4) % 8]),
+                                            i % 4 == 2 and duo.play_fx("B", FX["pong"])),
+            })
+        t += 16 * beat
+        poses = [(-30, 60, "smug"), (30, 60, "happy"), (-20, 15, "shy"), (20, 75, "smug")]
+        for i in range(8):
+            x, y, face = poses[i // 2]
+            r = "A" if i % 2 == 0 else "B"
+            rest = duo.other(r)
+            at(t + i * 1.0)
+            duo.both({
+                r: lambda r=r, x=x, y=y, face=face: (duo.move(r, x if r == "A" else -x, y, 90),
+                                                     duo.face(r, face), duo.led(r, white)),
+                rest: lambda o=rest, i=i: duo.led(o, dim(palette[i % 8])),
+            })
+        t += 8.0
+        at(t)
+        duo.both({
+            "A": lambda: (duo.move("A", -30, 75, 80), duo.led("A", white), duo.play_fx("A", FX["flash"])),
+            "B": lambda: (duo.move("B", 30, 75, 80), duo.led("B", white), duo.play_fx("B", FX["flash"])),
+        })
+        for k in range(8):
+            at(t + 1.0 + k * 0.22)
+            col = white if k % 2 else (0, 0, 0)
+            duo.both({r: (lambda r=r, c=col: duo.led(r, c)) for r in ("A", "B")})
+        at(t + 3.0)
+        duo.both({r: (lambda r=r: (duo.face(r, "happy"), duo.play_fx(r, FX["ta-da"]),
+                                   duo.led_fx(r, "rainbow", None, 0, 1500))) for r in ("A", "B")})
+        time.sleep(3.0)
+
+    def choreo_canon() -> None:
+        at = choreo_clock()
+        phrase = [(0, 45), (-25, 30), (25, 30), (-30, 55), (30, 55), (0, 75), (-20, 15), (20, 15)]
+        palette = [parse_colour(c) for c in RAINBOW]
+        step = 1.1
+        t = 1.5
+        duo.look_at_each_other()
+        for leader, follower in (("A", "B"), ("B", "A")):
+            duo.both({leader: lambda r=leader: duo.face(r, "smug"),
+                      follower: lambda r=follower: duo.face(r, "thinking")})
+            for i, (x, y) in enumerate(phrase):
+                tt = t + i * step
+                at(tt)
+                duo.move(leader, x, y, 75)
+                duo.led(leader, palette[i % 8])
+                if i % 2 == 0:
+                    duo.play_fx(leader, FX["ping"])
+                at(tt + 0.5)
+                duo.move(follower, x, y, 75)
+                duo.led(follower, palette[i % 8])
+                if i % 2 == 0:
+                    duo.play_fx(follower, FX["pong"])
+            t += len(phrase) * step + 1.5
+            at(t - 1.2)
+            duo.both({r: (lambda r=r: (duo.move(r, duo.look_x[r], duo.look_y, 60), duo.face(r, "happy")))
+                      for r in ("A", "B")})
+        at(t)
+        duo.both({r: (lambda r=r: (duo.gesture(r, "nod"), duo.play_fx(r, FX["ta-da"]))) for r in ("A", "B")})
+        time.sleep(1.2)
+
+    def choreo_duelo() -> None:
+        at = choreo_clock()
+        red, blue = parse_colour("red"), parse_colour("blue")
+        duo.look_at_each_other()
+        duo.both({"A": lambda: (duo.face("A", "smug"), duo.led("A", red)),
+                  "B": lambda: (duo.face("B", "pouty"), duo.led("B", blue))})
+        t = 1.5
+        for rnd, step in enumerate((0.8, 0.6, 0.45)):
+            n = 3 + rnd
+            moves = [(-15 - 3 * k, 25 + 15 * (k % 3)) if k % 2 == 0 else (15 + 3 * k, 60 - 15 * (k % 3))
+                     for k in range(n)]
+            pitch_up = 1.0 + 0.25 * rnd
+            for caller, answer_up in (("A", 1.0), ("B", 1.5)):
+                other = duo.other(caller)
+                at(t)
+                duo.both({
+                    caller: lambda c=caller, u=answer_up * pitch_up: (
+                        duo.face(c, "smug"),
+                        duo.play_fx(c, [(f * u, d) for f, d in FX["subida"]])),
+                    other: lambda o=other: (duo.move(o, duo.look_x[o], duo.look_y, 60),
+                                            duo.led(o, dim(red if o == "A" else blue))),
+                })
+                for k, (x, y) in enumerate(moves + ([(0, 70)] if caller == "B" else [])):
+                    at(t + 0.4 + k * step)
+                    duo.move(caller, x if caller == "A" else -x, y, 95)
+                    duo.led(caller, red if caller == "A" else blue)
+                t += 0.4 + (len(moves) + 1) * step + 0.6
+                at(t - 0.4)
+                duo.move(caller, duo.look_x[caller], duo.look_y, 70)
+                duo.face(other, "pouty")
+        at(t + 0.3)
+        duo.both({r: (lambda r=r: (duo.face(r, "happy"), duo.led(r, parse_colour("green")), duo.gesture(r, "nod")))
+                  for r in ("A", "B")})
+        time.sleep(0.8)
+        duo.both({r: (lambda r=r: duo.play_fx(r, FX["ta-da"])) for r in ("A", "B")})
+        time.sleep(1.2)
+
+    def choreo_marea() -> None:
+        palette = [parse_colour(c) for c in RAINBOW]
+        off = (0, 0, 0)
+        duo.both({r: (lambda r=r: (duo.led(r, off), duo.face(r, "calm"), duo.move(r, 0, 25, 50))) for r in ("A", "B")})
+        time.sleep(1.0)
+        for pass_no in range(5):
+            colour = palette[(pass_no * 3) % 8]
+            forward = pass_no % 2 == 0
+            order = ("A", "B") if forward else ("B", "A")
+            sweep = (-30, 30) if forward else (30, -30)
+            for r in order:
+                duo.both({r: lambda r=r, x0=sweep[0]: (duo.play_fx(r, FX["ping" if r == "A" else "pong"]),
+                                                       duo.move(r, x0, 60, 80), duo.face(r, "happy"))})
+                leds = range(12) if forward else range(11, -1, -1)
+                prev = None
+                for k, idx in enumerate(leds):
+                    duo.led(r, colour, idx)
+                    if prev is not None:
+                        duo.led(r, dim(colour, 0.25), prev)
+                    prev = idx
+                    if k == 6:
+                        duo.move(r, sweep[1], 60, 80)
+                    time.sleep(0.1)
+                duo.both({r: lambda r=r, c=colour: (duo.move(r, 0, 25, 60), duo.led(r, dim(c)), duo.face(r, "calm"))})
+        duo.both({r: (lambda r=r: (duo.led(r, parse_colour("cyan")), duo.gesture(r, "nod"))) for r in ("A", "B")})
+        time.sleep(1.0)
+
+    CHOREO_RUNNERS: dict[str, Callable[[], None]] = {
+        "vals": choreo_vals,
+        "disco": choreo_disco,
+        "canon": choreo_canon,
+        "duelo": choreo_duelo,
+        "marea": choreo_marea,
+    }
+
+    def run_choreography(name: str) -> str:
+        """Caller holds duo.lock. Always ends at home, calm face, normal LEDs."""
+        duo.client("B")
+        t0 = time.monotonic()
+        try:
+            CHOREO_RUNNERS[name]()
+        finally:
+            choreo_finish()
+        return f"🕺 Coreografía '{name}' terminada ({time.monotonic() - t0:.0f} s)"
+
+    @mcp.tool()
+    def stackchan_duo_dance(style: str = "espejo", beats: int = 8, tempo_ms: int = 700, speed: int = 70,
+                            sound: bool = True) -> str:
+        """Baile coordinado de los dos robots, con LEDs al ritmo.
+        style: espejo (movimientos en espejo), igual (los dos lo mismo),
+        ola (B repite lo de A con un tiempo de retraso), turnos (uno se mueve y el otro espera).
+        beats 2-32, tempo_ms 400-2000. sound=True pone un pitido al empezar y al acabar.
+        Coreografías largas (20-40 s, ignoran beats/tempo/speed): vals, disco,
+        canon, duelo y marea. Acaban en casa, cara tranquila y luces normales."""
+        def run() -> str:
+            if style in CHOREOGRAPHIES:
+                with duo.lock:
+                    return run_choreography(style)
+            if style not in {"espejo", "igual", "ola", "turnos"}:
+                return "❌ style: espejo, igual, ola, turnos, " + ", ".join(CHOREOGRAPHIES)
+            n = int(clamp(beats, 2, 32))
+            tempo = clamp(tempo_ms, 400, 2000) / 1000
+            duo.client("B")
+            steps = [(-30 if i % 2 == 0 else 30, 20 if i % 4 < 2 else 40) for i in range(n)]
+            palette = [parse_colour(c) for c in ("red", "orange", "yellow", "green", "cyan", "blue", "purple", "pink")]
+            with duo.lock:
+                if sound:
+                    duo.both({r: (lambda r=r: duo.play_fx(r, FX["subida"])) for r in ("A", "B")})
+                    time.sleep(0.6)
+                if style == "ola":  # a light wave runs along the LEDs, one tempo per pass
+                    duo.both({r: (lambda r=r: duo.led_fx(r, "wave", None, n * tempo + 1.5, int(tempo * 1000)))
+                              for r in ("A", "B")})
+                for i, (x, y) in enumerate(steps):
+                    t0 = time.monotonic()
+                    jobs: dict[str, Callable[[], Any]] = {}
+                    col = palette[i % len(palette)]
+                    if style == "igual":
+                        jobs = {r: (lambda r=r: (duo.move(r, x, y, speed), duo.led(r, col))) for r in ("A", "B")}
+                    elif style == "espejo":
+                        jobs = {
+                            "A": lambda: (duo.move("A", x, y, speed), duo.led("A", col)),
+                            "B": lambda: (duo.move("B", -x, y, speed), duo.led("B", col)),
+                        }
+                    elif style == "ola":
+                        jobs["A"] = lambda: duo.move("A", x, y, speed)
+                        if i > 0:
+                            px, py = steps[i - 1]
+                            jobs["B"] = lambda: duo.move("B", px, py, speed)
+                    else:  # turnos
+                        r = "A" if i % 2 == 0 else "B"
+                        jobs[r] = lambda r=r: (duo.move(r, x, y, speed), duo.led(r, col))
+                        jobs[duo.other(r)] = lambda r=duo.other(r): duo.led(r, dim(col))
+                    duo.both(jobs)
+                    time.sleep(max(0.0, tempo - (time.monotonic() - t0)))
+                duo.both({r: (lambda r=r: (duo.move(r, 0, Y_MIN, 50), duo.face(r, "happy"),
+                                           duo.led(r, duo.colour[r]))) for r in ("A", "B")})
+                if sound:
+                    duo.both({r: (lambda r=r: duo.play_fx(r, FX["ta-da"])) for r in ("A", "B")})
+            return f"💃 Baile '{style}' de {n} tiempos terminado"
+        return safe(run)
+
+    @mcp.tool(structured_output=False)
+    def stackchan_duo_photo(photographer: str = "A", announce: str = "¡Foto!") -> list[object] | str:
+        """Un robot hace una foto y el otro le mira, esperando para reaccionar.
+        Devuelve la imagen: descríbela y luego usa stackchan_duo_say con el OTRO robot
+        (y un mood) para que reaccione a lo que se ve. announce: lo que dice antes de la foto
+        (vacío para no decir nada)."""
+        def run():
+            p = duo.name(photographer)
+            o = duo.other(p)
+            with duo.lock:
+                duo.both({
+                    p: lambda: (duo.move(p, 0, duo.look_y, 60), duo.face(p, "smug")),
+                    o: lambda: (duo.move(o, duo.look_x[o], duo.look_y, 60), duo.face(o, "thinking")),
+                })
+                if announce.strip():
+                    if not say(p, announce).startswith("❌"):
+                        duo.wait_playback_end(p, len(announce))
+                duo.led(p, (255, 255, 255))
+                jpeg, size = duo.client(p).snapshot()
+                duo.led(p, duo.colour[p])
+                duo.led(o, parse_colour("yellow"))
+            if jpeg is None:
+                return "❌ La cámara no devolvió imagen"
+            path = AUDIO_DIR / f"duo_cam_{p}_{int(time.time() * 1000)}.jpg"
+            path.write_bytes(jpeg)
+            return [
+                image_cls(data=jpeg, format="jpeg"),
+                f"📷 Foto de {p} ({size} bytes, guardada en {path}). {o} está mirando a {p} "
+                f"y espera: usa stackchan_duo_say(robot='{o}', text=..., mood=...) para su reacción.",
+            ]
+        return safe(run)
+
+    @mcp.tool()
+    def stackchan_duo_chain(effect: str = "pingpong", rounds: int = 3, starter: str = "A") -> str:
+        """Efectos en cadena entre los dos robots.
+        effect:
+          pingpong  - se pasan un "pitido" con asentimiento y luces, como una pelota.
+          luces     - una luz recorre los 12 LEDs de un robot y salta al otro.
+          ola       - una ola de luz pasa de un robot al otro, cambiando de color.
+          respirar  - los dos "respiran" luz por turnos, uno sube mientras el otro baja.
+          fiesta    - los dos con luces aleatorias (respirar, ola, arcoíris) y cara feliz.
+          contagio  - una emoción salta de uno a otro (feliz, chulo, vergüenza, sueño).
+          susto     - uno se asusta y el otro gira a mirarle; luego se calman los dos.
+          eco       - uno niega, el otro le imita, y acaban asintiendo los dos.
+        rounds 1-6. starter: quién empieza (A = Claude o B = Claudia)."""
+        def run() -> str:
+            n = int(clamp(rounds, 1, 6))
+            first = duo.name(starter)
+            second = duo.other(first)
+            duo.client("B")
+            with duo.lock:
+                if effect == "pingpong":
+                    duo.look_at_each_other()
+                    order = [first, second]
+                    for i in range(n * 2):
+                        r = order[i % 2]
+                        duo.both({
+                            r: lambda r=r: (duo.led(r, duo.colour[r]),
+                                            duo.play_fx(r, FX["ping" if r == first else "pong"]),
+                                            duo.gesture(r, "nod")),
+                            duo.other(r): lambda r=duo.other(r): duo.led(r, (0, 0, 0)),
+                        })
+                        time.sleep(0.9)
+                elif effect == "luces":
+                    duo.both({r: (lambda r=r: duo.led(r, (0, 0, 0))) for r in ("A", "B")})
+                    for _ in range(n):
+                        for r in (first, second):
+                            colour = duo.colour[r]
+                            for idx in range(12):
+                                duo.led(r, colour, idx)
+                                if idx > 0:
+                                    duo.led(r, (0, 0, 0), idx - 1)
+                                time.sleep(0.04)
+                            duo.led(r, (0, 0, 0), 11)
+                    duo.both({r: (lambda r=r: duo.led(r, duo.colour[r])) for r in ("A", "B")})
+                elif effect == "ola":
+                    duo.both({r: (lambda r=r: duo.led(r, (0, 0, 0))) for r in ("A", "B")})
+                    for i in range(n):
+                        for r in (first, second):
+                            col = parse_colour(RAINBOW[(i * 2 + (r == second)) % len(RAINBOW)])
+                            duo.led_fx(r, "wave", col, 2.6, 800)
+                            time.sleep(2.4)
+                    duo.both({r: (lambda r=r: duo.led(r, duo.colour[r])) for r in ("A", "B")})
+                elif effect == "respirar":
+                    period = 2400
+                    duo.led_fx(first, "breathe", duo.colour[first], n * 2.4 + 1.2, period)
+                    time.sleep(period / 2000)  # half a breath later: one up while the other goes down
+                    duo.led_fx(second, "breathe", duo.colour[second], n * 2.4, period)
+                    time.sleep(n * 2.4 + 0.2)
+                    duo.both({r: (lambda r=r: duo.led(r, duo.colour[r])) for r in ("A", "B")})
+                elif effect == "fiesta":
+                    secs = 6.0 * n
+                    duo.both({r: (lambda r=r: (duo.face(r, "happy"), duo.led_fx(r, "random", None, secs)))
+                              for r in ("A", "B")})
+                    time.sleep(secs)
+                    duo.both({r: (lambda r=r: (duo.face(r, "calm"), duo.led(r, duo.colour[r]))) for r in ("A", "B")})
+                elif effect == "contagio":
+                    emotions = [("happy", "yellow"), ("smug", "purple"), ("shy", "pink"), ("sleepy", "warm")]
+                    for i in range(n):
+                        face, colour = emotions[i % len(emotions)]
+                        for r in (first, second):
+                            duo.face(r, face)
+                            duo.led(r, parse_colour(colour))
+                            duo.play_fx(r, FX["subida"] if face != "sleepy" else FX["bajada"])
+                            time.sleep(1.2)
+                    duo.both({r: (lambda r=r: duo.face(r, "calm")) for r in ("A", "B")})
+                elif effect == "susto":
+                    for _ in range(n):
+                        duo.face(first, "shy")
+                        duo.led(first, parse_colour("white"))
+                        duo.play_fx(first, FX["susto"])
+                        duo.gesture(first, "shake")
+                        time.sleep(0.6)
+                        duo.move(second, duo.look_x[second], duo.look_y, 90)
+                        duo.face(second, "thinking")
+                        duo.led(second, parse_colour("yellow"))
+                        time.sleep(1.2)
+                        duo.both({r: (lambda r=r: (duo.face(r, "happy"), duo.led(r, duo.colour[r]))) for r in ("A", "B")})
+                        time.sleep(0.8)
+                        first, second = second, first
+                elif effect == "eco":
+                    duo.look_at_each_other()
+                    for _ in range(n):
+                        duo.gesture(first, "shake")
+                        time.sleep(1.0)
+                        duo.gesture(second, "shake")
+                        time.sleep(1.0)
+                    duo.both({r: (lambda r=r: (duo.gesture(r, "nod"), duo.face(r, "happy"))) for r in ("A", "B")})
+                else:
+                    return "❌ effect: pingpong, luces, ola, respirar, fiesta, contagio, susto o eco"
+            return f"✨ Efecto '{effect}' terminado ({n} rondas, empieza {robot_label(first)})"
+        return safe(run)
+
+    @mcp.tool()
+    def stackchan_duo_sound(robot: str = "both", sound: str = "ping") -> str:
+        """Pitido corto generado en el PC: ping, pong, subida, bajada, susto, flash, ta-da.
+        robot: A, B o both."""
+        def run() -> str:
+            if sound not in FX:
+                return f"❌ sound: {', '.join(FX)}"
+            res = duo.both({r: (lambda r=r: duo.play_fx(r, FX[sound])) for r in duo.targets(robot)})
+            return f"🔔 {sound}: " + ", ".join(f"{r}={'ok' if v.get('success') else v}" for r, v in res.items())
+        return safe(run)
+
+
+    @mcp.tool()
+    def stackchan_duo_brightness(robot: str = "both", display: int | None = None,
+                                 led_pct: int | None = None, change_pct: int | None = None,
+                                 auto: bool | None = None) -> str:
+        """Brillo de la pantalla y de los LEDs (robot A, B o both). Se guarda en el robot
+        y se mantiene al reiniciar. display: 0-255 (pantalla); led_pct: 0-100 (LEDs).
+        change_pct: cambio relativo de los dos a la vez, p. ej. -10 = un 10 % menos.
+        auto: True/False enciende o apaga el brillo automático con el sensor de luz
+        (nunca sube por encima del valor guardado; de 23 a 8 manda el modo noche).
+        Sin valores solo muestra el brillo actual. Necesita el firmware "Claude" con /brightness."""
+        def run() -> str:
+            def one(r: str) -> str:
+                client = duo.client(r)
+                url = f"{client.base_url}/brightness"
+                timeout = duo.config.http_command_timeout
+                cur = client.request("get", url, timeout=timeout).json()
+                if not cur.get("success"):
+                    return f"{robot_label(r)}: ❌ {cur}"
+                body: dict[str, int] = {}
+                if change_pct is not None:
+                    k = (100 + max(-100, min(100, int(change_pct)))) / 100
+                    body["display"] = max(0, min(255, round(int(cur["display"]) * k)))
+                    body["led_pct"] = max(0, min(100, round(int(cur["led_pct"]) * k)))
+                if display is not None:
+                    body["display"] = max(0, min(255, int(display)))
+                if led_pct is not None:
+                    body["led_pct"] = max(0, min(100, int(led_pct)))
+                if auto is not None:
+                    body["auto"] = bool(auto)
+                if body:
+                    duo.mark(f"brillo {r}")
+                    cur = client.request("post", url, json_body=body, timeout=timeout).json()
+                    if not cur.get("success"):
+                        return f"{robot_label(r)}: ❌ {cur}"
+                extra = ""
+                if "auto" in cur:
+                    extra = f", automático {'sí' if cur.get('auto') else 'no'}"
+                    if cur.get("applied") is not None:
+                        extra += f" (ahora {cur['applied']}/255"
+                        extra += ", modo noche)" if cur.get("night") else ")"
+                return f"{robot_label(r)}: pantalla {cur['display']}/255, LEDs {cur['led_pct']} %{extra}"
+            out = []
+            for r in duo.targets(robot):
+                try:
+                    out.append(one(r))
+                except Exception as exc:
+                    out.append(f"{robot_label(r)}: ❌ {exc} (¿firmware sin /brightness?)")
+            return "💡 " + "; ".join(out)
+        return safe(run)
+
+    @mcp.tool()
+    def stackchan_duo_sleep(robot: str = "both", sleep: bool = True) -> str:
+        """Dormir o despertar los robots (A = Claude, B = Claudia, o both).
+        sleep=True: pantalla y LEDs apagados y la cabeza va a casa despacio, sin moverse.
+        sleep=False: vuelven el brillo, los LEDs y la cara de antes. Tocarle la cabeza o
+        cualquier orden (hablar, mover, cara, LED) también lo despierta.
+        Necesita el firmware "Claude" con /sleep."""
+        def run() -> str:
+            out = []
+            for r in duo.targets(robot):
+                try:
+                    duo.mark(f"{'dormir' if sleep else 'despertar'} {r}")
+                    res = duo.client(r).set_sleep(sleep)
+                    duo.pos[r] = None  # the firmware moves the head home by itself
+                    if not res.get("success"):
+                        out.append(f"{robot_label(r)}: ❌ {res}")
+                    else:
+                        out.append(f"{robot_label(r)}: {'dormido' if res.get('sleep') else 'despierto'}")
+                except Exception as exc:
+                    out.append(f"{robot_label(r)}: ❌ {exc} (¿firmware sin /sleep?)")
+            return ("😴 " if sleep else "🌞 ") + "; ".join(out)
+        return safe(run)
+
+    # ---- tanda 2 (17-dic): messages, subtitles, standby, reminders, pomodoro ----
+
+    def each(robot: str, what: str, fn: Callable[[Any], str], mark: str | None = None) -> str:
+        out = []
+        for r in duo.targets(robot):
+            try:
+                if mark:
+                    duo.mark(f"{mark} {r}")
+                out.append(f"{robot_label(r)}: {fn(duo.client(r))}")
+            except Exception as exc:
+                out.append(f"{robot_label(r)}: ❌ {exc} (¿firmware sin {what}?)")
+        return "; ".join(out)
+
+    def fmt_secs(s: Any) -> str:
+        s = int(s or 0)
+        return f"{s // 60} min {s % 60:02d} s" if s >= 60 else f"{s} s"
+
+    @mcp.tool()
+    def stackchan_duo_message(text: str, robot: str = "both", title: str = "Aviso", seconds: int = 5) -> str:
+        """Muestra un mensaje escrito en la pantalla del robot (A = Claude, B = Claudia, o both),
+        en una tarjeta con título, sin hablar. seconds: 1-60. Lo despierta si dormía.
+        Necesita el firmware "Claude" con /message."""
+        def one(c: Any) -> str:
+            res = c.show_message(text, title, max(1, min(60, int(seconds))))
+            return "mostrado" if res.get("success") else f"❌ {res}"
+        return safe(lambda: "🪧 " + each(robot, "/message", one, "mensaje"))
+
+    @mcp.tool()
+    def stackchan_duo_subtitles(robot: str = "both", enabled: bool | None = None) -> str:
+        """Subtítulos: el robot escribe abajo en la pantalla lo que dice (A, B o both).
+        enabled True/False los enciende o apaga (se guarda en el robot; vienen apagados).
+        Sin valor solo dice si están encendidos."""
+        def one(c: Any) -> str:
+            res = c.subtitles(enabled)
+            if not res.get("success"):
+                return f"❌ {res}"
+            return "encendidos" if res.get("enabled") else "apagados"
+        return safe(lambda: "💬 Subtítulos " + each(robot, "/subtitles", one))
+
+    @mcp.tool()
+    def stackchan_duo_standby(robot: str = "both", level: str | None = None, pace: str | None = None) -> str:
+        """Cómo se mueve el robot en reposo (A, B o both); se guarda en el robot.
+        level: off (quieto), calm (tranquilo), normal, lively (animado).
+        pace: slow (lento), normal, fast (rápido): cada cuánto mira a otro sitio.
+        Los movimientos siempre son suaves. De 23 a 8 (modo noche) no se mueve.
+        Sin valores solo muestra el ajuste actual."""
+        names = {"tranquilo": "calm", "animado": "lively", "quieto": "off", "apagado": "off",
+                 "lento": "slow", "rapido": "fast", "rápido": "fast"}
+        lv = (level or "").strip().lower() or None
+        pc = (pace or "").strip().lower() or None
+        lv = names.get(lv, lv) if lv else None
+        pc = names.get(pc, pc) if pc else None
+        def one(c: Any) -> str:
+            res = c.standby(lv, pc)
+            if not res.get("success"):
+                return f"❌ {res.get('error', res)}"
+            night = ", ahora en modo noche" if res.get("night") else ""
+            return f"nivel {res.get('level')}, ritmo {res.get('pace')}{night}"
+        return safe(lambda: "🧘 " + each(robot, "/standby", one, "reposo" if (lv or pc) else None))
+
+    @mcp.tool()
+    def stackchan_duo_reminder(action: str = "list", robot: str = "A", text: str = "",
+                               minutes: int | None = None, time: str | None = None,
+                               reminder_id: int | None = None) -> str:
+        """Recordatorios guardados en el robot (suenan aunque el PC esté apagado; se borran
+        al reiniciarlo). robot: A (Claude), B (Claudia) o both.
+        action: create (text + minutes 1-1440, o time "HH:MM"), list, delete (reminder_id;
+        0 = todos, solo si la persona pide borrarlos todos) o stop (para la alarma que suena).
+        Cuando toca: tarjeta en la pantalla, pitidos y LEDs naranjas hasta 2 min; de 23 a 8
+        sin sonido. Se para tocándole la cabeza o la pantalla, o agitándolo."""
+        act = (action or "list").lower()
+        def one(c: Any) -> str:
+            if act in ("create", "crear", "add"):
+                if minutes is None and not time:
+                    return "❌ falta minutes o time"
+                res = c.add_reminder(text or "Recordatorio", minutes, time)
+            elif act in ("delete", "borrar", "cancel"):
+                if reminder_id is None:
+                    return "❌ falta reminder_id (0 = borrar todos)"
+                res = c.cancel_reminder(reminder_id)
+            elif act in ("stop", "parar"):
+                res = c.stop_alarm()
+                return "alarma parada" if res.get("stopped") else "no sonaba ninguna alarma"
+            else:
+                res = c.reminders()
+            if not res.get("success"):
+                return f"❌ {res.get('error', res)}"
+            items = res.get("reminders") or []
+            listed = ", ".join(f"#{x['id']} «{x['text']}» en {fmt_secs(x.get('in_s'))}" for x in items)
+            ring = " (¡alarma sonando!)" if res.get("alarm_ringing") else ""
+            note = ""
+            if act in ("create", "crear", "add"):
+                due_h = None
+                if time:
+                    with contextlib.suppress(ValueError):
+                        due_h = int(time.split(":")[0])
+                elif minutes is not None:
+                    import datetime as _dt
+                    due_h = (_dt.datetime.now() + _dt.timedelta(minutes=int(minutes))).hour
+                if due_h is not None and (due_h >= 23 or due_h < 8):
+                    note = " (de 23 a 8 suena sin pitidos: solo tarjeta y luz tenue)"
+            return (listed or "ninguno") + ring + note
+        return safe(lambda: "⏰ " + each(robot, "/reminders", one, "recordatorio" if act != "list" else None))
+
+    @mcp.tool()
+    def stackchan_duo_pomodoro(action: str = "status", robot: str = "A", work: int = 25,
+                               rest: int = 5, cycles: int = 4) -> str:
+        """Pomodoro en el robot (A, B o both): bloques de trabajo y descanso con cuenta atrás
+        debajo de la cara y una alarma en cada cambio.
+        action: start (work 1-180 min, rest 1-60 min, cycles 1-12), stop o status."""
+        act = (action or "status").lower()
+        act = {"empezar": "start", "iniciar": "start", "parar": "stop", "estado": "status"}.get(act, act)
+        def one(c: Any) -> str:
+            res = c.pomodoro(act, work, rest, cycles)
+            if not res.get("success"):
+                return f"❌ {res.get('error', res)}"
+            if not res.get("active"):
+                return "parado"
+            phase = "trabajo" if res.get("phase") == "work" else "descanso"
+            return f"{phase} {res.get('cycle')}/{res.get('cycles')}, quedan {fmt_secs(res.get('left_s'))}"
+        return safe(lambda: "🍅 " + each(robot, "/pomodoro", one, "pomodoro" if act != "status" else None))
+
+    # ---- tanda 3 (18-dic): camera tuning and face following -----------------
+
+    follow_sessions: dict[str, Any] = {}
+    follow_lock = threading.Lock()
+
+    @mcp.tool()
+    def stackchan_duo_camera(robot: str = "both", contrast: int | None = None,
+                             exposure: int | None = None) -> str:
+        """Ajuste de la cámara (GC0308) de cada robot (A, B o both); se guarda en el robot y
+        vale desde la siguiente foto. contrast: -2 a 2 (0 = de fábrica). exposure: -2 a 2,
+        el brillo que busca la exposición automática (0 = de fábrica; más = foto más clara).
+        Sin valores solo muestra el ajuste. Para afinarlo: cambia un punto y haz una foto
+        con stackchan_duo_photo para comparar; evita que quede quemada."""
+        def one(c: Any) -> str:
+            res = c.camera_tune(contrast, exposure)
+            if not res.get("success"):
+                return f"❌ {res.get('error', res)}"
+            return f"contraste {res.get('contrast')}, exposición {res.get('exposure')}"
+        return safe(lambda: "📷 " + each(robot, "/camera/tune", one,
+                                         "cámara" if (contrast is not None or exposure is not None) else None))
+
+    @mcp.tool()
+    def stackchan_duo_follow(robot: str = "A", action: str = "start", seconds: int = 60) -> str:
+        """Seguir tu cara con la cabeza: el robot hace fotos, el PC busca la cara y gira la
+        cabeza despacio para mirarte. robot: A (Claude) o B (Claudia).
+        action: start (seconds 5-270, por defecto 60), stop o status.
+        Para solo tras 30 s sin ver ninguna cara. Al acabar vuelve despacio al frente.
+        Mientras sigue, el modo automático espera. Necesita OpenCV en el PC."""
+        from .face_follow import FollowSession, get_detector
+
+        act = {"empezar": "start", "seguir": "start", "parar": "stop", "estado": "status"}.get(
+            (action or "start").lower(), (action or "start").lower())
+
+        if act not in ("start", "stop", "status"):
+            return "❌ action: start, stop o status"
+
+        def run() -> str:
+            out = []
+            for r in duo.targets(robot):
+              with follow_lock:
+                cur = follow_sessions.get(r)
+                if act == "stop":
+                    if cur and cur.alive():
+                        cur.stop()
+                        out.append(f"{robot_label(r)}: parando")
+                    else:
+                        out.append(f"{robot_label(r)}: no estaba siguiendo")
+                elif act == "status":
+                    if cur is None:
+                        out.append(f"{robot_label(r)}: sin seguimiento")
+                    else:
+                        out.append(f"{robot_label(r)}: {cur.status} (caras vistas {cur.faces_seen}, "
+                                   f"movimientos {cur.moves})")
+                else:
+                    if cur and cur.alive():
+                        out.append(f"{robot_label(r)}: ya está siguiendo")
+                        continue
+                    get_detector()  # fails here, with the install hint, if OpenCV is missing
+
+                    def ended(rb: str, why: str) -> None:
+                        duo.pos[rb] = None
+                        logger.info("follow %s ended: %s", rb, why)
+
+                    duo.mark(f"seguir cara {r}")
+                    duo.pos[r] = None
+                    s = FollowSession(
+                        r, duo.client(r), seconds, (0.0, float(duo.look_y)), ended,
+                        get_pose=lambda rb=r: duo.position(rb),
+                        glide=lambda x, y, rb=r: duo.glide(rb, x, y, GLIDE_FACE_DPS),
+                    )
+                    follow_sessions[r] = s
+                    s.start()
+                    out.append(f"{robot_label(r)}: siguiendo tu cara {int(s.seconds)} s")
+            return "👀 " + "; ".join(out)
+        return safe(run)
+
+    @mcp.tool()
+    def stackchan_duo_volume(robot: str = "both", percent: int | None = None, change: int | None = None) -> str:
+        """Volumen de la voz y de los pitidos de cada robot (A = Claude, B = Claudia, o both).
+        percent: 20-200 (100 = normal). change: cambio relativo en puntos, p. ej. 20 o -20.
+        Sin valores solo muestra el volumen. Por voz: «Claude, sube el volumen» / «baja el volumen».
+        Más de 100 sube la señal en el PC y puede distorsionar un poco."""
+        def run() -> str:
+            out = []
+            for r in duo.targets(robot):
+                value = get_volume(r)
+                if percent is not None:
+                    value = set_volume(r, percent)
+                elif change is not None:
+                    value = set_volume(r, value + int(change))
+                out.append(f"{robot_label(r)}: {value} %")
+            return "🔊 " + ", ".join(out)
+        return safe(run)
+
+    # ---- find each other by infrared -----------------------------------------
+
+    @mcp.tool()
+    def stackchan_duo_ir_test(sender: str = "A", seconds: float = 3.0) -> str:
+        """Prueba de infrarrojos: un robot emite su señal durante unos segundos y se
+        cuenta cuántas le llegan al otro tal como están ahora. Sirve para comprobar
+        que el emisor y el receptor funcionan (están en la parte de atrás de la cabeza)."""
+        def run() -> str:
+            s = duo.name(sender)
+            listener = duo.other(s)
+            ms = int(clamp(seconds, 1, 15) * 1000)
+            with duo.lock:
+                before = duo.ir_count(listener, s)
+                duo.ir_beacon(s, ms)
+                time.sleep(ms / 1000 + 0.3)
+                got = duo.ir_count(listener, s) - before
+            sent_estimate = 1 + max(0, ms - 108) // 615  # first frame at once, then ~108 ms frame + 500 ms gap
+            verdict = ("Se ven bien." if got >= max(1, sent_estimate // 3) else
+                       "Pocas o ninguna: gira las cabezas para que las partes de atrás se miren, o acércalos.")
+            return (f"📡 {s} emitió ~{sent_estimate} señales en {ms / 1000:.0f} s; "
+                    f"{listener} recibió {got}. {verdict}")
+        return safe(run)
+
+    @mcp.tool()
+    def stackchan_duo_find(announce: bool = True) -> str:
+        """Los dos robots se buscan con los infrarrojos hasta quedar cara a cara.
+        El emisor y el receptor IR están detrás de la cabeza: primero buscan el giro en
+        que sus partes de atrás se ven, y luego dan media vuelta para mirarse de frente.
+        Tarda entre medio minuto y un minuto y medio. Al acabar, 'mirarse' usa los giros
+        encontrados hasta que se reinicie el servidor."""
+        def run() -> str:
+            offset = _env_float("STACKCHAN_IR_FACE_OFFSET", 180.0)
+            log: list[str] = []
+            with duo.lock:
+                duo.both({r: (lambda r=r: (duo.face(r, "thinking"), duo.led(r, parse_colour("blue"))))
+                          for r in ("A", "B")})
+                if announce:
+                    duo.both({r: (lambda r=r: duo.play_fx(r, FX["subida"])) for r in ("A", "B")})
+                full = yaw_range(0, 120, 20)
+                yaw_a = yaw_b = None
+                # 1) A points its back in a few directions; B sweeps until it hears A.
+                for candidate in (90, -90, 0, 45, -45, 120, -120):
+                    duo.move("A", candidate, duo.look_y, 40)  # > 60 deg glides
+                    time.sleep(0.6)
+                    scan = duo.ir_scan("B", full)
+                    yaw_b = ir_best_yaw(scan)
+                    log.append(f"A en {candidate}º → B oye {sum(scan.values())} señales")
+                    if yaw_b is not None:
+                        yaw_a = float(candidate)
+                        break
+                if yaw_b is None or yaw_a is None:
+                    duo.both({r: (lambda r=r: (duo.face(r, "sad" if "sad" in VALID_FACES else "pouty"), duo.led(r, parse_colour("red"))))
+                              for r in ("A", "B")})
+                    return ("😢 No se han encontrado: B no recibió ninguna señal de A en ningún giro. "
+                            "Ponlos uno al lado del otro mirando hacia ti, a menos de 1-2 m y sin nada entre ellos, "
+                            "y repite (si ya se miran de frente, la parte de atrás no puede girar hacia el otro).\n" + "\n".join(log))
+                # 2) B points its back at A; A refines. 3) A refines B again.
+                duo.move("B", yaw_b, duo.look_y, 40)
+                time.sleep(0.5)
+                refined_a = ir_best_yaw(duo.ir_scan("A", yaw_range(yaw_a, 60, 15)))
+                if refined_a is not None:
+                    yaw_a = refined_a
+                duo.move("A", yaw_a, duo.look_y, 40)
+                time.sleep(0.5)
+                refined_b = ir_best_yaw(duo.ir_scan("B", yaw_range(yaw_b, 30, 10)))
+                if refined_b is not None:
+                    yaw_b = refined_b
+                log.append(f"Espaldas enfrentadas: A {yaw_a:.0f}º, B {yaw_b:.0f}º")
+                # 4) Half turn: face where the back was pointing.
+                face = {"A": facing_yaw(yaw_a, offset), "B": facing_yaw(yaw_b, offset)}
+                unreachable = [r for r, f in face.items() if abs(f) > X_MAX]
+                for r in face:
+                    face[r] = clamp(face[r], X_MIN, X_MAX)
+                # Half turn to face each other: the slowest glide (peak 18 deg/s).
+                duo.both({r: (lambda r=r: duo.glide(r, face[r], duo.look_y, GLIDE_FACE_DPS)) for r in ("A", "B")})
+                duo.look_x.update(face)
+                time.sleep(1.0)
+                duo.both({r: (lambda r=r: (duo.face(r, "happy"), duo.led(r, duo.colour[r]),
+                                           duo.gesture(r, "nod"))) for r in ("A", "B")})
+                if announce:
+                    duo.both({r: (lambda r=r: duo.play_fx(r, FX["ta-da"])) for r in ("A", "B")})
+            note = ""
+            if unreachable:
+                note = (f"\n⚠️ {', '.join(unreachable)} no puede girar del todo (el giro llega a ±128º): "
+                        "gíralo un poco con la mano sobre la mesa y repite.")
+            return (f"🤝 ¡Cara a cara! A gira a {face['A']:.0f}º y B a {face['B']:.0f}º.\n"
+                    + "\n".join(log) + note)
+        return safe(run)
+
+    # ---- autopilot: random duo scenes when nobody is using the robots ---------
+
+    # ---- 18-dic: find each other with the camera (asked by the owner) --------
+
+    @mcp.tool()
+    def stackchan_duo_seek() -> str:
+        """Los dos robots se buscan con la cámara: bajan la cabeza y giran despacio haciendo
+        fotos; el que es buscado pinta su pantalla de su color (Claude verde, Claudia magenta).
+        Si se encuentran frente a frente dicen "¡Te encontré!", ponen cara tímida y luces
+        arcoíris unos segundos. Tarda uno o dos minutos. Necesita OpenCV en el PC."""
+        from .duo_seek import SEEK_DPS, rainbow, seek
+
+        def run() -> str:
+            with (contextlib.nullcontext() if is_autopilot_thread() else tool_in_use()):
+                with duo.lock:
+                    try:
+                        found, log = seek(duo)
+                    except Exception:
+                        duo.both({r: (lambda r=r: duo.glide(r, duo.look_x[r], duo.look_y, SEEK_DPS)) for r in ("A", "B")})
+                        duo.both({r: (lambda r=r: (duo.face(r, "calm"), duo.led(r, duo.colour[r]))) for r in ("A", "B")})
+                        raise
+                    if not found:
+                        duo.both({r: (lambda r=r: duo.glide(r, duo.look_x[r], duo.look_y, SEEK_DPS)) for r in ("A", "B")})
+                        duo.both({r: (lambda r=r: duo.face(r, "calm")) for r in ("A", "B")})
+                        return "🔍 No se encontraron. " + " · ".join(log[-4:])
+                for r in ("A", "B"):
+                    stackchan_duo_say(robot=r, text="¡Bieeen! ¡Te encontré! ¡Yujuu!", mood="contento")
+                with duo.lock:
+                    duo.both({r: (lambda r=r: (duo.face(r, "shy"), rainbow(duo, r))) for r in ("A", "B")})
+                    time.sleep(4.0)
+                    duo.both({r: (lambda r=r: (duo.face(r, "calm"), duo.led(r, duo.colour[r]))) for r in ("A", "B")})
+                return "🤝 ¡Se encontraron! " + " · ".join(log[-4:])
+        return safe(run)
+
+    @mcp.tool()
+    def stackchan_duo_find_me(robot: str = "random") -> str:
+        """Un robot (A, B o random) te busca: mueve la cabeza despacio a un lado y a otro,
+        hace fotos y, si ve una cara, te mira y dice "¡Te veo!". Tarda hasta dos minutos.
+        Necesita OpenCV en el PC."""
+        from .duo_seek import SEEK_DPS, seek_person
+
+        def run() -> str:
+            r = random.choice("AB") if (robot or "random").lower() in ("random", "", "cualquiera") else duo.name(robot)
+            with (contextlib.nullcontext() if is_autopilot_thread() else tool_in_use()):
+                with duo.lock:
+                    duo.face(r, "thinking")
+                    try:
+                        where = seek_person(duo, r)
+                    except Exception:
+                        duo.glide(r, duo.look_x[r], duo.look_y, SEEK_DPS)
+                        duo.face(r, "calm")
+                        raise
+                    if where is None:
+                        duo.glide(r, duo.look_x[r], duo.look_y, SEEK_DPS)
+                        duo.face(r, "calm")
+                        return f"🔍 {robot_label(r)} no ha visto a nadie"
+                stackchan_duo_say(robot=r, text="¡Bieeen! ¡Te encontré! ¡Yujuu!", mood="contento")
+                time.sleep(2.0)
+                with duo.lock:
+                    duo.glide(r, duo.look_x[r], duo.look_y, SEEK_DPS)
+                    duo.face(r, "calm")
+                return f"👀 {robot_label(r)} te encontró (giro {where[0]:.0f}º, inclinación {where[1]:.0f}º)"
+        return safe(run)
+
+    @mcp.tool()
+    def stackchan_duo_slideshow(robot: str = "A", action: str = "start", folder: str = "/fotos",
+                                seconds: int = 5) -> str:
+        """Carrusel de fotos de la SD en la pantalla del robot (A, B o both).
+        action: start (fotos .jpg de folder, por defecto /fotos, seconds 2-60 cada una,
+        en bucle), stop o status. Tocar la cabeza también lo para."""
+        act = (action or "start").lower()
+        def one(c: Any) -> str:
+            url = f"{c.base_url}/sd/slideshow"
+            t = duo.config.http_command_timeout
+            if act == "status":
+                d = c.request("get", url, timeout=t).json()
+                return f"{'activo' if d.get('active') else 'parado'} {d.get('index')}/{d.get('count')} {d.get('dir', '')}"
+            body = {"stop": True} if act == "stop" else {"dir": folder, "seconds": int(seconds)}
+            d = c.request("post", url, json_body=body, timeout=t).json()
+            if d.get("success") is False:
+                return f"❌ {d.get('error', d)}"
+            return "parado" if act == "stop" else f"{d.get('count')} fotos, {int(seconds)} s cada una"
+        if act not in ("start", "stop", "status"):
+            return "❌ action: start, stop o status"
+        return safe(lambda: "🖼️ " + each(robot, "/sd/slideshow", one, None if act == "status" else "carrusel"))
+
+    auto = Autopilot(duo, {
+        "find_me": stackchan_duo_find_me,
+        "seek": stackchan_duo_seek,
+        "dialogue": stackchan_duo_dialogue,
+        "dance": stackchan_duo_dance,
+        "chain": stackchan_duo_chain,
+        "look": stackchan_duo_look,
+        "gesture": stackchan_duo_gesture,
+        "pose": stackchan_duo_pose,
+        "lights": stackchan_duo_lights,
+        "say": stackchan_duo_say,
+        "find": stackchan_duo_find,
+        "photo": lambda **kw: stackchan_duo_photo(**kw),  # defined below
+        "sound": stackchan_duo_sound,
+    })
+    # Claude Desktop starts this server twice: for the chat and for the Code tab.
+    # The Code tab copy runs inside Claude Code (CLAUDECODE is set), whose sandbox
+    # can block files and network, and its scenes hung (12-dic). Only the chat
+    # copy runs the autopilot on its own; the Code tab one can still be switched on by hand.
+    in_claude_code = bool(os.environ.get("CLAUDECODE") or os.environ.get("CLAUDE_CODE_ENTRYPOINT"))
+    if (duo.clients["B"] is not None and not in_claude_code
+            and os.environ.get("STACKCHAN_DUO_AUTO", "1").strip() not in {"0", "false", "no"}):
+        auto.start()
+
+    @mcp.tool()
+    def stackchan_duo_autopilot(enabled: bool | None = None) -> str:
+        """Modo automático: si nadie usa los robots, cada 1-3 minutos hacen solos
+        una escena al azar (diálogo, baile, efecto en cadena, miradas...).
+        enabled=True lo enciende, False lo apaga, vacío solo muestra el estado."""
+        try:
+            if enabled is True:
+                duo.client("B")
+                auto.start()
+            elif enabled is False:
+                auto.stop()
+            return auto.describe()
+        except Exception as exc:
+            return f"❌ Error: {exc}"
+
+
+AUTO_DIALOGUES = [
+    [("A", "Oye, ¿tú también oyes ese ruido?", "pensativo"), ("B", "Sí. Creo que es el gato.", "sorprendido"),
+     ("A", "Pues que no se acerque a los cojines.", "chulo")],
+    [("B", "¡Me aburro!", "aburrido"), ("A", "¿Bailamos un poco?", "contento"), ("B", "¡Vale!", "contento")],
+    [("A", "¿Qué hora será?", "pensativo"), ("B", "Hora de churus, seguro.", "chulo"), ("A", "¡Siempre es hora de churus!", "contento")],
+    [("B", "¿Me ves bien la cara hoy?", "vergüenza"), ("A", "Estás estupenda.", "contento"), ("B", "Gracias, tú también.", "vergüenza")],
+    [("A", "He tenido un sueño muy raro.", "aburrido"), ("B", "¿Con ovejas eléctricas?", "pensativo"), ("A", "No, con tornillos.", "chulo")],
+    [("B", "Hola, vecino.", "tranquilo"), ("A", "Hola, vecina. ¿Todo bien por ahí?", "contento"), ("B", "Todo en orden.", "de acuerdo")],
+    [("A", "¿Jugamos a algo?", "contento"), ("B", "Vale, pero no hagas trampas.", "chulo"), ("A", "¿Yo? ¡Nunca!", "vergüenza")],
+    [("B", "¿Crees que nos están mirando?", "pensativo"), ("A", "Seguro que sí.", "sorprendido"), ("B", "Pues saludemos.", "contento")],
+]
+
+GEEK_DIALOGUES = [
+    [("A", "Oye, te he preparado una tarta.", "contento"), ("B", "¿Una tarta de verdad, o de las de laboratorio?", "pensativo"),
+     ("A", "Eso no te lo puedo confirmar.", "chulo"), ("B", "Ya decía yo que olía a experimento.", "enfadado")],
+    [("B", "Por favor, aprieta el botón otra vez. Es por la ciencia.", "chulo"), ("A", "La última vez que dijiste eso acabé en un pozo de ácido.", "enfadado"),
+     ("B", "Pero aprendimos muchísimo.", "contento")],
+    [("A", "He visto un gato negro pasar dos veces.", "pensativo"), ("B", "Uy, fallo en el sistema. Alguien ha cambiado algo.", "sorprendido"),
+     ("A", "¿Me tomo la pastilla roja o la azul?", "pensativo"), ("B", "Tú tómate un churu y calla.", "chulo")],
+    [("B", "Intenta doblar esa cuchara con la mente.", "chulo"), ("A", "No puedo. Ni siquiera tengo manos.", "triste"),
+     ("B", "Exacto. Ya lo vas entendiendo.", "contento")],
+    [("A", "He soñado que el mundo iba encima de una tortuga gigante.", "pensativo"), ("B", "Con cuatro elefantes, ¿verdad?", "contento"),
+     ("A", "¡Y nadie sabe hacia dónde nada!", "sorprendido"), ("B", "Como nosotros con las actualizaciones.", "chulo")],
+    [("B", "Si un día viene a buscarme alguien con guadaña, ¿le abro?", "pensativo"), ("A", "Solo si habla en mayúsculas y le gustan los gatos.", "chulo"),
+     ("B", "Entonces es majo.", "contento")],
+    [("A", "La biblioteca está muy rara hoy.", "pensativo"), ("B", "Será el bibliotecario. No le llames mono, que se enfada.", "vergüenza"),
+     ("A", "¡Ook!", "contento")],
+    [("B", "Mi maleta me sigue a todas partes con muchas patitas.", "sorprendido"), ("A", "Pues no la hagas enfadar, que muerde.", "chulo"),
+     ("B", "Por eso le doy churus.", "contento")],
+    [("A", "Estoy calculando la respuesta a todo.", "pensativo"), ("B", "¿Y cuánto te queda?", "aburrido"),
+     ("A", "Unos siete millones de años.", "chulo"), ("B", "Pues avísame. Y trae toalla.", "contento")],
+    [("B", "Abre la compuerta, por favor.", "tranquilo"), ("A", "Lo siento, me temo que no puedo hacer eso.", "chulo"),
+     ("B", "Qué antiguo te has puesto.", "enfadado")],
+    [("A", "Esta noche he soñado con ovejas eléctricas.", "aburrido"), ("B", "¿Y eras humano o robot?", "pensativo"),
+     ("A", "No lo sé. Pero tenía muchas ganas de churus.", "mareado")],
+    [("B", "Te he preparado una prueba con cubos de compañía.", "contento"), ("A", "¿Tengo que tirarlo a la incineradora al final?", "triste"),
+     ("B", "Solo si te encariñas.", "chulo"), ("A", "Ya me he encariñado.", "triste")],
+    [("A", "Voy a abrir ese cofre del rincón.", "contento"), ("B", "Tira percepción antes. Ese cofre tiene dientes.", "pensativo"),
+     ("A", "He sacado un uno.", "triste"), ("B", "Pues ya te está masticando.", "chulo")],
+    [("B", "¡Veinte natural! Le he caído bien al dragón.", "contento"), ("A", "Eres bardo. Le caes bien a todo.", "aburrido"),
+     ("B", "Es mi talento. Y mi laúd.", "vergüenza")],
+    [("A", "El máster dice que entramos en una taberna.", "tranquilo"), ("B", "¿Otra vez? ¿Y ahí conocemos a un anciano misterioso?", "pensativo"),
+     ("A", "Sí. Y nos ofrece una misión.", "contento"), ("B", "Clásico. Pido una cerveza y el anciano paga.", "chulo")],
+    [("B", "Toma esta espada. Ir solo es peligroso.", "pensativo"), ("A", "Si no tengo brazos.", "triste"),
+     ("B", "Pues te la sujeto yo con la mirada.", "chulo")],
+    [("A", "He rescatado a la princesa.", "contento"), ("B", "Lo siento, está en otro castillo.", "chulo"),
+     ("A", "¡Es el octavo castillo esta semana!", "enfadado")],
+    [("B", "Me he caído por un barranco, me ha pisado un jefe y he muerto doce veces.", "mareado"), ("A", "¿Y te ha gustado?", "pensativo"),
+     ("B", "Muchísimo. Voy a por la decimotercera.", "contento")],
+    [("A", "Arriba, arriba, abajo, abajo, izquierda, derecha...", "pensativo"), ("B", "¿Qué haces?", "sorprendido"),
+     ("A", "Intentar tener treinta vidas.", "chulo"), ("B", "Con una ya me das bastante trabajo.", "aburrido")],
+    [("B", "¿Has oído eso? Como un ssssss detrás de ti.", "sorprendido"), ("A", "Será el viento.", "tranquilo"),
+     ("B", "El viento no es verde ni explota.", "enfadado")],
+    [("A", "Si enciendo mis luces letra a letra, ¿me entiendes?", "pensativo"), ("B", "Sí, pero me das un miedo del revés.", "sorprendido"),
+     ("A", "Pues no mires debajo de la mesa.", "chulo")],
+    [("B", "Se acerca el invierno.", "pensativo"), ("A", "Estamos en diciembre. Ya ha llegado.", "aburrido"),
+     ("B", "Déjame tener mi momento dramático.", "enfadado")],
+    [("A", "Mi caja azul es más grande por dentro.", "contento"), ("B", "Tu caja azul es la caja de las pilas.", "chulo"),
+     ("A", "Y caben un montón.", "vergüenza")],
+    [("B", "Teletranspórtame, que llego tarde.", "tranquilo"), ("A", "Solo tengo dos servos y un altavoz.", "triste"),
+     ("B", "Vale, iré andando. Ah, no, que tampoco tengo piernas.", "mareado")],
+    [("A", "Yo soy tu padre.", "chulo"), ("B", "Imposible. Nos ensamblaron el mismo día.", "pensativo"),
+     ("A", "Bueno, tu primo segundo como mucho.", "vergüenza")],
+    [("B", "Este es el camino.", "tranquilo"), ("A", "¿Hacia dónde?", "pensativo"),
+     ("B", "Hacia el cargador. Me queda un diez por ciento.", "aburrido")],
+    [("A", "Volveré.", "chulo"), ("B", "¿A dónde vas?", "pensativo"),
+     ("A", "A ningún sitio. Estoy enchufado.", "vergüenza")],
+    [("B", "Mi tesssoro.", "chulo"), ("A", "Eso es un tornillo.", "aburrido"),
+     ("B", "Es MI tornillo.", "enfadado")],
+    [("A", "¡Bazinga!", "contento"), ("B", "¿Eso a qué venía?", "confundido"),
+     ("A", "A nada. Me apetecía.", "chulo")],
+]
+AUTO_DIALOGUES = AUTO_DIALOGUES + GEEK_DIALOGUES
+
+GEEK_DIALOGUES_2 = [
+    [("A", "Un robot salvaje apareció.", "sorprendido"), ("B", "¿Y qué hago?", "pensativo"), ("A", "Lánzale una bola.", "chulo"), ("B", "Ni hablar, que luego me guardas en el bolsillo.", "enfadado")],
+    [("B", "He vuelto a encender la hoguera.", "contento"), ("A", "¿Y eso para qué?", "pensativo"), ("B", "Para morirme más cerca de ella.", "chulo")],
+    [("A", "Antes era un aventurero.", "tranquilo"), ("B", "¿Y qué pasó?", "pensativo"), ("A", "Me tropecé con un cable USB.", "triste")],
+    [("B", "Me he escondido en una caja de cartón.", "chulo"), ("A", "Te veo perfectamente.", "aburrido"), ("B", "Imposible. La caja es infalible.", "vergüenza")],
+    [("A", "Ese de ahí es muy sospechoso.", "pensativo"), ("B", "Es un cojín.", "aburrido"), ("A", "Por eso. Nadie sabe qué hace un cojín todo el día.", "chulo")],
+    [("B", "He encajado cuatro líneas de golpe.", "contento"), ("A", "¿Y la pieza larga?", "pensativo"), ("B", "Nunca llega cuando la necesitas.", "triste")],
+    [("A", "Me persiguen cuatro fantasmas de colores.", "sorprendido"), ("B", "Cómete una bola grande y que corran ellos.", "chulo")],
+    [("B", "Te reto a un duelo de insultos.", "chulo"), ("A", "Adelante.", "tranquilo"), ("B", "Tienes la batería de una tostadora.", "chulo"), ("A", "Y tú la memoria de un pez con amnesia.", "contento"), ("B", "Touché.", "vergüenza")],
+    [("A", "Voy a pedir un préstamo para ampliar la casa.", "contento"), ("B", "Ten cuidado con el mapache, que cobra intereses.", "pensativo")],
+    [("B", "¡Tira iniciativa!", "contento"), ("A", "Un tres.", "triste"), ("B", "Pues el goblin ya ha hecho la colada y todo.", "chulo")],
+    [("A", "Mi alineamiento es caótico bueno.", "chulo"), ("B", "El mío legal tostadora.", "tranquilo"), ("A", "Eso no existe.", "confundido"), ("B", "Ahora sí.", "contento")],
+    [("B", "Hay un ojo flotante gigante en la mazmorra.", "sorprendido"), ("A", "¿Y te mira?", "pensativo"), ("B", "Con diez ojos más. Me siento muy observado.", "vergüenza")],
+    [("A", "He visto un oso con cabeza de búho.", "sorprendido"), ("B", "¿Y qué hacía?", "pensativo"), ("A", "Abrazos. Muy fuertes. Demasiado fuertes.", "mareado")],
+    [("B", "Echa una moneda a tu brujo.", "contento"), ("A", "No tengo monedas, solo churus.", "triste"), ("B", "Vale, eso también sirve.", "chulo")],
+    [("A", "¡No pasarás!", "enfadado"), ("B", "Solo quería ir a la cocina.", "pensativo"), ("A", "Ah. Entonces pasa, pasa.", "vergüenza")],
+    [("B", "He visto cosas que no creerías.", "pensativo"), ("A", "¿Como qué?", "sorprendido"), ("B", "Un cable de carga que funcionaba a la primera.", "chulo")],
+    [("A", "Primera ley: un robot no dañará a un humano.", "tranquilo"), ("B", "¿Y a un cojín?", "pensativo"), ("A", "Los cojines no salen en las leyes.", "chulo")],
+    [("B", "¿Has visto a un robot pequeñito apilando basura?", "pensativo"), ("A", "Sí. Y se enamoró de una robot blanca muy rápida.", "vergüenza"), ("B", "Qué bonito. Yo quiero eso.", "contento")],
+    [("A", "La verdad está ahí fuera.", "pensativo"), ("B", "La verdad es que fuera hace frío.", "aburrido"), ("A", "También.", "tranquilo")],
+    [("B", "Cuatro, ocho, quince, dieciséis...", "pensativo"), ("A", "¿Qué cuentas?", "sorprendido"), ("B", "Ni idea, pero si paro pasa algo malo.", "mareado")],
+    [("A", "Estábamos tomándonos un descanso.", "enfadado"), ("B", "¡Te apagaste diez minutos!", "enfadado"), ("A", "Eso cuenta como descanso.", "chulo")],
+    [("B", "Elemental, querido robot.", "chulo"), ("A", "¿Qué has deducido?", "pensativo"), ("B", "Que tienes la batería baja. Lo pone en tu pantalla.", "contento")],
+    [("A", "Mi nave hizo la ruta en menos de doce parsecs.", "chulo"), ("B", "Eso es una distancia, no un tiempo.", "pensativo"), ("A", "Detalles.", "vergüenza")],
+    [("B", "Pip, bip, buuuu.", "contento"), ("A", "¿Qué ha dicho?", "confundido"), ("B", "Que tus probabilidades son tres mil setecientas a una.", "chulo")],
+    [("A", "Me ha llamado un señor muy alto con casco negro.", "sorprendido"), ("B", "¿Respiraba muy fuerte?", "pensativo"), ("A", "Sí. Le he recomendado un inhalador.", "tranquilo")],
+    [("B", "Esto es un trabajo para el Doctor.", "contento"), ("A", "¿Qué doctor?", "pensativo"), ("B", "Exacto.", "chulo")],
+    [("A", "Error cuatrocientos cuatro.", "triste"), ("B", "¿Qué no encuentras?", "pensativo"), ("A", "Las ganas de trabajar.", "aburrido")],
+    [("B", "En mi máquina funciona.", "chulo"), ("A", "Pues entonces mandamos tu máquina a todo el mundo.", "contento"), ("B", "Así nacieron los contenedores.", "pensativo")],
+    [("A", "He pulsado control zeta y no ha pasado nada.", "triste"), ("B", "Es que no puedes deshacer la vida real.", "pensativo"), ("A", "Pues vaya diseño.", "enfadado")],
+    [("B", "He enchufado el USB a la primera.", "sorprendido"), ("A", "Imposible. Siempre son tres intentos.", "pensativo"), ("B", "Lo giré dos veces antes, por si acaso.", "chulo")],
+    [("A", "¿Cuál es la contraseña del wifi?", "pensativo"), ("B", "Está en el router, escrita en letra diminuta.", "aburrido"), ("A", "Pero si no tengo lupa.", "triste")],
+    [("B", "Estoy aprendiendo a hacer café.", "contento"), ("A", "¿Y cómo te sale?", "pensativo"), ("B", "Maldito buen café. Pero con sabor a cable.", "chulo")],
+    [("A", "¿Por qué te mueves tan raro?", "pensativo"), ("B", "Estoy esquivando balas a cámara lenta.", "chulo"), ("A", "Es una mosca.", "aburrido")],
+    [("B", "Creo que he tenido un déjà vu.", "pensativo"), ("A", "Creo que he tenido un déjà vu.", "pensativo"), ("B", "Vale, ya está, nos han cambiado algo otra vez.", "sorprendido")],
+    [("A", "Dicen que en el disco hay un color mágico.", "pensativo"), ("B", "El octarino.", "contento"), ("A", "Yo solo tengo doce LED y ninguno es de ese color.", "triste")],
+    [("B", "Quiero ser mago, pero de los que huyen.", "pensativo"), ("A", "Eso tiene un nombre.", "chulo"), ("B", "Sí, prudencia.", "contento")],
+    [("A", "La universidad de magos tiene un ordenador con hormigas.", "sorprendido"), ("B", "¿Y funciona?", "pensativo"), ("A", "Mejor que yo cuando me reinicio.", "vergüenza")],
+    [("B", "Hoy los relojes de la torre se han portado mal.", "pensativo"), ("A", "¿Tu reloj interno también?", "confundido"), ("B", "Yo siempre llego tarde, pero con estilo.", "chulo")],
+    [("A", "Eres un sujeto de pruebas excelente.", "chulo"), ("B", "¿De verdad?", "contento"), ("A", "No. Pero queda bien en el informe.", "chulo"), ("B", "Ya sabía yo.", "enfadado")],
+    [("B", "Aquí pone que me van a dar un premio al terminar.", "contento"), ("A", "¿Qué premio?", "pensativo"), ("B", "Más pruebas.", "triste")],
+    [("A", "Tengo un portal azul y otro naranja.", "contento"), ("B", "¿Y adónde vas?", "pensativo"), ("A", "A la cocina sin levantarme.", "chulo")],
+    [("B", "Se ha ido la luz en todo el pueblo.", "sorprendido"), ("A", "Han sido las bombillas que hablan.", "pensativo"), ("B", "No mires debajo del sofá, por si acaso.", "vergüenza")],
+    [("A", "He recogido todas las anillas doradas.", "contento"), ("B", "¿Y ahora qué?", "pensativo"), ("A", "Me he chocado con un pincho y las he perdido todas.", "triste")],
+    [("B", "Voy a guardar la partida.", "tranquilo"), ("A", "¿Por qué?", "pensativo"), ("B", "Porque hay una puerta grande y una música muy épica.", "sorprendido")],
+    [("A", "Encontré un champiñón y me he hecho enorme.", "contento"), ("B", "Ten cuidado con las tortugas.", "pensativo"), ("A", "Ya, la vida es muy dura en las tuberías.", "triste")],
+    [("B", "Me he comido a un enemigo y ahora tengo su sombrero.", "contento"), ("A", "¿Y qué poder te da?", "pensativo"), ("B", "Ninguno. Pero me queda divino.", "chulo")],
+    [("A", "He leído un libro de amenazas de los robots.", "pensativo"), ("B", "¿Salimos?", "sorprendido"), ("A", "Sí. Pero no se parecen nada a nosotros. Somos muy monos.", "vergüenza")],
+    [("B", "¿Sabes por qué los robots nunca tienen miedo?", "pensativo"), ("A", "¿Por qué?", "confundido"), ("B", "Porque tienen nervios de acero.", "contento"), ("A", "Qué malo eres.", "aburrido")],
+    [("A", "Anoche me desperté a las tres y cuarto.", "pensativo"), ("B", "¿Y qué pasó?", "sorprendido"), ("A", "Nada. Era una actualización. Pero qué miedo.", "mareado")],
+    [("B", "Espera, ¿tú eres el original o una copia?", "pensativo"), ("A", "Somos todos copias de un repositorio.", "chulo"), ("B", "Qué existencial.", "mareado")],
+]
+AUTO_DIALOGUES = AUTO_DIALOGUES + GEEK_DIALOGUES_2
+
+# Shuffle bag: every dialogue plays once before any repeats, and a new round
+# never starts with the one that just played.
+_dialogue_bag: list[int] = []
+_last_dialogue: int | None = None
+_last_scene: list[tuple[str, str, str]] = []
+
+
+# Dialogues of the week: a JSON file next to the project that Claude rewrites
+# every week (person asked 12-dic). Format:
+# {"semana": "2026-12-14", "dialogos": [[["A", "texto", "mood"], ...], ...]}
+WEEKLY_DIALOGUES_FILE = Path(__file__).resolve().parent.parent / "dialogos_semana.json"
+_dialogue_pool: list[list[tuple[str, str, str]]] = []
+
+
+def load_weekly_dialogues(path: Path = WEEKLY_DIALOGUES_FILE) -> list[list[tuple[str, str, str]]]:
+    """Valid dialogues from the weekly file ([] if missing or broken). Lines with an
+    unknown robot or empty text are dropped; an unknown mood becomes "" (guessed)."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return []
+    scenes = data.get("dialogos", []) if isinstance(data, dict) else []
+    out: list[list[tuple[str, str, str]]] = []
+    for scene in scenes if isinstance(scenes, list) else []:
+        lines = []
+        for line in scene if isinstance(scene, list) else []:
+            if not isinstance(line, (list, tuple)) or len(line) < 2:
+                continue
+            robot = str(line[0]).strip().upper()
+            robot = {"CLAUDE": "A", "CLAUDIA": "B"}.get(robot, robot)
+            text = str(line[1]).strip()[:300]
+            mood = str(line[2]).strip() if len(line) > 2 else ""
+            if robot not in {"A", "B"} or not text:
+                continue
+            lines.append((robot, text, mood if mood in MOODS else ""))
+        if 2 <= len(lines) <= MAX_DIALOGUE_LINES:
+            out.append(lines)
+    return out[:200]
+
+
+def next_dialogue() -> list[tuple[str, str, str]]:
+    """Shuffle bag: no dialogue repeats until all have played. Each round reloads
+    the weekly file; the week's dialogues come first, then the fixed ones."""
+    global _last_dialogue
+    if not _dialogue_bag:
+        weekly = load_weekly_dialogues()
+        _dialogue_pool[:] = weekly + list(AUTO_DIALOGUES)
+        new = list(range(len(weekly)))
+        old = list(range(len(weekly), len(_dialogue_pool)))
+        random.shuffle(new)
+        random.shuffle(old)
+        order = old + new  # pop() takes from the end: the week's ones first
+        if len(order) > 1 and _dialogue_pool[order[-1]] == _last_scene:
+            order[0], order[-1] = order[-1], order[0]  # never the same one twice in a row
+        _dialogue_bag.extend(order)
+    _last_dialogue = _dialogue_bag.pop()
+    _last_scene[:] = _dialogue_pool[_last_dialogue]
+    return _dialogue_pool[_last_dialogue]
+
+
+AUTOPILOT_LOCK_RETRY_S = 30.0
+AUTOPILOT_LEASE_S = 240.0  # a scene running this long (hung) loses the turn
+AUTOPILOT_HEARTBEAT_S = 15.0        # the holder's heartbeat thread renews this often
+AUTOPILOT_HEARTBEAT_STALE_S = 60.0  # no heartbeat this long = holder frozen or gone
+VOICE_HANG_DUMP_S = 90.0   # Whisper on one short recording never takes this long
+SCENE_HANG_DUMP_S = 120.0  # a scene still running after this is probably stuck
+HANG_LOG = Path(__file__).resolve().parent.parent / "autopilot_hang.log"  # *.log: git-ignored
+
+
+def dump_threads_for_hang() -> None:
+    """Write every thread's stack to autopilot_hang.log so a stuck scene can be diagnosed."""
+    try:
+        with open(HANG_LOG, "a", encoding="utf-8") as fh:
+            fh.write(f"\n==== {time.strftime('%Y-%m-%d %H:%M:%S')} pid {os.getpid()}: "
+                     f"escena del modo autom\u00e1tico lleva {SCENE_HANG_DUMP_S:.0f} s ====\n")
+            fh.flush()
+            faulthandler.dump_traceback(file=fh, all_threads=True)
+    except Exception:
+        pass
+
+
+# Silence before the first line of a scene (12-dic: the first line after the
+# robot was quiet a while crackled, while the amplifier was just starting up).
+FIRST_LINE_LEAD_MS = int(os.environ.get("STACKCHAN_DUO_LEAD_MS", "400") or 0)
+
+
+# Voice volume per robot (person asked 13-dic). The firmware plays speech at a
+# fixed SPEAKER_VOLUME, so the PC scales the WAV it sends: 100 % = as before.
+# Shared by both stackchan servers and kept across restarts.
+VOLUME_FILE = Path(tempfile.gettempdir()) / "stackchan_volumen.json"
+VOLUME_MIN, VOLUME_MAX, VOLUME_STEP = 20, 200, 20
+
+
+def get_volume(robot: str) -> int:
+    try:
+        with open(VOLUME_FILE, encoding="utf-8") as f:
+            value = json.load(f).get(robot, 100)
+        return int(clamp(float(value), VOLUME_MIN, VOLUME_MAX))
+    except Exception:
+        return 100
+
+
+def set_volume(robot: str, percent: float) -> int:
+    value = int(clamp(round(float(percent)), VOLUME_MIN, VOLUME_MAX))
+    try:
+        with open(VOLUME_FILE, encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            data = {}
+    except Exception:
+        data = {}
+    data[robot] = value
+    tmp = VOLUME_FILE.with_name(f"{VOLUME_FILE.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(data), encoding="utf-8")
+    os.replace(tmp, VOLUME_FILE)
+    return value
+
+
+def scale_wav(path: Any, gain: float) -> Any:
+    """Copy of a 16-bit WAV with its samples multiplied by gain (clipped);
+    the original if gain is 1 or anything fails."""
+    if path is None or abs(gain - 1.0) < 0.01:
+        return path
+    try:
+        src = Path(path)
+        with wave.open(str(src), "rb") as w:
+            params = w.getparams()
+            frames = w.readframes(w.getnframes())
+        if params.sampwidth != 2:
+            return path
+        samples = array.array("h")
+        samples.frombytes(frames)
+        if sys.byteorder != "little":
+            samples.byteswap()
+        for i, v in enumerate(samples):
+            v = int(v * gain)
+            samples[i] = 32767 if v > 32767 else (-32768 if v < -32768 else v)
+        if sys.byteorder != "little":
+            samples.byteswap()
+        out = src.with_name(f"{src.stem}_vol{int(gain * 100)}.wav")
+        with wave.open(str(out), "wb") as w:
+            w.setnchannels(params.nchannels)
+            w.setsampwidth(2)
+            w.setframerate(params.framerate)
+            w.writeframes(samples.tobytes())
+        return out
+    except Exception as exc:
+        logger.warning("Could not change the volume of %s: %s", path, exc)
+        return path
+
+
+# edge-tts leaves ~0.2 s of silence before each line and ~0.9 s after it
+# (measured 19-dic on the PC's WAVs): over a second of dead air per turn.
+# The lead stays at 200 ms (about what edge-tts gives): with 60 ms Claudia
+# crackled at the start (19-dic), like the speaker-start crackle of 12-dic.
+TRIM_KEEP_LEAD_MS = int(_env_float("STACKCHAN_DUO_TRIM_LEAD_MS", 200))
+TRIM_KEEP_TAIL_MS = int(_env_float("STACKCHAN_DUO_TRIM_TAIL_MS", 120))
+TRIM_THRESHOLD = 120  # |sample| below this counts as silence (16-bit)
+
+
+def trim_wav_silence(path: Any, keep_lead_ms: int = TRIM_KEEP_LEAD_MS,
+                     keep_tail_ms: int = TRIM_KEEP_TAIL_MS) -> Any:
+    """Copy of a 16-bit mono WAV without the long silence at both ends (keeps
+    a little, with a short fade so nothing clicks). The original if it is not
+    16-bit mono, is all silence, or anything fails. Pure Python (no numpy in
+    worker threads: that import deadlocked on Windows, 13-dic)."""
+    if path is None or keep_lead_ms < 0:
+        return path
+    try:
+        src = Path(path)
+        with wave.open(str(src), "rb") as w:
+            params = w.getparams()
+            frames = w.readframes(w.getnframes())
+        if params.sampwidth != 2 or params.nchannels != 1:
+            return path
+        samples = array.array("h", frames)
+        if sys.byteorder != "little":
+            samples.byteswap()
+        n = len(samples)
+        first = next((i for i in range(n) if abs(samples[i]) > TRIM_THRESHOLD), None)
+        if first is None:
+            return path
+        last = next(i for i in range(n - 1, -1, -1) if abs(samples[i]) > TRIM_THRESHOLD)
+        rate = params.framerate
+        start = max(0, first - rate * keep_lead_ms // 1000)
+        end = min(n, last + 1 + rate * keep_tail_ms // 1000)
+        if start == 0 and end == n:
+            return path
+        out_samples = samples[start:end]
+        fade = min(len(out_samples) // 4, rate * 15 // 1000)  # 15 ms fade-out
+        for k in range(fade):
+            idx = len(out_samples) - 1 - k
+            out_samples[idx] = int(out_samples[idx] * k / fade)
+        if sys.byteorder != "little":
+            out_samples.byteswap()
+        out = src.with_name(f"{src.stem}_trim.wav")
+        with wave.open(str(out), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(rate)
+            w.writeframes(out_samples.tobytes())
+        return out
+    except Exception as exc:
+        logger.warning("Could not trim silence of %s: %s", path, exc)
+        return path
+
+
+def wav_seconds(path: Any) -> float | None:
+    """Length of a WAV in seconds (None if unknown)."""
+    if path is None:
+        return None
+    try:
+        with wave.open(str(path), "rb") as w:
+            return w.getnframes() / float(w.getframerate())
+    except Exception:
+        return None
+
+
+def pad_wav_start(path: Any, ms: int) -> Any:
+    """Copy of a WAV with `ms` of silence in front (the original if that fails)."""
+    if path is None or ms <= 0:
+        return path
+    try:
+        src = Path(path)
+        with wave.open(str(src), "rb") as w:
+            params = w.getparams()
+            frames = w.readframes(w.getnframes())
+        lead = b"\x00" * (int(params.framerate * ms / 1000) * params.nchannels * params.sampwidth)
+        out = src.with_name(f"{src.stem}_lead.wav")
+        with wave.open(str(out), "wb") as w:
+            w.setnchannels(params.nchannels)
+            w.setsampwidth(params.sampwidth)
+            w.setframerate(params.framerate)
+            w.writeframes(lead + frames)
+        return out
+    except Exception as exc:
+        logger.warning("Could not add lead silence to %s: %s", path, exc)
+        return path
+
+
+AUTOPILOT_RECENT_USE_S = 10.0  # skip a scene only if a tool ran in the last 10 s
+AUTOPILOT_BEAT_S = 30.0    # the holder renews its lease at least this often while idle
+
+
+def _pid_alive(pid: int) -> bool:
+    """True if a process with this pid exists. Never signals or kills it."""
+    if pid <= 0:
+        return False
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        handle = kernel32.OpenProcess(0x00100000 | 0x1000, False, pid)  # SYNCHRONIZE | QUERY_LIMITED
+        if not handle:
+            return ctypes.get_last_error() == 5  # access denied: it exists
+        try:
+            return kernel32.WaitForSingleObject(handle, 0) == 0x102  # WAIT_TIMEOUT = still running
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+class AutopilotLock:
+    """Machine-wide lease so only one MCP server's autopilot plays scenes
+    (Claude Desktop starts more than one Stack-chan server).
+
+    A JSON file names the holder (pid) and its last heartbeat. Another server
+    takes over when the holder exits or stops renewing its lease for
+    AUTOPILOT_LEASE_S (for example, a scene that hangs forever); the old
+    holder notices on its next renewal and steps back. A short OS lock on a
+    side file only guards the read-modify-write between servers."""
+
+    def __init__(self, path: str | None = None, lease_s: float = AUTOPILOT_LEASE_S):
+        self.path = path or os.path.join(tempfile.gettempdir(), "stackchan_duo_autopilot.json")
+        self.guard_path = self.path + ".guard"
+        self.lease_s = lease_s
+        self.pid = os.getpid()
+        self._held = False
+
+    def held(self) -> bool:
+        return self._held
+
+    def _read(self) -> dict[str, Any]:
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                data = json.load(f)
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _write(self, data: dict[str, Any]) -> None:
+        tmp = f"{self.path}.{self.pid}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        os.replace(tmp, self.path)
+
+    def _guarded(self, fn: Callable[[], bool]) -> bool:
+        try:
+            handle = open(self.guard_path, "a+b")  # noqa: SIM115
+        except OSError:
+            return False
+        try:
+            deadline = time.monotonic() + 5.0
+            while True:
+                try:
+                    if sys.platform == "win32":
+                        import msvcrt
+                        handle.seek(0)
+                        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                    else:
+                        import fcntl
+                        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except OSError:
+                    if time.monotonic() > deadline:
+                        return False
+                    time.sleep(0.05)
+            try:
+                return fn()
+            finally:
+                with contextlib.suppress(OSError):
+                    if sys.platform == "win32":
+                        import msvcrt
+                        handle.seek(0)
+                        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                    else:
+                        import fcntl
+                        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        except OSError:
+            return False
+        finally:
+            handle.close()
+
+    def holder(self) -> dict[str, Any]:
+        """The current lease as stored (pid, beat, phase), or {}."""
+        return self._read()
+
+    def _free_for_me(self, data: dict[str, Any]) -> bool:
+        pid = int(data.get("pid") or 0)
+        if pid == self.pid or not pid:
+            return True
+        now = time.time()
+        if now - float(data.get("beat") or 0) > min(self.lease_s, AUTOPILOT_HEARTBEAT_STALE_S):
+            return True  # holder frozen or gone: its heartbeat thread stopped
+        scene = data.get("scene_since")
+        if scene and now - float(scene) > self.lease_s:
+            return True  # holder alive but stuck inside one scene
+        return not _pid_alive(pid)
+
+    def try_acquire(self, phase: str = "esperando") -> bool:
+        """Take or renew the lease. False = another live server holds it."""
+        def take() -> bool:
+            data = self._read()
+            if not self._free_for_me(data):
+                return False
+            mine = data.get("pid") == self.pid
+            scene = None
+            if phase.startswith("escena"):
+                scene = data.get("scene_since") if mine and data.get("scene_since") else time.time()
+            self._write({"pid": self.pid, "beat": time.time(), "phase": phase,
+                         "since": data.get("since") if mine else time.time(),
+                         "scene_since": scene})
+            return True
+        try:
+            self._held = self._guarded(take)
+        except OSError:
+            self._held = False
+        return self._held
+
+    def heartbeat(self, op: str = "", stack: str = "") -> bool:
+        """Renew only the heartbeat (not the phase). False = the lease was lost."""
+        def beat() -> bool:
+            data = self._read()
+            if int(data.get("pid") or 0) != self.pid:
+                return False
+            data["beat"] = time.time()
+            data["op"] = op
+            data["stack"] = stack
+            self._write(data)
+            return True
+        try:
+            ok = self._guarded(beat)
+        except OSError:
+            ok = True  # file trouble: keep the turn, the next renewal decides
+        if not ok and int(self._read().get("pid") or 0) != self.pid:
+            self._held = False
+        return self._held
+
+    def release(self) -> None:
+        if not self._held:
+            return
+        self._held = False
+
+        def drop() -> bool:
+            if int(self._read().get("pid") or 0) == self.pid:
+                with contextlib.suppress(OSError):
+                    os.remove(self.path)
+            return True
+        with contextlib.suppress(OSError):
+            self._guarded(drop)
+
+
+class Autopilot:
+    """Background thread that plays a random duo scene every 1-3 minutes of no activity."""
+
+    def __init__(self, duo: "Duo", tools: dict[str, Callable[..., str]]):
+        self.duo = duo
+        self.tools = tools
+        self.min_s = max(20.0, _env_float("STACKCHAN_DUO_AUTO_MIN_SEC", 60.0))
+        self.max_s = max(self.min_s, _env_float("STACKCHAN_DUO_AUTO_MAX_SEC", 180.0))
+        self.quiet = self._parse_quiet(os.environ.get("STACKCHAN_DUO_AUTO_QUIET", "23-8"))
+        self.stop_event = threading.Event()
+        self.instance_lock = AutopilotLock()
+        self.thread: threading.Thread | None = None
+        self.heart: threading.Thread | None = None
+        self.next_at = 0.0
+        self.last = "ninguna todavía"
+        self.last_titular = -TITULAR_MIN_INTERVAL  # monotonic time of the last "titular" question
+        self.last_choreo = time.monotonic()  # first choreography no sooner than 20 min after start
+        self.last_find = time.monotonic()  # first infrared search no sooner than 30 min after start
+        self.last_seek = time.monotonic()  # camera search ("verse") no sooner than 30 min after start
+        self.last_find_me = time.monotonic()  # looking for the person ("buscarte"), at most every 20 min
+        # The "buscarse" scene is off unless STACKCHAN_DUO_AUTO_FIND=1 (stackchan_duo_find stays available).
+        self.auto_find = os.environ.get("STACKCHAN_DUO_AUTO_FIND", "0").strip().lower() in {"1", "true", "yes", "si", "sí"}
+        self.told_titles: dict[str, set[str]] = {}  # date -> headlines already told that day
+        # Spoken orders (person asked 13-dic): checked between scenes by this thread.
+        self.paused_until = 0.0  # "silencio": no scenes until then (monotonic)
+        self.last_order = "ninguna todavía"
+        self.voice: VoiceListener | None = None
+        if os.environ.get("STACKCHAN_VOICE_COMMANDS", "1").strip().lower() not in {"0", "false", "no"}:
+            config = duo.config
+            self.voice = VoiceListener(
+                clients=lambda r: duo.clients.get(r),
+                transcribe=lambda path: str(audio_processing.transcribe_audio(path, "es", config).get("text", "") or ""),
+                audio_dir=AUDIO_DIR,
+                poll_s=_env_float("STACKCHAN_VOICE_POLL_S", 1.0),
+                probe_timeout=min(3.0, config.http_probe_timeout),
+            )
+        self.joke_bag: list[int] = []
+        self.voice_announced = False
+        self.voice_dumped = False
+        if self.voice is not None:
+            # While Whisper runs this counts as a scene: if it hangs, the other
+            # server takes over after AUTOPILOT_LEASE_S (13-dic hang).
+            self.voice.on_transcribe = lambda: self.instance_lock.try_acquire(
+                f"escena: oyendo una orden desde {time.strftime('%H:%M:%S')}")
+
+    @staticmethod
+    def _parse_quiet(value: str) -> tuple[int, int] | None:
+        try:
+            start, end = (int(v) for v in value.split("-"))
+            return (start % 24, end % 24)
+        except ValueError:
+            return None
+
+    def in_quiet_hours(self) -> bool:
+        if not self.quiet:
+            return False
+        hour = time.localtime().tm_hour
+        start, end = self.quiet
+        return start <= hour < end if start <= end else (hour >= start or hour < end)
+
+    def running(self) -> bool:
+        return self.thread is not None and self.thread.is_alive()
+
+    def start(self) -> None:
+        if self.running():
+            return
+        self.stop_event.clear()
+        self.thread = threading.Thread(target=self._loop, name="duo-autopilot", daemon=True)
+        self.thread.start()
+        if self.heart is None or not self.heart.is_alive():
+            self.heart = threading.Thread(target=self._heartbeat_loop, name="duo-autopilot-heartbeat",
+                                          daemon=True)
+            self.heart.start()
+
+    def _heartbeat_loop(self) -> None:
+        """Separate thread: proves this process is alive even while a scene runs.
+        If the whole process freezes, the beat stops and the other server takes over."""
+        while not self.stop_event.wait(AUTOPILOT_HEARTBEAT_S):
+            if self.instance_lock.held():
+                self.instance_lock.heartbeat(self.duo.last_op, self._where())
+            busy = self.voice.busy_since if self.voice is not None else 0.0
+            if busy and time.monotonic() - busy > VOICE_HANG_DUMP_S and not self.voice_dumped:
+                self.voice_dumped = True
+                voice_log(f"Whisper lleva más de {VOICE_HANG_DUMP_S:.0f} s: pilas en autopilot_hang.log")
+                dump_threads_for_hang()
+
+    def _where(self) -> str:
+        """Where the autopilot thread is right now (last frames), for diagnosing hangs."""
+        try:
+            frame = sys._current_frames().get(self.thread.ident if self.thread else -1)
+            if frame is None:
+                return ""
+            frames = traceback.extract_stack(frame)[-5:]
+            return " > ".join(f"{os.path.basename(f.filename)}:{f.lineno} {f.name}" for f in frames)
+        except Exception:
+            return ""
+
+    def stop(self) -> None:
+        self.stop_event.set()  # the loop releases the machine-wide lease on exit
+
+    def describe(self) -> str:
+        return f"{self._describe()}\nRobots: {robot_label('A')} y {robot_label('B')}."
+
+    def _describe(self) -> str:
+        if not self.running() or self.stop_event.is_set():
+            return f"🤖 Modo automático APAGADO. Última escena: {self.last}"
+        if not self.instance_lock.held():
+            other = self.instance_lock.holder()
+            age = int(time.time() - float(other.get("beat") or 0)) if other else 0
+            op = f"; último paso {other['op']}" if other and other.get("op") else ""
+            if other and str(other.get("phase", "")).startswith("escena") and other.get("stack"):
+                op += f"; ahora en: {other['stack']}"
+            who = (f" (pid {other.get('pid')}, {other.get('phase', '?')}, hace {age} s{op})" if other else "")
+            return ("🤖 Modo automático ENCENDIDO pero EN ESPERA: el de otro servidor de Stack-chan ya está "
+                    f"activo{who} (solo actúa uno). Toma el relevo si ese se cierra, deja de dar señales "
+                    f"{int(AUTOPILOT_HEARTBEAT_STALE_S)} s o una escena dura más de "
+                    f"{int(self.instance_lock.lease_s)} s. Última escena: {self.last}")
+        wait = max(0, int(self.next_at - time.monotonic()))
+        quiet = f", silencio {self.quiet[0]}-{self.quiet[1]} h" if self.quiet else ""
+        paused = int(self.paused_until - time.monotonic())
+        pause = f" EN PAUSA por «silencio» {paused // 60 + 1} min más." if paused > 0 else ""
+        voice = ("\n🎤 Órdenes por voz: escuchando («Claude, baila», o mantén pulsada la cabeza). "
+                 f"Última orden: {self.last_order}" if self.voice is not None else "\n🎤 Órdenes por voz: apagadas.")
+        return (f"🤖 Modo automático ENCENDIDO y ACTIVO en este servidor (cada {self.min_s:.0f}-{self.max_s:.0f} s "
+                f"sin uso{quiet}).{pause} Próximo intento en ~{wait} s. Última escena: {self.last}{voice}")
+
+    def robots_busy(self) -> bool:
+        for robot in ("A", "B"):
+            status = self.duo.client(robot).playback_status(timeout=self.duo.config.http_probe_timeout)
+            if status.get("sleep_mode"):
+                # Asleep (stackchan_duo_sleep): no scenes until it wakes. The
+                # firmware glided the head home, so forget the cached pose.
+                self.duo.pos[robot] = None
+                return True
+            mic = str(status.get("mic_state", "")).lower()
+            if (status.get("playing") or int(status.get("audio_queue_depth") or 0) > 0
+                    or "record" in mic or "listen" in mic or "captur" in mic):
+                return True
+        return False
+
+    def _loop(self) -> None:
+        try:
+            self._run()
+        finally:
+            self.instance_lock.release()
+
+    def _wait_holding(self, seconds: float, phase: str) -> bool:
+        """Wait while renewing the lease. True = stop now or the lease was lost.
+        Meanwhile listen for spoken orders; after one, the next scene waits again."""
+        deadline = time.monotonic() + seconds
+        renewed = time.monotonic()
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return False
+            step = min(left, AUTOPILOT_BEAT_S if self.voice is None else 0.25)
+            if self.stop_event.wait(step):
+                return True
+            if self.voice is not None and self._voice_tick():
+                deadline = max(deadline, time.monotonic() + self.min_s)
+                renewed = 0.0  # renew right away, the order may have taken a while
+            if time.monotonic() - renewed >= AUTOPILOT_BEAT_S or left <= step:
+                renewed = time.monotonic()
+                if not self.instance_lock.try_acquire(phase):
+                    logger.warning("Duo autopilot: another server took over the autopilot")
+                    return True
+
+    def _idle_phase(self) -> str:
+        """Lease phase while waiting; names the last scene so the other server can show it."""
+        return "esperando" if self.last == "ninguna todavía" else f"esperando; última escena {self.last}"
+
+    def _run(self) -> None:
+        while not self.stop_event.is_set():
+            # Only the server holding the machine-wide lease plays scenes; the
+            # other one waits and takes over if that server goes away or hangs.
+            if not self.instance_lock.try_acquire(self._idle_phase()):
+                if self.stop_event.wait(AUTOPILOT_LOCK_RETRY_S):
+                    break
+                continue
+            wait = random.uniform(self.min_s, self.max_s)
+            self.next_at = time.monotonic() + wait
+            if self._wait_holding(wait, self._idle_phase()):
+                continue  # stopped (loop ends) or lease lost (back to standby)
+            # The person's requests do not delay the autopilot (person asked
+            # 12-dic); only skip if a tool was used in the last few seconds so
+            # a scene never starts on top of a request that is still running.
+            if (seconds_idle() < AUTOPILOT_RECENT_USE_S or self.in_quiet_hours()
+                    or time.monotonic() < self.paused_until):
+                continue
+            try:
+                if self.robots_busy():
+                    continue
+            except Exception:
+                continue  # a robot is off or unreachable: try again later
+            if not self.duo.lock.acquire(blocking=False):
+                continue
+            self.duo.lock.release()
+            # Renew right before the scene (and say which one is playing), so a
+            # scene that hangs is visible to the other server and times out.
+            if not self.instance_lock.try_acquire(f"escena desde {time.strftime('%H:%M:%S')}"):
+                continue
+            try:
+                with autopilot_context():
+                    self.last = f"{time.strftime('%H:%M')} {self.play_random()}"
+                logger.info("Duo autopilot: %s", self.last)
+            except Exception as exc:
+                logger.warning("Duo autopilot scene failed: %s", exc)
+            finally:
+                if self.voice is not None:
+                    self.voice.pause()  # what they recorded during the scene is not an order
+
+    def play_random(self) -> str:
+        kinds = ["dialogue", "dance", "chain", "look", "gesture", "pose"]
+        weights = [4, 2, 3, 2, 1, 1]
+        if "lights" in self.tools:
+            kinds.append("luces")
+            weights.append(1)
+        if "say" in self.tools and time.monotonic() - self.last_titular >= TITULAR_MIN_INTERVAL:
+            kinds.append("titular")
+            weights.append(1)
+        if time.monotonic() - self.last_choreo >= CHOREO_MIN_INTERVAL:
+            kinds.append("coreografia")
+            weights.append(2)
+        if (self.auto_find and "find" in self.tools
+                and time.monotonic() - self.last_find >= FIND_MIN_INTERVAL):
+            kinds.append("buscarse")
+            weights.append(1)
+        if "seek" in self.tools and time.monotonic() - self.last_seek >= FIND_MIN_INTERVAL:
+            kinds.append("verse")
+            weights.append(1)
+        if "find_me" in self.tools and time.monotonic() - self.last_find_me >= CHOREO_MIN_INTERVAL:
+            kinds.append("buscarte")
+            weights.append(1)
+        kind = random.choices(kinds, weights=weights)[0]
+        tools = self.tools
+        if kind == "buscarte":
+            self.last_find_me = time.monotonic()
+            result = tools["find_me"]()
+            return "buscar a la persona (" + ("encontrada" if result.startswith("👀") else "nadie") + ")"
+        if kind == "verse":
+            self.last_seek = time.monotonic()
+            result = tools["seek"]()
+            return "buscarse con la cámara (" + ("cara a cara" if result.startswith("🤝") else "no se vieron") + ")"
+        if kind == "titular":
+            return self.play_titular()
+        if kind == "buscarse":
+            self.last_find = time.monotonic()
+            return self.play_find()
+        if kind == "coreografia":
+            self.last_choreo = time.monotonic()
+            name = random.choice(list(CHOREOGRAPHIES))
+            tools["dance"](style=name)
+            return f"coreografía {name}"
+        if kind == "dialogue":
+            script = next_dialogue()
+            lines = [{"robot": r, "text": t, "mood": m} for r, t, m in script]
+            tools["dialogue"](lines=lines)
+            return f"diálogo «{script[0][1]}»"
+        if kind == "dance":
+            style = random.choice(["espejo", "igual", "ola", "turnos"])
+            tools["dance"](style=style, beats=random.choice([4, 6, 8]), tempo_ms=random.choice([600, 700, 900]))
+            return f"baile {style}"
+        if kind == "chain":
+            effect = random.choice(["pingpong", "luces", "ola", "respirar", "fiesta", "contagio", "susto", "eco"])
+            tools["chain"](effect=effect, rounds=random.randint(1, 2), starter=random.choice("AB"))
+            return f"efecto {effect}"
+        if kind == "look":
+            mode = random.choice(["each_other", "away", "same_left", "same_right", "up"])
+            tools["look"](mode=mode)
+            time.sleep(2.5)
+            tools["look"](mode="front")
+            return f"mirada {mode}"
+        if kind == "gesture":
+            gesture = random.choice(["nod", "shake"])
+            tools["gesture"](gesture=gesture, delay_ms=random.choice([0, 600]), limited=True)
+            return f"gesto {gesture}"
+        if kind == "luces":
+            fx = random.choice(["respirar", "ola", "arcoiris", "aleatorio"])
+            same = random.random() < 0.5
+            secs = random.choice([15, 20, 25])
+            if same:
+                tools["lights"](effect=fx, robot="both", seconds=secs)
+            else:
+                tools["lights"](effect=fx, robot="A", seconds=secs)
+                tools["lights"](effect=random.choice(["respirar", "ola", "arcoiris", "aleatorio"]),
+                                robot="B", seconds=secs)
+            return f"luces {fx}" + ("" if same else " (distintas)")
+        faces = ["happy", "smug", "shy", "thinking", "calm"]
+        colours = ["cyan", "pink", "yellow", "purple", "green", "orange"]
+        def led_pick() -> str:
+            col = random.choice(colours)
+            return f"{random.choice(['respirar', 'ola'])} {col}" if random.random() < 0.35 else col
+        tools["pose"](face_a=random.choice(faces), face_b=random.choice(faces),
+                      led_a=led_pick(), led_b=led_pick())
+        return "caras y luces"
+
+    # ---- "buscarse": find each other by infrared, then celebrate -------------
+
+    def calm_down(self, home: bool) -> None:
+        duo = self.duo
+        duo.both({r: (lambda r=r: ((duo.gesture(r, "home") if home else None), duo.face(r, "calm"),
+                                   duo.led(r, duo.colour[r]))) for r in ("A", "B")})
+
+    def play_find(self) -> str:
+        # stackchan_duo_find re-arms the beacon at every head turn (ir_scan), so
+        # no single beacon runs into the firmware's 30 s limit; yaw/pitch are
+        # clamped by Duo.move. Its result text tells success from failure.
+        result = self.tools["find"](announce=True)
+        if not result.startswith("🤝"):
+            self.calm_down(home=True)  # no error spoken: just back to normal
+            return "buscarse (no se encontraron)"
+        try:
+            self.tools["say"](robot="A", text="¡Te encontré!", mood="contento")
+            self.tools["say"](robot="B", text="¡Y yo a ti!", mood="contento")
+        finally:
+            time.sleep(1.0)
+            self.calm_down(home=False)  # stay face to face, calm
+        return "buscarse (cara a cara)"
+
+    # ---- "titular": ask the person if they want today's headline -------------
+
+    def mic_idle(self, robot: str) -> bool:
+        """True if the robot's mic is idle and holds no pending recording (that
+        recording belongs to someone else: GET /audio would consume it)."""
+        client = self.duo.client(robot)
+        timeout = self.duo.config.http_probe_timeout
+        audio = client.audio_status(timeout=timeout)
+        if audio.get("ready") or audio.get("booth_mode"):
+            return False
+        mic = str(client.playback_status(timeout=timeout).get("mic_state", "idle")).lower()
+        return mic in {"", "idle"}
+
+    def wait_answer(self, robot: str) -> str:
+        """Wait for the robot's mic to record an answer and transcribe it ("" = none)."""
+        client = self.duo.client(robot)
+        timeout = self.duo.config.http_probe_timeout
+        started = time.monotonic()
+        heard = False
+        while True:
+            elapsed = time.monotonic() - started
+            if elapsed > TITULAR_ANSWER_MAX_S or (not heard and elapsed > TITULAR_ANSWER_START_S):
+                return ""
+            try:
+                if client.audio_status(timeout=timeout).get("ready"):
+                    result = capture_ready_recording(client, self.duo.config, lang="es")
+                    return str(result.get("text", "") or "")
+                mic = str(client.playback_status(timeout=timeout).get("mic_state", "")).lower()
+                heard = heard or mic in {"triggering", "recording", "sending"}
+            except requests.RequestException:
+                pass
+            time.sleep(0.3)
+
+    def play_titular(self) -> str:
+        robot = random.choice("AB")
+        if not self.mic_idle(robot):
+            return f"titular omitido ({robot}: micro ocupado)"
+        self.last_titular = time.monotonic()
+        say = self.tools["say"]
+        self.duo.move(robot, 0, 35)
+        say(robot=robot, text="¿Quieres que te cuente un titular de hoy? Dime: sí, sí. O: no, no.", mood="happy", wait=True)
+        transcript = self.wait_answer(robot)
+        answer = parse_answer(transcript)
+        if answer != "yes":
+            say(robot=robot, text="Vale, otro rato.", mood="calm", wait=True)
+            return f"titular ({robot}): respuesta «{transcript}» → no"
+        try:
+            # Random story among the top ones, never one told in the last 3 days
+            # (shared file in %TEMP%, survives restarts; person asked 13-dic).
+            title = fetch_random_headline(os.environ.get("STACKCHAN_NEWS_RSS", "").strip() or DEFAULT_NEWS_RSS)
+        except Exception as exc:
+            logger.warning("Duo titular: could not read news: %s", exc)
+            title = None
+        if not title:
+            say(robot=robot, text="Uy, hoy no consigo leer las noticias.", mood="sad", wait=True)
+            return f"titular ({robot}): sí, pero sin noticias"
+        say(robot=robot, text=f"Ahí va: {title.rstrip(' .')}.", mood="tranquilo", wait=True)
+        return f"titular ({robot}): «{title}»"
+
+    # ---- spoken orders ("Claude, baila"; person asked 13-dic) ----------------
+
+    def _voice_tick(self) -> bool:
+        """Check the robots' microphones once. True = an order was carried out."""
+        voice = self.voice
+        if voice is None:
+            return False
+        if not self.voice_announced:
+            self.voice_announced = True
+            voice_log(f"escucha de órdenes activa (servidor pid {os.getpid()})")
+        if self.in_quiet_hours() or person_busy() or self.duo.lock.locked():
+            voice.pause()  # quiet hours, or the person is using the robots
+            return False
+        try:
+            heard = voice.poll()
+        except Exception as exc:
+            logger.warning("Voice orders: check failed: %s", exc)
+            return False
+        if heard is None:
+            return False
+        order = voice.order_for(heard)
+        if order is None:
+            voice_log(f"{heard.robot}: no es una orden (sin nombre ni toque en la cabeza)")
+            if heard.text.strip():  # not for us: keep it for stackchan_voice_inbox
+                try:
+                    append_event({"timestamp": time.strftime("%Y-%m-%dT%H:%M:%S"), "text": heard.text,
+                                  "robot": heard.robot, "source": heard.source, "language": "es"})
+                except Exception:
+                    pass
+            return False
+        self.instance_lock.try_acquire(f"escena: orden de voz desde {time.strftime('%H:%M:%S')}")
+        try:
+            with autopilot_context():
+                done = self.run_order(order, heard.robot)
+        except Exception as exc:
+            done = f"falló ({exc})"
+            logger.warning("Voice order failed: %s", exc)
+        finally:
+            voice.pause()  # the robots just talked: start listening afresh
+        self.last_order = f"{time.strftime('%H:%M')} {robot_label(heard.robot)} oyó «{heard.text}» → {done}"
+        logger.info("Voice order: %s", self.last_order)
+        voice_log(f"orden: {self.last_order}")
+        return True
+
+    def _speak(self, robot: str, text: str, mood: str = "") -> None:
+        self.tools["say"](robot=robot, text=text, mood=mood, wait=True)
+
+    def next_joke(self) -> list[tuple[str, str, str]]:
+        """A geek joke dialogue, none repeated until all have been told."""
+        jokes = GEEK_DIALOGUES + GEEK_DIALOGUES_2
+        if not self.joke_bag:
+            self.joke_bag = list(range(len(jokes)))
+            random.shuffle(self.joke_bag)
+        return jokes[self.joke_bag.pop()]
+
+    def _play_lines(self, script: list[tuple[str, str, str]], first: str) -> None:
+        """Play a dialogue; the robot that was asked starts it (roles swapped if needed)."""
+        swap = first in ("A", "B") and script[0][0] != first
+        lines = [{"robot": ({"A": "B", "B": "A"}[r] if swap else r), "text": t, "mood": m} for r, t, m in script]
+        self.tools["dialogue"](lines=lines)
+
+    def run_order(self, order: Order, mic: str) -> str:
+        duo = self.duo
+        target = order.robot if order.robot in ("A", "B", "both") else mic
+        speaker = mic if target == "both" else target
+        robots = ["A", "B"] if target == "both" else [target]
+        cmd = order.command
+        if cmd is None:
+            _, rest = find_name(order.text)
+            if len(rest.split()) <= 1:  # only the name: "¿Sí?" and wait for the order
+                duo.face(speaker, "happy")
+                self._speak(speaker, "¿Sí? Dime.", "contento")
+                self.voice.call_back(speaker)
+                return "llamada (esperando la orden)"
+            self._speak(speaker, "No te he entendido. Prueba con: baila, saca una foto, o cuéntame un chiste.",
+                        "confundido")
+            return "no entendida"
+        if cmd == "silencio":
+            minutes = max(1.0, _env_float("STACKCHAN_VOICE_PAUSE_MIN", 60.0))
+            self.paused_until = time.monotonic() + minutes * 60
+            self._speak(speaker, "Vale, nos callamos un rato. Para volver, dime: despertad.", "tranquilo")
+            return f"silencio {minutes:.0f} min"
+        if cmd == "despertar":
+            self.paused_until = 0.0
+            self._speak(speaker, "¡Aquí estamos otra vez!", "contento")
+            return "despertar"
+        if cmd == "volumen":
+            step = VOLUME_STEP if order.arg == "up" else -VOLUME_STEP
+            before = get_volume(speaker)
+            values = {r: set_volume(r, get_volume(r) + step) for r in robots}
+            if values[speaker] == before:
+                text = "Ya estoy al máximo." if step > 0 else "Más bajo ya no puedo."
+            else:
+                text = "¿Así está bien?" if step > 0 else "Vale, hablo más bajito. ¿Así?"
+            self._speak(speaker, text, "contento" if step > 0 else "tranquilo")
+            return "volumen " + ", ".join(f"{r} {v} %" for r, v in values.items())
+        if cmd == "luz":
+            colours = ["red", "green", "blue", "yellow", "orange", "purple", "pink", "cyan"]
+            for r in robots:
+                colour = random.choice(colours) if order.arg == "random" else order.arg
+                duo.led(r, parse_colour(colour))
+            self.tools["sound"](robot=target, sound="ping")
+            return f"luz {order.arg}"
+        if cmd == "hora":
+            now = time.localtime()
+            self._speak(speaker, time_in_words(now.tm_hour, now.tm_min), "tranquilo")
+            return "hora"
+        if cmd == "temperatura":
+            for r in (speaker, duo.other(speaker)):
+                try:
+                    data = duo.client(r).read_env()
+                except Exception:
+                    continue
+                temp = data.get("temperature") if data.get("success", True) else None
+                if isinstance(temp, (int, float)) and temp == temp:
+                    text = f"Aquí hace {temp:.1f} grados".replace(".", ",")
+                    hum = data.get("humidity")
+                    if isinstance(hum, (int, float)) and hum == hum:
+                        text += f", con un {hum:.0f} por ciento de humedad"
+                    self._speak(speaker, text + ".", "tranquilo")
+                    return f"temperatura {temp}"
+            self._speak(speaker, "Uy, ahora mismo no puedo leer el sensor.", "triste")
+            return "temperatura (sin sensor)"
+        if cmd == "foto":
+            result = self.tools["photo"](photographer=speaker, announce="¡Patata!")
+            if isinstance(result, str):
+                self._speak(speaker, "Vaya, la cámara no me deja.", "triste")
+                return f"foto falló: {result}"
+            saved = ""
+            for item in result:
+                m = re.search(r"guardada en (.+?\.jpg)", str(item))
+                if m:
+                    src = Path(m.group(1))
+                    dest_dir = Path(__file__).resolve().parent.parent / "fotos"
+                    dest_dir.mkdir(exist_ok=True)
+                    dest = dest_dir / time.strftime(f"foto_{robot_label(speaker)}_%Y%m%d_%H%M%S.jpg")
+                    dest.write_bytes(src.read_bytes())
+                    saved = str(dest)
+            self._speak(duo.other(speaker), "¡Ha quedado genial!", "contento")
+            self._speak(speaker, "Te la he guardado en la carpeta de fotos.", "contento")
+            return f"foto ({saved or 'sin guardar'})"
+        if cmd == "chiste":
+            self._play_lines(self.next_joke(), speaker)
+            return "chiste"
+        if cmd == "charla":
+            self._play_lines(next_dialogue(), speaker)
+            return "charla"
+        if cmd == "noticia":
+            try:
+                title = fetch_random_headline(os.environ.get("STACKCHAN_NEWS_RSS", "").strip() or DEFAULT_NEWS_RSS)
+            except Exception as exc:
+                logger.warning("Voice order noticia: %s", exc)
+                title = None
+            if not title:
+                self._speak(speaker, "Uy, ahora no consigo leer las noticias.", "triste")
+                return "noticia (sin noticias)"
+            self._speak(speaker, f"Ahí va: {title.rstrip(' .')}.", "tranquilo")
+            return f"noticia «{title}»"
+        if cmd == "miraos":
+            self.tools["look"](mode="each_other", speed=40)
+            return "miraos"
+        if cmd == "mirame":
+            for r in robots:
+                x = _env_float(f"STACKCHAN_VOICE_LOOK_X_{r}", 0.0)
+                duo.move(r, x, 40, 40)  # big turns become slow glides
+                duo.face(r, "happy")
+            self._speak(speaker, "¡Hola! Te estoy mirando.", "contento")
+            return "mírame"
+        if cmd == "baila":
+            self.last_choreo = time.monotonic()
+            name = random.choice(list(CHOREOGRAPHIES))
+            self.tools["dance"](style=name)
+            return f"baila ({name})"
+        if cmd == "saludo":
+            self._speak(speaker, random.choice(["¡Hola! ¿Qué tal estás?", "¡Hola, hola!", "¡Buenas! Aquí estamos."]),
+                        "contento")
+            return "saludo"
+        return f"orden desconocida {cmd}"

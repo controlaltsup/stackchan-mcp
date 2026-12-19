@@ -18,6 +18,7 @@
 #include "playback_service.h"
 #endif
 #include <M5Unified.h>
+#include <Preferences.h>
 #include <SPIFFS.h>
 #include <atomic>
 #include <string.h>
@@ -71,6 +72,38 @@ static char s_subtitle[192] = "";
 static uint32_t s_subtitleUntilMs = 0;
 static char s_statusLine[48] = "";
 static volatile bool s_captionChanged = false;
+static volatile uint8_t s_subtitleSizePct = 0;  // 0: not read from NVS yet
+
+static uint8_t clampSubtitleSize(int pct) {
+    if (pct < SUBTITLE_SIZE_MIN) return SUBTITLE_SIZE_MIN;
+    if (pct > SUBTITLE_SIZE_MAX) return SUBTITLE_SIZE_MAX;
+    return (uint8_t)pct;
+}
+
+uint8_t getSubtitleSizePct() {
+    if (s_subtitleSizePct == 0) {
+        uint8_t pct = SUBTITLE_SIZE_DEFAULT;
+        Preferences prefs;
+        if (prefs.begin("subs", true)) {
+            pct = prefs.getUChar("size", SUBTITLE_SIZE_DEFAULT);
+            prefs.end();
+        }
+        s_subtitleSizePct = clampSubtitleSize(pct);
+    }
+    return s_subtitleSizePct;
+}
+
+uint8_t setSubtitleSizePct(int pct) {
+    const uint8_t kept = clampSubtitleSize(pct);
+    s_subtitleSizePct = kept;
+    Preferences prefs;
+    if (prefs.begin("subs", false)) {
+        prefs.putUChar("size", kept);
+        prefs.end();
+    }
+    s_captionChanged = true;  // redraw the strip at the new size
+    return kept;
+}
 
 // strlcpy that never leaves half a UTF-8 character (á, ñ…) at the end.
 static void copyUtf8Text(char* dst, const char* src, size_t size) {
@@ -377,6 +410,7 @@ static void faceTask(void* param) {
     bool first = true;
     char caption[192] = "";
     char shownCaption[192] = "";
+    getSubtitleSizePct();  // read the saved size once, before drawing
 
     while (true) {
         if (bootSplashHolding()) {  // Wi-Fi toast / portal own the screen
@@ -418,19 +452,22 @@ static void faceTask(void* param) {
         if (dirty) {
             avatar::draw(canvas, face, canvas.width(), canvas.height());
             if (shownCaption[0]) {
-                // Two lines at most (16 px font at 1.05x, 19-dic: y+3..y+37),
-                // white on black, at the bottom. The PC sends long sentences
-                // in short pieces (64 chars max, still fits two lines).
-                const int h = 40;
+                // Two lines at most, white on black, at the bottom. 16 px
+                // font scaled by the size chosen in /status (19-dic; default
+                // 105 %); the strip is as tall as two lines. The PC sends long
+                // sentences in pieces that fit two lines at that size.
+                const float scale = getSubtitleSizePct() / 100.0f;
+                const int lineH = (int)(16.0f * scale + 0.99f);
+                const int h = 2 * lineH + 8;
                 const int y = canvas.height() - h;
                 canvas.fillRect(0, y, canvas.width(), h, TFT_BLACK);
                 canvas.setFont(&fonts::efontJA_16);  // accents, ñ, ¿ ¡
-                canvas.setTextSize(1.05f);  // 5% bigger (19-dic, persona)
+                canvas.setTextSize(scale);
                 canvas.setTextColor(TFT_WHITE, TFT_BLACK);
                 canvas.setTextDatum(textdatum_t::top_left);
                 canvas.setTextWrap(true, false);
                 canvas.setClipRect(0, y, canvas.width(), h);
-                canvas.setCursor(6, y + 3);
+                canvas.setCursor(6, y + 4);
                 canvas.print(shownCaption);
                 canvas.clearClipRect();
                 canvas.setTextSize(1);

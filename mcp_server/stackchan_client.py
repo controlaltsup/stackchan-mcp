@@ -28,6 +28,8 @@ class PcmPlaybackError(RuntimeError):
 
 # base_url -> (subtitles on, time.monotonic() when checked); see subtitles_on_cached
 _SUBTITLES_ON: dict[str, tuple[bool, float]] = {}
+# base_url -> subtitle letter size in % (19-dic, set from /status); 100 if unknown
+_SUBTITLES_SIZE: dict[str, int] = {}
 
 
 class CurlResponse:
@@ -374,14 +376,26 @@ class StackchanClient:
     def show_message(self, text: str, title: str = "Aviso", seconds: int = 5) -> dict:
         return self._json("post", "/message", {"text": text, "title": title, "seconds": int(seconds)})
 
-    def subtitles(self, enabled: bool | None = None) -> dict:
-        if enabled is None:
+    def subtitles(self, enabled: bool | None = None, size_pct: int | None = None) -> dict:
+        if enabled is None and size_pct is None:
             res = self._json("get", "/subtitles", timeout=3.0)
         else:
-            res = self._json("post", "/subtitles", {"enabled": bool(enabled)})
+            body: dict = {}
+            if enabled is not None:
+                body["enabled"] = bool(enabled)
+            if size_pct is not None:
+                body["size_pct"] = int(size_pct)
+            res = self._json("post", "/subtitles", body)
         if res.get("success"):
             _SUBTITLES_ON[self.base_url] = (bool(res.get("enabled")), time.monotonic())
+            if isinstance(res.get("size_pct"), int):
+                _SUBTITLES_SIZE[self.base_url] = res["size_pct"]
         return res
+
+    def subtitle_size_cached(self) -> int:
+        """Letter size in % last reported by the robot (read with the on/off
+        check); 100 for old firmware."""
+        return _SUBTITLES_SIZE.get(self.base_url, 100)
 
     def subtitles_on_cached(self, max_age: float = 120.0) -> bool:
         """Whether this robot shows subtitles, asked at most every max_age s.

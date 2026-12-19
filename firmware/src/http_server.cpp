@@ -1225,7 +1225,8 @@ static void handleBrightness() {
 // Screen messages and subtitles (17-dic)
 // POST /message {"text":"...","title":"Aviso","seconds":5} → card over the
 //   face (1-60 s). Wakes the robot from sleep mode.
-// GET/POST /subtitles {"enabled":bool} → subtitles on/off (saved, off by default)
+// GET/POST /subtitles {"enabled":bool,"size_pct":80-150} → subtitles on/off
+//   (saved, off by default) and/or letter size (saved, 105 %; shows a sample)
 // POST /subtitle {"text":"...","ms":4000} → caption under the face, only if
 //   subtitles are on (the PC sends one for each spoken sentence).
 // ────────────────────────────────────────────
@@ -1298,20 +1299,32 @@ static void handleMessage() {
 static void handleSubtitles() {
     if (server.hasArg("plain")) {
         JsonDocument doc;
-        if (deserializeJson(doc, server.arg("plain")) != DeserializationError::Ok || !doc["enabled"].is<bool>()) {
-            sendJsonError(400, "give {\"enabled\": true|false}");
+        const bool parsed = deserializeJson(doc, server.arg("plain")) == DeserializationError::Ok;
+        const bool hasEnabled = parsed && doc["enabled"].is<bool>();
+        const bool hasSize = parsed && doc["size_pct"].is<int>();
+        if (!hasEnabled && !hasSize) {
+            sendJsonError(400, "give {\"enabled\": true|false} and/or {\"size_pct\": 80-150}");
             return;
         }
-        s_subtitlesOn = doc["enabled"].as<bool>() ? 1 : 0;
-        Preferences prefs;
-        if (prefs.begin("subs", false)) {
-            prefs.putUChar("on", (uint8_t)s_subtitlesOn);
-            prefs.end();
+        if (hasEnabled) {
+            s_subtitlesOn = doc["enabled"].as<bool>() ? 1 : 0;
+            Preferences prefs;
+            if (prefs.begin("subs", false)) {
+                prefs.putUChar("on", (uint8_t)s_subtitlesOn);
+                prefs.end();
+            }
+            if (!s_subtitlesOn) showSubtitle("", 0);
         }
-        if (!s_subtitlesOn) showSubtitle("", 0);
+        if (hasSize) {
+            const uint8_t kept = setSubtitleSizePct(doc["size_pct"].as<int>());
+            // A sample, so the size can be judged on the robot (even if off).
+            showSubtitle("Así se verán los subtítulos, ¿qué tal se leen?", 3000);
+            Serial.printf("[HTTP] POST /subtitles size -> %u%%\n", kept);
+        }
     }
     server.send(200, "application/json",
-                String("{\"success\":true,\"enabled\":") + (subtitlesEnabled() ? "true" : "false") + "}");
+                String("{\"success\":true,\"enabled\":") + (subtitlesEnabled() ? "true" : "false") +
+                ",\"size_pct\":" + String(getSubtitleSizePct()) + "}");
 }
 
 static void handleSubtitle() {

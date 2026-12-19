@@ -2055,8 +2055,46 @@ def set_volume(robot: str, percent: float) -> int:
     return value
 
 
+LIMIT_CEILING = 26000  # ~ -2 dBFS (headroom for the small amp): loud peaks are turned down, never cut flat
+
+
+def limit_gain_curve(samples: "array.array", gain: float, rate: int) -> None:
+    """Multiply samples by gain in place, with a soft limiter: where gain would
+    push a peak past LIMIT_CEILING the gain dips smoothly (5 ms blocks, 10 ms
+    look-ahead, ~60 ms recovery) instead of clipping. Hard clipping at 200 %
+    volume was the crackle on loud syllables and "s" sounds (19-dic: serial
+    log showed the robot idle during the crackle; the WAV had flat-topped peaks)."""
+    n = len(samples)
+    if n == 0:
+        return
+    block = max(1, rate // 200)  # 5 ms
+    nb = (n + block - 1) // block
+    want = []
+    for b in range(nb):
+        peak = max(abs(v) for v in samples[b * block:(b + 1) * block]) or 1
+        want.append(min(gain, LIMIT_CEILING / peak))
+    # Look-ahead: start turning down 2 blocks before a loud block.
+    look = [min(want[max(0, b - 2):b + 3]) for b in range(nb)]
+    # Recovery: gain may rise at most this much per block (~60 ms to recover 2x).
+    rise = max(0.01, (gain - 1.0) / 12) if gain > 1 else 0.05
+    curve = [0.0] * nb
+    g = look[0]
+    for b in range(nb):
+        g = min(look[b], g + rise)
+        curve[b] = g
+    for b in range(nb):
+        g0 = curve[b]
+        g1 = curve[b + 1] if b + 1 < nb else g0
+        base = b * block
+        end = min(n, base + block)
+        span = end - base
+        for k in range(span):
+            v = int(samples[base + k] * (g0 + (g1 - g0) * k / span))
+            samples[base + k] = 32767 if v > 32767 else (-32768 if v < -32768 else v)
+
+
 def scale_wav(path: Any, gain: float) -> Any:
-    """Copy of a 16-bit WAV with its samples multiplied by gain (clipped);
+    """Copy of a 16-bit WAV with its samples multiplied by gain (soft-limited);
     the original if gain is 1 or anything fails."""
     if path is None or abs(gain - 1.0) < 0.01:
         return path
@@ -2071,9 +2109,7 @@ def scale_wav(path: Any, gain: float) -> Any:
         samples.frombytes(frames)
         if sys.byteorder != "little":
             samples.byteswap()
-        for i, v in enumerate(samples):
-            v = int(v * gain)
-            samples[i] = 32767 if v > 32767 else (-32768 if v < -32768 else v)
+        limit_gain_curve(samples, gain, params.framerate * params.nchannels)
         if sys.byteorder != "little":
             samples.byteswap()
         out = src.with_name(f"{src.stem}_vol{int(gain * 100)}.wav")

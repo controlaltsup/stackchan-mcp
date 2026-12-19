@@ -228,6 +228,7 @@ void buildStatusJson(JsonDocument& doc) {
     {
         const MusicStatus m = getMusicStatus();
         audio["music"] = m.playing ? m.path : String("off");
+        audio["music_volume"] = m.volume;  // 16-255, for the /status slider
     }
 
     JsonObject sensors = doc["sensors"].to<JsonObject>();
@@ -340,6 +341,7 @@ select,input{font:inherit;font-size:13px;padding:5px 8px;border:1px solid var(--
 .ab{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 0;border-top:1px solid var(--line)}.ac h3+.ab{border-top:0}
 .ab b{flex:0 0 92px;color:var(--mute);font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.05em}.ab b:empty{visibility:hidden}
 .tg{position:relative;display:inline-block;width:40px;height:22px;flex:0 0 auto}.tg input{opacity:0;width:0;height:0}.tg span{position:absolute;inset:0;background:var(--line);border-radius:22px;cursor:pointer;transition:.2s}.tg span:before{content:"";position:absolute;width:16px;height:16px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.2s;box-shadow:0 1px 2px rgba(0,0,0,.25)}.tg input:checked+span{background:var(--acc)}.tg input:checked+span:before{transform:translateX(18px)}.tg input:disabled+span{opacity:.4;cursor:default}
+.sl{accent-color:var(--acc);width:120px;flex:0 1 120px;min-width:80px}.slv{min-width:44px;font-variant-numeric:tabular-nums}
 #ares{font-family:var(--mono)}
 section.new{animation:hl 1.8s ease-out}@keyframes hl{from{box-shadow:0 0 0 3px var(--acc)}to{box-shadow:var(--sh)}}
 /* Retro: 80s green phosphor terminal */
@@ -352,7 +354,7 @@ section.new{animation:hl 1.8s ease-out}@keyframes hl{from{box-shadow:0 0 0 3px v
 [data-theme=retro] h2:before{content:"[ "}[data-theme=retro] h2:after{content:" ]"}
 [data-theme=retro] button,[data-theme=retro] #rs,[data-theme=retro] #abrb,[data-theme=retro] #amsgb,[data-theme=retro] #aremb,[data-theme=retro] #rplay,[data-theme=retro] #radd,[data-theme=retro] #aph{background:var(--card)!important;color:var(--fg)!important;border:1px solid var(--fg)!important;text-shadow:inherit}
 [data-theme=retro] button:hover{background:var(--fg)!important;color:var(--bg)!important}
-[data-theme=retro] .tg span{border:1px solid var(--fg);background:var(--bg)}[data-theme=retro] .tg span:before{background:var(--fg);box-shadow:none;top:2px}[data-theme=retro] .tg input:checked+span{background:var(--line)}
+[data-theme=retro] .tg span{border:1px solid var(--fg);background:var(--bg)}[data-theme=retro] .tg span:before{background:var(--fg);box-shadow:none;top:2px}[data-theme=retro] .tg input:checked+span{background:var(--line)}[data-theme=retro] .sl{accent-color:var(--fg)}
 [data-theme=retro] img{filter:grayscale(1) sepia(1) hue-rotate(60deg) saturate(3) brightness(.9)}
 </style></head><body>
 <header><h1>Stack-chan</h1><span id="st">loading…</span><span class="hd"><a href="/ayuda">Guía</a><select id="thm" title="Estilo"><option value="">Estilo normal</option><option value="retro">Estilo retro 80s</option></select><button id="rs">Rescan Grove</button></span></header>
@@ -368,7 +370,7 @@ section.new{animation:hl 1.8s ease-out}@keyframes hl{from{box-shadow:0 0 0 3px v
 <div class="ab"><b>Luces</b><button data-p="/led" data-b='{"r":255,"g":0,"b":0}' style="background:#c0392b">Rojo</button><button data-p="/led" data-b='{"r":0,"g":200,"b":0}' style="background:#1f8a4c">Verde</button><button data-p="/led" data-b='{"r":0,"g":80,"b":255}' style="background:#2f6fdf">Azul</button><button data-p="/led" data-b='{"r":255,"g":120,"b":0}' style="background:#d97a00">Naranja</button><button data-p="/led" data-b='{"r":200,"g":0,"b":255}' style="background:#8e44ad">Morado</button><button data-p="/led" data-b='{"r":255,"g":255,"b":255}' style="background:#888">Blanco</button><button data-p="/led" data-b='{"rainbow":true}' style="background:linear-gradient(90deg,#e74c3c,#f39c12,#f1c40f,#2ecc71,#3498db,#9b59b6)">Arcoíris</button><button data-p="/led" data-b='{"r":0,"g":0,"b":0}' style="background:#333">Apagar</button></div>
 <div class="ab"><b>Efectos</b><button data-p="/led" data-b='{"effect":"breathe"}' style="background:radial-gradient(circle,#7fb2ff,#1c3f8a)">Respirar</button><button data-p="/led" data-b='{"effect":"wave"}' style="background:linear-gradient(90deg,#111,#2f6fdf,#9fd0ff)">Ola</button><button data-p="/led" data-b='{"effect":"rainbow"}' style="background:conic-gradient(#e74c3c,#f1c40f,#2ecc71,#3498db,#9b59b6,#e74c3c)">Arcoíris girando</button><button data-p="/led" data-b='{"effect":"random"}' style="background:linear-gradient(135deg,#e84393,#f39c12,#00b894,#0984e3)">Aleatorio</button><button data-p="/led" data-b='{"effect":"none"}' style="background:#555">Parar efecto</button><small>Respirar y Ola usan el color puesto (con las luces apagadas, van cambiando de color).</small></div>
 <div class="ab"><b>Brillo auto</b><label class="tg"><input type="checkbox" id="tab"><span></span></label><input id="abr" type="range" min="10" max="255" value="65" style="width:120px"><button id="abrb">Fijar brillo</button></div>
-<div class="ab"><b>Subtítulos</b><label class="tg"><input type="checkbox" id="tsu"><span></span></label><button id="aszm" title="Letra más pequeña">A−</button><span id="aszv">105 %</span><button id="aszp" title="Letra más grande">A+</button></div>
+<div class="ab"><b>Subtítulos</b><label class="tg"><input type="checkbox" id="tsu"><span></span></label><small>Letra</small><input id="asz" class="sl" type="range" min="80" max="150" step="5" value="105" title="Tamaño de letra"><span id="aszv" class="slv">105 %</span></div>
 <div class="ab"><b>Mensaje</b><input id="amsg" maxlength="90" placeholder="Texto para la pantalla"><button id="amsgb">Mostrar 10 s</button></div>
 </div>
 <div class="ac"><h3>Tiempo</h3>
@@ -377,14 +379,16 @@ section.new{animation:hl 1.8s ease-out}@keyframes hl{from{box-shadow:0 0 0 3px v
 <div class="ab"><b>Alarma</b><button data-p="/reminders/stop">Parar alarma</button></div>
 </div>
 <div class="ac"><h3>Radio <small id="rst">—</small></h3>
-<div class="ab"><b>Encendida</b><label class="tg"><input type="checkbox" id="tra"><span></span></label><button data-r="prev">⏮</button><button data-r="next">⏭</button><button data-r="vol_down">Vol −</button><button data-r="vol_up">Vol +</button></div>
+<div class="ab"><b>Encendida</b><label class="tg"><input type="checkbox" id="tra"><span></span></label><button data-r="prev">⏮</button><button data-r="next">⏭</button></div>
+<div class="ab"><b>Volumen</b><input id="rvol" class="sl" type="range" min="5" max="100" step="5" value="40" title="Volumen de la radio"><span id="rvolv" class="slv">—</span></div>
 <div class="ab"><b>Emisora</b><select id="rsel"><option value="">Elegir…</option></select><button id="rrm" style="display:none">🗑 Quitar</button></div>
 <div class="ab"><b>A mano</b><input id="rname" maxlength="24" placeholder="Nombre" style="width:110px"><input id="rurl" maxlength="300" placeholder="Dirección (http…)" style="flex:1;min-width:160px"></div>
 <div class="ab"><b></b><button id="rplay">▶ Probar</button><button id="radd">➕ Guardar</button></div>
 <div class="ab"><b></b><small id="rmsg"></small></div>
 </div>
 <div class="ac"><h3>Música SD y cámara</h3>
-<div class="ab"><b>Música SD</b><button data-p="/sd/play" data-b='{"path":""}'>Poner</button><button data-p="/sd/next">Siguiente</button><button data-p="/sd/stop">Parar</button><button data-p="/sd/volume" data-b='{"step":-1}'>Vol −</button><button data-p="/sd/volume" data-b='{"step":1}'>Vol +</button><button data-p="/sd/show">Ver la SD</button></div>
+<div class="ab"><b>Música SD</b><button data-p="/sd/play" data-b='{"path":""}'>Poner</button><button data-p="/sd/next">Siguiente</button><button data-p="/sd/stop">Parar</button><button data-p="/sd/show">Ver la SD</button></div>
+<div class="ab"><b>Volumen SD</b><input id="svol" class="sl" type="range" min="16" max="255" step="1" value="128" title="Volumen de la música SD"><span id="svolv" class="slv">—</span></div>
 <div class="ab"><b>Fotos SD</b><button data-p="/sd/slideshow" data-b='{"dir":"/fotos","seconds":5}'>▶ Carrusel</button><button data-p="/sd/slideshow" data-b='{"stop":true}'>⏹ Parar</button></div>
 <div class="ab"><b>Cámara</b><button id="aph">Hacer foto</button></div>
 </div>
@@ -482,9 +486,17 @@ $('#radd').onclick=()=>{const x=rIn();if(!x)return;if(!x.n){$('#ares').textConte
 // Switches: show the robot's state, unless clicked in the last 5 s.
 let tgT=0;const tgs=[['#tsl',d=>!(d.modes&&d.modes.sleep),v=>['/sleep',{sleep:!v}]],['#tab',d=>!!(d.modes&&d.modes.auto_dim),v=>['/brightness',{auto:v}]],['#tsu',d=>!!(d.modes&&d.modes.subtitles),v=>['/subtitles',{enabled:v}]],['#tra',d=>!!(d.radio&&d.radio.on),v=>['/radio/cmd',{action:v?'play':'stop'}]]];
 tgs.forEach(([id,,mk])=>{$(id).onchange=e=>{tgT=Date.now();const [p,b]=mk(e.target.checked);act(p,JSON.stringify(b),null);};});
-let szT=0,szV=0;function szSync(d){const v=d.modes&&d.modes.subtitle_size;if(!v||Date.now()-szT<5000)return;szV=v;$('#aszv').textContent=v+' %';}
-function szStep(k,btn){const v=Math.min(150,Math.max(80,(szV||105)+k));szV=v;szT=Date.now();$('#aszv').textContent=v+' %';act('/subtitles',JSON.stringify({size_pct:v}),btn);}
-$('#aszm').onclick=()=>szStep(-5,$('#aszm'));$('#aszp').onclick=()=>szStep(5,$('#aszp'));
+function szSync(d){szS.sync(d.modes&&d.modes.subtitle_size||null);svS.sync(d.audio&&d.audio.music_volume!=null?d.audio.music_volume:null);
+ const r=d.radio,live=!!(r&&r.age_s<=15);$('#rvol').disabled=!live;rvS.sync(live&&r.volume!=null?r.volume:null);if(!live)$('#rvolv').textContent='—';}
+// Sliders (19-dic): the label follows while dragging; the order goes on release.
+// For 5 s after the last touch the robot's value doesn't move the slider.
+function slider(id,lab,fmt,send){const el=$(id);const o={t:0};
+ el.oninput=()=>{o.t=Date.now();$(lab).textContent=fmt(+el.value);};
+ el.onchange=()=>{o.t=Date.now();$(lab).textContent=fmt(+el.value);send(+el.value);};
+ o.sync=v=>{if(v==null||isNaN(v)||Date.now()-o.t<5000)return;el.value=v;$(lab).textContent=fmt(+el.value);};return o;}
+const szS=slider('#asz','#aszv',v=>v+' %',v=>act('/subtitles',JSON.stringify({size_pct:v}),null));
+const svS=slider('#svol','#svolv',v=>Math.round(v*100/255)+' %',v=>act('/sd/volume',JSON.stringify({volume:v}),null));
+const rvS=slider('#rvol','#rvolv',v=>v+'',v=>act('/radio/cmd',JSON.stringify({action:'volume',volume:v}),null));
 function tgSync(d){$('#tra').disabled=!(d.radio&&d.radio.age_s<=15);if(Date.now()-tgT<5000)return;tgs.forEach(([id,get])=>{$(id).checked=get(d)&&!$(id).disabled;});$('#tsll').textContent=(d.modes&&d.modes.sleep)?'dormido':'despierto';}
 let rsKeys='';
 function radioInfo(d){const r=d.radio,el=$('#rst');if(!r||r.age_s>15){rCur='';$('#rrm').style.display='none';$('#rmsg').textContent='';}if(!r){el.textContent='sin datos del PC';return;}

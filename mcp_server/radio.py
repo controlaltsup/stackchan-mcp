@@ -1023,8 +1023,14 @@ class Radio:
             i = keys.index(key) if key in keys else 0
             i = (i + (1 if action == "next" else -1)) % len(keys)
             return self.play(keys[i], robot, volume)
-        if action in {"vol_up", "vol_down"}:
-            volume = max(5, min(100, volume + (10 if action == "vol_up" else -10)))
+        if action in {"vol_up", "vol_down", "volume"}:
+            if action == "volume":  # slider in /status (19-dic)
+                try:
+                    volume = max(5, min(100, int(cmd.get("volume"))))
+                except (TypeError, ValueError):
+                    return "volumen no válido"
+            else:
+                volume = max(5, min(100, volume + (10 if action == "vol_up" else -10)))
             if st["on"]:
                 return self.set_volume(robot, volume)
 

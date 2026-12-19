@@ -894,6 +894,7 @@ static void handleCameraTune() {
 // ────────────────────────────────────────────
 // Web radio buttons (18-dic). The radio runs on the PC, which polls the robot:
 //   POST /radio/cmd {"action":"play|stop|next|prev|vol_up|vol_down","station":"rockfm"}
+//        or {"action":"volume","volume":5-100} (slider in /status, 19-dic)
 //        keeps only the LAST order (a new one replaces it)
 //   GET  /radio/cmd?take=1 → the order and clears it ({} if none; orders older
 //        than 10 s are dropped). Loop task only, so take is atomic.
@@ -904,6 +905,7 @@ static char s_radioCmdAction[12] = "";
 static char s_radioCmdStation[32] = "";
 static char s_radioCmdUrl[304] = "";   // play / add: a stream typed by hand
 static char s_radioCmdName[64] = "";   // add: name to show in the list
+static int s_radioCmdVolume = -1;     // volume: 5-100
 static uint32_t s_radioCmdMs = 0;
 static constexpr uint32_t RADIO_CMD_MAX_AGE_MS = 10000;
 
@@ -915,7 +917,7 @@ static void handleRadioCmd() {
             return;
         }
         const char* action = doc["action"] | "";
-        static const char* const kActions[] = {"play", "stop", "next", "prev", "vol_up", "vol_down", "add", "remove"};
+        static const char* const kActions[] = {"play", "stop", "next", "prev", "vol_up", "vol_down", "add", "remove", "volume"};
         bool ok = false;
         for (const char* a : kActions) ok = ok || strcmp(action, a) == 0;
         const char* station = doc["station"] | "";
@@ -939,6 +941,9 @@ static void handleRadioCmd() {
         const bool isRemove = strcmp(action, "remove") == 0;
         if (ok && isAdd && (!*url || !*name)) ok = false;       // add needs both
         if (ok && isRemove && !*station) ok = false;            // remove needs the key
+        const bool isVolume = strcmp(action, "volume") == 0;
+        const int volume = doc["volume"].is<int>() ? doc["volume"].as<int>() : -1;
+        if (ok && isVolume && (volume < 5 || volume > 100)) ok = false;  // volume needs 5-100
         if (!ok || !stationOk || !urlOk || !nameOk) {
             server.send(400, "application/json", "{\"success\":false,\"error\":\"bad action, station, url or name\"}");
             return;
@@ -947,6 +952,7 @@ static void handleRadioCmd() {
         strlcpy(s_radioCmdStation, (isPlay || isRemove) ? station : "", sizeof(s_radioCmdStation));
         strlcpy(s_radioCmdUrl, (isPlay || isAdd) ? url : "", sizeof(s_radioCmdUrl));
         strlcpy(s_radioCmdName, (isPlay || isAdd) ? name : "", sizeof(s_radioCmdName));
+        s_radioCmdVolume = isVolume ? volume : -1;
         s_radioCmdMs = millis();
         if (s_radioCmdMs == 0) s_radioCmdMs = 1;
         server.send(200, "application/json", "{\"success\":true}");
@@ -963,6 +969,7 @@ static void handleRadioCmd() {
     out["station"] = s_radioCmdStation;
     if (s_radioCmdUrl[0]) out["url"] = s_radioCmdUrl;
     if (s_radioCmdName[0]) out["name"] = s_radioCmdName;
+    if (s_radioCmdVolume >= 0) out["volume"] = s_radioCmdVolume;
     out["age_ms"] = now - s_radioCmdMs;
     if (server.arg("take") == "1") s_radioCmdMs = 0;
     String body;

@@ -418,13 +418,14 @@ static void faceTask(void* param) {
         if (dirty) {
             avatar::draw(canvas, face, canvas.width(), canvas.height());
             if (shownCaption[0]) {
-                // Two lines at most (16 px font: y+3..y+35), white on black,
-                // at the bottom. The PC sends long sentences in short pieces.
+                // Two lines at most (16 px font at 1.05x, 19-dic: y+3..y+37),
+                // white on black, at the bottom. The PC sends long sentences
+                // in short pieces (64 chars max, still fits two lines).
                 const int h = 40;
                 const int y = canvas.height() - h;
                 canvas.fillRect(0, y, canvas.width(), h, TFT_BLACK);
                 canvas.setFont(&fonts::efontJA_16);  // accents, ñ, ¿ ¡
-                canvas.setTextSize(1);
+                canvas.setTextSize(1.05f);  // 5% bigger (19-dic, persona)
                 canvas.setTextColor(TFT_WHITE, TFT_BLACK);
                 canvas.setTextDatum(textdatum_t::top_left);
                 canvas.setTextWrap(true, false);
@@ -432,6 +433,7 @@ static void faceTask(void* param) {
                 canvas.setCursor(6, y + 3);
                 canvas.print(shownCaption);
                 canvas.clearClipRect();
+                canvas.setTextSize(1);
                 canvas.setFont(&fonts::Font0);
             }
             if (takeDisplay(pdMS_TO_TICKS(200))) {

@@ -173,6 +173,28 @@ def parse_colour(colour: str) -> tuple[int, int, int]:
     return tuple(int(hex_value[i:i + 2], 16) for i in (0, 2, 4))  # type: ignore[return-value]
 
 
+# Animated LED effects in the firmware (19-dic). Spanish names accepted.
+LED_EFFECTS = {
+    "breathe": "breathe", "respirar": "breathe", "respira": "breathe", "parpadeo": "breathe",
+    "wave": "wave", "ola": "wave",
+    "rainbow": "rainbow", "arcoiris": "rainbow", "arcoíris": "rainbow", "arco": "rainbow",
+    "random": "random", "aleatorio": "random", "fiesta": "random",
+    "none": "none", "parar": "none", "ninguno": "none",
+}
+LED_EFFECT_LABELS = {"breathe": "respirar", "wave": "ola", "rainbow": "arcoíris girando",
+                     "random": "aleatorio", "none": "sin efecto"}
+
+
+def parse_led_spec(spec: str) -> tuple[str | None, tuple[int, int, int] | None]:
+    """'azul' -> (None, rgb); 'ola', 'ola azul', 'respirar:rosa', 'aleatorio'
+    -> (effect, rgb or None)."""
+    words = [w for w in re.split(r"[\s:,/+]+", (spec or "").strip().lower()) if w]
+    if words and words[0] in LED_EFFECTS:
+        rest = " ".join(words[2:] if words[0] == "arco" and words[1:2] == ["iris"] else words[1:])
+        return LED_EFFECTS[words[0]], (parse_colour(rest) if rest else None)
+    return None, parse_colour(spec)
+
+
 def dim(rgb: tuple[int, int, int], factor: float = 0.15) -> tuple[int, int, int]:
     return tuple(int(c * factor) for c in rgb)  # type: ignore[return-value]
 
@@ -343,6 +365,20 @@ class Duo:
         self.mark(f"luces {robot}")
         return self.client(robot).set_led(*rgb, index)
 
+    def led_fx(self, robot: str, effect: str, rgb: tuple[int, int, int] | None = None,
+               seconds: float = 0, period_ms: int = 0) -> dict:
+        """Firmware LED animation. A robot on older firmware (no "effect" in
+        the answer, LEDs set to black) gets a plain colour instead."""
+        self.mark(f"luces {robot}")
+        client = self.client(robot)
+        res = client.set_led_effect(effect, rgb, period_ms, int(max(0.0, seconds) * 1000))
+        if res.get("success") and "effect" not in res:
+            if effect == "none":
+                return client.set_led(*self.colour[robot])
+            fallback = rgb or (self.colour[robot] if effect in ("breathe", "wave") else parse_colour("purple"))
+            return client.set_led(*fallback)
+        return res
+
     def face(self, robot: str, face: str) -> dict:
         if face not in VALID_FACES:
             raise ValueError(f"cara desconocida '{face}'. Opciones: {', '.join(VALID_FACES)}")
@@ -364,21 +400,29 @@ class Duo:
         })
 
     def wait_playback_end(self, robot: str, text_len: int = 0, max_wait: float | None = None,
-                          handoff_at: float | None = None) -> bool:
+                          handoff_at: float | None = None, expected_end: float | None = None) -> bool:
         """Poll the robot until it stops playing. Returns False on timeout.
         handoff_at (time.monotonic()): return then even if it still sounds,
-        so the other robot can start downloading its line (dialogues)."""
+        so the other robot can start downloading its line (dialogues).
+        expected_end: when the line should end; no polling until just before
+        it, then fast polling. Without either, the old slow polling (0.25 s):
+        polling twice as often during a long line (a news headline) went with
+        a crackle on Claude (19-dic), so the robot is left alone while it talks."""
         self.mark(f"esperar a que {robot} acabe de hablar")
         client = self.client(robot)
         limit = max_wait if max_wait is not None else min(5.0 + text_len * 0.12, 90.0)
         deadline = time.monotonic() + limit
+        fast = handoff_at is not None or expected_end is not None
         if handoff_at is not None:
             deadline = min(deadline, max(handoff_at, time.monotonic() + 0.1))
+        wake = handoff_at if handoff_at is not None else expected_end
+        if wake is not None:
             # Nothing to learn from polling while the line is surely playing.
-            nap = handoff_at - time.monotonic() - 0.6
+            nap = wake - time.monotonic() - 0.6
             if nap > 0:
                 time.sleep(nap)
-        time.sleep(0.15)
+        time.sleep(0.15 if fast else 0.4)
+        poll = 0.12 if fast else 0.25
         quiet_polls = 0
         while time.monotonic() < deadline:
             try:
@@ -395,7 +439,7 @@ class Duo:
             quiet_polls = 0 if busy else quiet_polls + 1
             if quiet_polls >= 2:
                 return True
-            time.sleep(0.12)
+            time.sleep(poll)
         return handoff_at is not None
 
     # ---- sounds generated on the PC (no audio files needed) ----------------
@@ -739,7 +783,8 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
                         if (not last and seconds and HANDOFF_MS > 0 and pause_ms <= 0
                                 and not gesture and not result.startswith("⚠️")):
                             handoff = started + seconds - HANDOFF_MS / 1000
-                        duo.wait_playback_end(robot, len(text), handoff_at=handoff)
+                        duo.wait_playback_end(robot, len(text), handoff_at=handoff,
+                                              expected_end=started + seconds if seconds else None)
                     if gesture in {"nod", "shake"}:
                         duo.gesture(robot, gesture, limited=True)
                     log.append(f"{robot}: {text}" + ("" if ok else f"  [{result}]")
@@ -789,20 +834,23 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
     def stackchan_duo_pose(face_a: str = "", face_b: str = "", led_a: str = "", led_b: str = "") -> str:
         """Pone a la vez caras y/o LEDs de los dos robots. Deja vacío lo que no quieras cambiar.
         Caras: calm, thinking, happy, sleepy, shy, smug, pouty, sad, dizzy. LEDs: nombre (rojo, azul,
-        verde, rosa...) o código hex."""
+        verde, rosa...), código hex o un efecto animado: respirar, ola, arcoiris, aleatorio
+        (con color opcional: "ola azul", "respirar rosa")."""
         def run() -> str:
             jobs: dict[str, Callable[[], Any]] = {}
             for r, face, colour in (("A", face_a, led_a), ("B", face_b, led_b)):
                 if not face and not colour:
                     continue
-                rgb = parse_colour(colour) if colour else None
+                fx, rgb = parse_led_spec(colour) if colour else (None, None)
                 if face and face not in VALID_FACES:
                     return f"❌ cara desconocida '{face}'"
 
-                def job(r=r, face=face, rgb=rgb):
+                def job(r=r, face=face, rgb=rgb, fx=fx):
                     if face:
                         duo.face(r, face)
-                    if rgb is not None:
+                    if fx:
+                        duo.led_fx(r, fx, rgb)
+                    elif rgb is not None:
                         duo.led(r, rgb)
                     return {"success": True}
                 jobs[r] = job
@@ -827,6 +875,28 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
                 time.sleep(clamp(delay_ms, 0, 5000) / 1000)
                 res["B"] = duo.gesture("B", gesture, limited)
             return f"🤖 {gesture}: " + ", ".join(f"{r}={'ok' if v.get('success') else v}" for r, v in res.items())
+        return safe(run)
+
+    @mcp.tool()
+    def stackchan_duo_lights(effect: str = "random", robot: str = "both", colour: str = "",
+                             seconds: int = 0, speed_ms: int = 0) -> str:
+        """Efectos de luz animados en los 12 LEDs: respirar (sube y baja la luz), ola (se
+        encienden los siguientes mientras se apagan los anteriores), arcoiris (arcoíris que gira),
+        aleatorio (va cambiando entre los tres y de color) o parar. robot: both, A (Claude) o
+        B (Claudia). colour opcional (nombre o hex) para respirar/ola; vacío = el color que
+        tienen puesto, o colores cambiantes si están apagados. seconds 0 = hasta otro color
+        (se apagan solos si nadie interactúa); si no, vuelve al color de antes. speed_ms =
+        duración de un ciclo (vacío = velocidad normal)."""
+        def run() -> str:
+            fx = LED_EFFECTS.get((effect or "").strip().lower())
+            if not fx:
+                return "❌ effect: respirar, ola, arcoiris, aleatorio o parar"
+            rgb = parse_colour(colour) if colour else None
+            secs = clamp(seconds, 0, 600)
+            res = duo.both({r: (lambda r=r: duo.led_fx(r, fx, rgb, secs, int(clamp(speed_ms, 0, 20000))))
+                            for r in duo.targets(robot)})
+            return f"✨ Luces {LED_EFFECT_LABELS[fx]}: " + ", ".join(
+                f"{r}={'ok' if v.get('success') else v}" for r, v in res.items())
         return safe(run)
 
     # ---- choreographies: timed scenes for both robots ------------------------
@@ -917,8 +987,9 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
             col = white if k % 2 else (0, 0, 0)
             duo.both({r: (lambda r=r, c=col: duo.led(r, c)) for r in ("A", "B")})
         at(t + 3.0)
-        duo.both({r: (lambda r=r: (duo.face(r, "happy"), duo.play_fx(r, FX["ta-da"]))) for r in ("A", "B")})
-        time.sleep(1.0)
+        duo.both({r: (lambda r=r: (duo.face(r, "happy"), duo.play_fx(r, FX["ta-da"]),
+                                   duo.led_fx(r, "rainbow", None, 0, 1500))) for r in ("A", "B")})
+        time.sleep(3.0)
 
     def choreo_canon() -> None:
         at = choreo_clock()
@@ -1056,6 +1127,9 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
                 if sound:
                     duo.both({r: (lambda r=r: duo.play_fx(r, FX["subida"])) for r in ("A", "B")})
                     time.sleep(0.6)
+                if style == "ola":  # a light wave runs along the LEDs, one tempo per pass
+                    duo.both({r: (lambda r=r: duo.led_fx(r, "wave", None, n * tempo + 1.5, int(tempo * 1000)))
+                              for r in ("A", "B")})
                 for i, (x, y) in enumerate(steps):
                     t0 = time.monotonic()
                     jobs: dict[str, Callable[[], Any]] = {}
@@ -1068,11 +1142,10 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
                             "B": lambda: (duo.move("B", -x, y, speed), duo.led("B", col)),
                         }
                     elif style == "ola":
-                        jobs["A"] = lambda: (duo.move("A", x, y, speed), duo.led("A", col))
+                        jobs["A"] = lambda: duo.move("A", x, y, speed)
                         if i > 0:
                             px, py = steps[i - 1]
-                            pcol = palette[(i - 1) % len(palette)]
-                            jobs["B"] = lambda: (duo.move("B", px, py, speed), duo.led("B", pcol))
+                            jobs["B"] = lambda: duo.move("B", px, py, speed)
                     else:  # turnos
                         r = "A" if i % 2 == 0 else "B"
                         jobs[r] = lambda r=r: (duo.move(r, x, y, speed), duo.led(r, col))
@@ -1124,6 +1197,9 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
         effect:
           pingpong  - se pasan un "pitido" con asentimiento y luces, como una pelota.
           luces     - una luz recorre los 12 LEDs de un robot y salta al otro.
+          ola       - una ola de luz pasa de un robot al otro, cambiando de color.
+          respirar  - los dos "respiran" luz por turnos, uno sube mientras el otro baja.
+          fiesta    - los dos con luces aleatorias (respirar, ola, arcoíris) y cara feliz.
           contagio  - una emoción salta de uno a otro (feliz, chulo, vergüenza, sueño).
           susto     - uno se asusta y el otro gira a mirarle; luego se calman los dos.
           eco       - uno niega, el otro le imita, y acaban asintiendo los dos.
@@ -1158,6 +1234,27 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
                                 time.sleep(0.04)
                             duo.led(r, (0, 0, 0), 11)
                     duo.both({r: (lambda r=r: duo.led(r, duo.colour[r])) for r in ("A", "B")})
+                elif effect == "ola":
+                    duo.both({r: (lambda r=r: duo.led(r, (0, 0, 0))) for r in ("A", "B")})
+                    for i in range(n):
+                        for r in (first, second):
+                            col = parse_colour(RAINBOW[(i * 2 + (r == second)) % len(RAINBOW)])
+                            duo.led_fx(r, "wave", col, 2.6, 800)
+                            time.sleep(2.4)
+                    duo.both({r: (lambda r=r: duo.led(r, duo.colour[r])) for r in ("A", "B")})
+                elif effect == "respirar":
+                    period = 2400
+                    duo.led_fx(first, "breathe", duo.colour[first], n * 2.4 + 1.2, period)
+                    time.sleep(period / 2000)  # half a breath later: one up while the other goes down
+                    duo.led_fx(second, "breathe", duo.colour[second], n * 2.4, period)
+                    time.sleep(n * 2.4 + 0.2)
+                    duo.both({r: (lambda r=r: duo.led(r, duo.colour[r])) for r in ("A", "B")})
+                elif effect == "fiesta":
+                    secs = 6.0 * n
+                    duo.both({r: (lambda r=r: (duo.face(r, "happy"), duo.led_fx(r, "random", None, secs)))
+                              for r in ("A", "B")})
+                    time.sleep(secs)
+                    duo.both({r: (lambda r=r: (duo.face(r, "calm"), duo.led(r, duo.colour[r]))) for r in ("A", "B")})
                 elif effect == "contagio":
                     emotions = [("happy", "yellow"), ("smug", "purple"), ("shy", "pink"), ("sleepy", "warm")]
                     for i in range(n):
@@ -1191,7 +1288,7 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
                         time.sleep(1.0)
                     duo.both({r: (lambda r=r: (duo.gesture(r, "nod"), duo.face(r, "happy"))) for r in ("A", "B")})
                 else:
-                    return "❌ effect: pingpong, luces, contagio, susto o eco"
+                    return "❌ effect: pingpong, luces, ola, respirar, fiesta, contagio, susto o eco"
             return f"✨ Efecto '{effect}' terminado ({n} rondas, empieza {robot_label(first)})"
         return safe(run)
 
@@ -1680,6 +1777,7 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
         "look": stackchan_duo_look,
         "gesture": stackchan_duo_gesture,
         "pose": stackchan_duo_pose,
+        "lights": stackchan_duo_lights,
         "say": stackchan_duo_say,
         "find": stackchan_duo_find,
         "photo": lambda **kw: stackchan_duo_photo(**kw),  # defined below
@@ -2465,6 +2563,9 @@ class Autopilot:
     def play_random(self) -> str:
         kinds = ["dialogue", "dance", "chain", "look", "gesture", "pose"]
         weights = [4, 2, 3, 2, 1, 1]
+        if "lights" in self.tools:
+            kinds.append("luces")
+            weights.append(1)
         if "say" in self.tools and time.monotonic() - self.last_titular >= TITULAR_MIN_INTERVAL:
             kinds.append("titular")
             weights.append(1)
@@ -2511,7 +2612,7 @@ class Autopilot:
             tools["dance"](style=style, beats=random.choice([4, 6, 8]), tempo_ms=random.choice([600, 700, 900]))
             return f"baile {style}"
         if kind == "chain":
-            effect = random.choice(["pingpong", "luces", "contagio", "susto", "eco"])
+            effect = random.choice(["pingpong", "luces", "ola", "respirar", "fiesta", "contagio", "susto", "eco"])
             tools["chain"](effect=effect, rounds=random.randint(1, 2), starter=random.choice("AB"))
             return f"efecto {effect}"
         if kind == "look":
@@ -2524,10 +2625,24 @@ class Autopilot:
             gesture = random.choice(["nod", "shake"])
             tools["gesture"](gesture=gesture, delay_ms=random.choice([0, 600]), limited=True)
             return f"gesto {gesture}"
+        if kind == "luces":
+            fx = random.choice(["respirar", "ola", "arcoiris", "aleatorio"])
+            same = random.random() < 0.5
+            secs = random.choice([15, 20, 25])
+            if same:
+                tools["lights"](effect=fx, robot="both", seconds=secs)
+            else:
+                tools["lights"](effect=fx, robot="A", seconds=secs)
+                tools["lights"](effect=random.choice(["respirar", "ola", "arcoiris", "aleatorio"]),
+                                robot="B", seconds=secs)
+            return f"luces {fx}" + ("" if same else " (distintas)")
         faces = ["happy", "smug", "shy", "thinking", "calm"]
         colours = ["cyan", "pink", "yellow", "purple", "green", "orange"]
+        def led_pick() -> str:
+            col = random.choice(colours)
+            return f"{random.choice(['respirar', 'ola'])} {col}" if random.random() < 0.35 else col
         tools["pose"](face_a=random.choice(faces), face_b=random.choice(faces),
-                      led_a=random.choice(colours), led_b=random.choice(colours))
+                      led_a=led_pick(), led_b=led_pick())
         return "caras y luces"
 
     # ---- "buscarse": find each other by infrared, then celebrate -------------

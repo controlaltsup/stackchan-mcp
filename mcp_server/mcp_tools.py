@@ -694,11 +694,32 @@ def register_tools(mcp, client: Any, config: StackchanConfig, image_cls):
             return f"❌ Error: {exc}"
 
     @mcp.tool()
-    def stackchan_led(color: str = "off", index: int = -1) -> str:
+    def stackchan_led(color: str = "off", index: int = -1, effect: str = "", seconds: int = 0) -> str:
         """Set the colour of Stack-chan's 12 body LEDs (0-5 left, 6-11 right).
         color: a name (off, red, green, blue, yellow, orange, purple, pink, cyan, white,
-        warm) or a hex code like "#ff8800". index: -1 for all LEDs, or 0-11 for one."""
-        audit_tool_call("stackchan_led", color=color, index=index)
+        warm) or a hex code like "#ff8800". index: -1 for all LEDs, or 0-11 for one.
+        effect (optional, animated): breathe/respirar, wave/ola, rainbow/arcoiris,
+        random/aleatorio, none/parar. With an effect, color is optional ("off" = keep the
+        colour showing, or changing colours if the LEDs are off); seconds 0 = until another
+        colour, otherwise it goes back to the previous colour after that many seconds."""
+        audit_tool_call("stackchan_led", color=color, index=index, effect=effect, seconds=seconds)
+        if effect:
+            from .duo import LED_EFFECTS, LED_EFFECT_LABELS, parse_colour
+            fx = LED_EFFECTS.get(effect.strip().lower())
+            if not fx:
+                return "❌ effect: breathe, wave, rainbow, random or none"
+            try:
+                rgb = None if color.strip().lower() in ("", "off", "apagado") else parse_colour(color)
+                result = client.set_led_effect(fx, rgb, 0, int(max(0, min(600, seconds)) * 1000))
+                if result.get("success") and "effect" in result:
+                    return f"✨ LEDs: {LED_EFFECT_LABELS[fx]}"
+                if result.get("success"):
+                    return "⚠️ This firmware has no LED effects yet (flash the new firmware)"
+                return f"❌ LED effect failed: {result}"
+            except requests.RequestException as exc:
+                return format_device_request_error(exc)
+            except Exception as exc:
+                return f"❌ Error: {exc}"
         named = {
             "off": (0, 0, 0), "red": (255, 0, 0), "green": (0, 255, 0),
             "blue": (0, 0, 255), "yellow": (255, 200, 0), "orange": (255, 100, 0),

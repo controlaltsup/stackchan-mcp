@@ -182,6 +182,7 @@ void buildStatusJson(JsonDocument& doc) {
     led["uniform"] = uniform;
     led["on"] = isLedOutputOn();         // false: dark (idle or sleep), colour kept
     led["battery_low"] = isBatteryLow();
+    if (*getLedAnimationName()) led["anim"] = getLedAnimationName();
     if (fxActive) {
         hexColor(hex, fx);
         led["effect"] = hex;
@@ -364,6 +365,7 @@ section.new{animation:hl 1.8s ease-out}@keyframes hl{from{box-shadow:0 0 0 3px v
 </div>
 <div class="ac"><h3>Luces y pantalla</h3>
 <div class="ab"><b>Luces</b><button data-p="/led" data-b='{"r":255,"g":0,"b":0}' style="background:#c0392b">Rojo</button><button data-p="/led" data-b='{"r":0,"g":200,"b":0}' style="background:#1f8a4c">Verde</button><button data-p="/led" data-b='{"r":0,"g":80,"b":255}' style="background:#2f6fdf">Azul</button><button data-p="/led" data-b='{"r":255,"g":120,"b":0}' style="background:#d97a00">Naranja</button><button data-p="/led" data-b='{"r":200,"g":0,"b":255}' style="background:#8e44ad">Morado</button><button data-p="/led" data-b='{"r":255,"g":255,"b":255}' style="background:#888">Blanco</button><button data-p="/led" data-b='{"rainbow":true}' style="background:linear-gradient(90deg,#e74c3c,#f39c12,#f1c40f,#2ecc71,#3498db,#9b59b6)">Arcoíris</button><button data-p="/led" data-b='{"r":0,"g":0,"b":0}' style="background:#333">Apagar</button></div>
+<div class="ab"><b>Efectos</b><button data-p="/led" data-b='{"effect":"breathe"}' style="background:radial-gradient(circle,#7fb2ff,#1c3f8a)">Respirar</button><button data-p="/led" data-b='{"effect":"wave"}' style="background:linear-gradient(90deg,#111,#2f6fdf,#9fd0ff)">Ola</button><button data-p="/led" data-b='{"effect":"rainbow"}' style="background:conic-gradient(#e74c3c,#f1c40f,#2ecc71,#3498db,#9b59b6,#e74c3c)">Arcoíris girando</button><button data-p="/led" data-b='{"effect":"random"}' style="background:linear-gradient(135deg,#e84393,#f39c12,#00b894,#0984e3)">Aleatorio</button><button data-p="/led" data-b='{"effect":"none"}' style="background:#555">Parar efecto</button><small>Respirar y Ola usan el color puesto (con las luces apagadas, van cambiando de color).</small></div>
 <div class="ab"><b>Brillo auto</b><label class="tg"><input type="checkbox" id="tab"><span></span></label><input id="abr" type="range" min="10" max="255" value="65" style="width:120px"><button id="abrb">Fijar brillo</button></div>
 <div class="ab"><b>Subtítulos</b><label class="tg"><input type="checkbox" id="tsu"><span></span></label></div>
 <div class="ab"><b>Mensaje</b><input id="amsg" maxlength="90" placeholder="Texto para la pantalla"><button id="amsgb">Mostrar 10 s</button></div>
@@ -448,7 +450,7 @@ function render(d){
  h+=card('Servos',[['Ready',yn(s.ready)],['Yaw',s.ready?esc(s.yaw_deg)+'°'+(s.yaw_moving?' (moving)':''):'—'],['Pitch',s.ready?esc(s.pitch_deg)+'°'+(s.pitch_moving?' (moving)':''):'—'],['Last target',esc(s.target_yaw_deg)+'° / '+esc(s.target_pitch_deg)+'°'],['Gesture',esc(s.gesture)],['Last command',dur(s.last_command_age_s)+' ago'],['Limits','yaw '+esc(s.yaw_limits)+'°, pitch '+esc(s.pitch_limits)+'°']]);
  h+=card('Power',p.valid?[['Battery',esc(p.battery_mv)+' mV ('+esc(p.battery_pct)+' %)'],['Charging',esc(p.charging)],['VBUS',esc(p.vbus_mv)+' mV']]:[['Status','not read yet']]);
  h+=card('IMU',i.valid?[['Accel (g)',[i.ax,i.ay,i.az].map(esc).join(' / ')],['Gyro (°/s)',[i.gx,i.gy,i.gz].map(esc).join(' / ')]]:[['Status','unavailable']]);
- h+=card('LEDs & audio',[['LED colour',sw(l.color)+(l.uniform?'':' (per-LED)')],['Glow',l.effect?sw(l.effect):'none'],['Mic',esc(a.mic)],['Playing',yn(a.playing)],a.music!==undefined?['Music',esc(a.music)]:null]);
+ h+=card('LEDs & audio',[['LED colour',sw(l.color)+(l.uniform?'':' (per-LED)')],['Glow',l.effect?sw(l.effect):'none'],['Efecto',l.anim?({breathe:'respirar',wave:'ola',rainbow:'arcoíris girando',random:'aleatorio'}[l.anim]||esc(l.anim)):'ninguno'],['Mic',esc(a.mic)],['Playing',yn(a.playing)],a.music!==undefined?['Music',esc(a.music)]:null]);
  if(d.voice){const v=d.voice;h+=card('Voice commands',[['Enabled',yn(v.enabled)],['Wake word',esc(v.wake_word)],['Listening',yn(v.listening_for_command)],['Last wake',v.last_wake_age_ms!=null?dur(Math.floor(v.last_wake_age_ms/1000))+' ago':'—'],['Last command',v.last_command?esc(v.last_command)+' ('+dur(Math.floor(v.last_command_age_ms/1000))+' ago)':'—'],['Wakes / commands',esc(v.wake_count)+' / '+esc(v.command_count)]]);}
  const e=se.env3,ge=se.gesture,c=se.cards;
  h+=card('ENV',[['Present',yn(e.present)],['Model',esc(e.model)],['Port',esc(e.port)],['Temperature',e.temperature!=null?esc(e.temperature)+' °C':'—'],['Humidity',e.humidity!=null?esc(e.humidity)+' %':'—'],['Pressure',e.pressure!=null?esc(e.pressure)+' hPa':'—'],['Gas',e.gas_ohm!=null?esc((e.gas_ohm/1000).toFixed(1))+' kΩ':'—'],['Gas state',esc(e.gas_state)],['Read',e.age_s!=null?dur(e.age_s)+' ago':'—']]);

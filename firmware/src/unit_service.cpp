@@ -31,6 +31,23 @@ static void unitOverlay(const char* title, const char* body, uint32_t ms) {
 #endif
 }
 
+// Cards (NFC / RFID) do pop up on the LCD again, briefly (asked 19-dic):
+// half a second, then the face comes back. Gestures stay off. Set
+// STACKCHAN_CARD_OVERLAY to 0 in config.h to hide cards too.
+#ifndef STACKCHAN_CARD_OVERLAY
+#define STACKCHAN_CARD_OVERLAY 1
+#endif
+#ifndef STACKCHAN_CARD_OVERLAY_MS
+#define STACKCHAN_CARD_OVERLAY_MS 500
+#endif
+static void cardOverlay(const char* body) {
+#if STACKCHAN_CARD_OVERLAY || STACKCHAN_UNIT_OVERLAY
+    showTextOverlay("Tarjeta", body, STACKCHAN_CARD_OVERLAY_MS);
+#else
+    (void)body;
+#endif
+}
+
 // ── Event inbox ─────────────────────────────────────────────────────────────
 static constexpr size_t EVENT_CAPACITY = 16;
 static UnitEvent s_events[EVENT_CAPACITY];
@@ -419,7 +436,7 @@ static void pollRfid() {
             strncpy(s_lastUid, uid, sizeof(s_lastUid) - 1);
             s_lastUid[sizeof(s_lastUid) - 1] = '\0';
             pushEvent("card", uid, text);
-            unitOverlay("Tarjeta", text[0] ? text : uid, 2500);
+            cardOverlay(text[0] ? text : uid);
         }
     } else if (s_lastUid[0] && ++s_missedPolls >= 3) {
         // Card gone for ~1 s: the same card counts again next time.
@@ -522,7 +539,7 @@ static void pollNfc() {
             strncpy(s_nfcLastUid, uid, sizeof(s_nfcLastUid) - 1);
             s_nfcLastUid[sizeof(s_nfcLastUid) - 1] = '\0';
             pushEvent("card", uid, text);
-            unitOverlay("Tarjeta", text[0] ? text : uid, 2500);
+            cardOverlay(text[0] ? text : uid);
         }
     } else if (s_nfcLastUid[0] && ++s_nfcMissedPolls >= 3) {
         // Card gone for ~1 s: the same card counts again next time.

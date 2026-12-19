@@ -446,6 +446,21 @@ class StackchanClient:
             timeout=self.config.http_command_timeout,
         ).json()
 
+    def set_led_effect(self, effect: str, rgb: tuple[int, int, int] | None = None,
+                       period_ms: int = 0, duration_ms: int = 0) -> dict:
+        """Animated LEDs (firmware 19-dic): breathe, wave, rainbow, random or none.
+        rgb None: breathe/wave use the colour already showing. duration_ms 0 =
+        until another /led; otherwise it goes back to the previous colour."""
+        body: dict = {"effect": effect, "period_ms": int(period_ms), "duration_ms": int(duration_ms)}
+        if rgb is not None:
+            body.update(r=int(rgb[0]), g=int(rgb[1]), b=int(rgb[2]))
+        return self.request(
+            "post",
+            f"{self.base_url}/led",
+            json_body=body,
+            timeout=self.config.http_command_timeout,
+        ).json()
+
     def unit_events(self, since: int = 0) -> dict:
         return self.request(
             "get",

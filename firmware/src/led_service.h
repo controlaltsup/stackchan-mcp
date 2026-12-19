@@ -31,6 +31,18 @@ void setLedSleep(bool sleeping);
 void ledBootRainbow(uint32_t durationMs = 1500);
 // Rainbow as the base colours (one hue per LED, kept until another /led).
 bool setLedRainbow(const char** error);
+// Animated effects (19-dic): "breathe" (fades up and down), "wave" (a light
+// runs along each side, the LEDs behind it fading out), "rainbow" (turning
+// rainbow) and "random" (switches between the three every few seconds with
+// new colours). hasColour false: breathe/wave use the current base colour,
+// or a new colour every cycle if it is off. periodMs 0 = default speed.
+// durationMs 0 = until another /led (the LEDs still go dark when idle);
+// otherwise it keeps the LEDs on that long and then shows the base colours
+// again. "none" stops it. A new setLedColor()/setLedRainbow() also stops it.
+bool setLedAnimation(const char* name, bool hasColour, uint8_t r, uint8_t g, uint8_t b,
+                     uint32_t periodMs, uint32_t durationMs, const char** error);
+// "" when no animation runs, else breathe / wave / rainbow / random.
+const char* getLedAnimationName();
 // Battery at 15 % or less and not on USB power (read every 30 s).
 bool isBatteryLow();
 // False while the LEDs are dark because of idle time or sleep mode.

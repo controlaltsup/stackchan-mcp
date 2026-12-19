@@ -1019,7 +1019,22 @@ static void handleEnvDht() {
 // ────────────────────────────────────────────
 // POST /led
 // body: {"r":0-255,"g":0-255,"b":0-255,"index":-1 (all) or 0-11}
+//   or {"rainbow":true} (still rainbow)
+//   or {"effect":"breathe|wave|rainbow|random|none", optional "r","g","b",
+//       "period_ms" (speed), "duration_ms" (0 = until another /led)}.
+//       Spanish names work too: respirar/parpadeo, ola, arcoiris, aleatorio.
 // ────────────────────────────────────────────
+static const char* ledEffectName(String e) {
+    e.toLowerCase();
+    e.trim();
+    if (e == "breathe" || e == "respirar" || e == "respira" || e == "parpadeo" || e == "pulse") return "breathe";
+    if (e == "wave" || e == "ola" || e == "chase") return "wave";
+    if (e == "rainbow" || e == "arcoiris" || e == "arco iris" || e == "arcoíris") return "rainbow";
+    if (e == "random" || e == "aleatorio" || e == "fiesta") return "random";
+    if (e == "none" || e == "off" || e == "stop" || e == "parar" || e == "ninguno") return "none";
+    return nullptr;
+}
+
 static void handleLed() {
     wakeForCommand();
     noteActivity(0);
@@ -1027,6 +1042,29 @@ static void handleLed() {
     if (!server.hasArg("plain") ||
         deserializeJson(doc, server.arg("plain")) != DeserializationError::Ok) {
         server.send(400, "application/json", "{\"success\":false,\"error\":\"json parse error\"}");
+        return;
+    }
+    if (doc["effect"].is<const char*>()) {
+        const char* name = ledEffectName(String(doc["effect"].as<const char*>()));
+        if (!name) {
+            server.send(400, "application/json",
+                        "{\"success\":false,\"error\":\"effect must be breathe, wave, rainbow, random or none\"}");
+            return;
+        }
+        const bool hasColour = doc["r"].is<int>() || doc["g"].is<int>() || doc["b"].is<int>();
+        const int er = constrain((int)(doc["r"] | 0), 0, 255);
+        const int eg = constrain((int)(doc["g"] | 0), 0, 255);
+        const int eb = constrain((int)(doc["b"] | 0), 0, 255);
+        const long period = doc["period_ms"] | 0L;
+        const long duration = doc["duration_ms"] | 0L;
+        const char* eerr = "";
+        if (!setLedAnimation(name, hasColour, (uint8_t)er, (uint8_t)eg, (uint8_t)eb,
+                             period > 0 ? (uint32_t)period : 0, duration > 0 ? (uint32_t)duration : 0, &eerr)) {
+            server.send(409, "application/json", String("{\"success\":false,\"error\":\"") + eerr + "\"}");
+            return;
+        }
+        Serial.printf("[HTTP] POST /led -> effect %s period=%ld dur=%ld\n", name, period, duration);
+        server.send(200, "application/json", String("{\"success\":true,\"effect\":\"") + name + "\"}");
         return;
     }
     if (doc["rainbow"] | false) {

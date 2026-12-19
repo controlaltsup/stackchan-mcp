@@ -51,6 +51,13 @@ static uint32_t s_fxFadeMs = 1;
 static uint32_t s_fxStartMs = 0;
 static uint32_t s_fxLastStepMs = 0;
 
+// Animated effect (breathe / wave / rainbow / random), drawn by
+// updateLedEffect() every ANIM_STEP_MS while no glow is showing. It does not
+// change s_base: when it ends the base colours come back.
+enum LedAnim : uint8_t { ANIM_NONE, ANIM_BREATHE, ANIM_WAVE, ANIM_RAINBOW, ANIM_RANDOM };
+static constexpr uint32_t ANIM_STEP_MS = 40;
+static LedAnim s_anim = ANIM_NONE;
+
 bool setLedColor(int index, uint8_t r, uint8_t g, uint8_t b, const char** error) {
     // The camera owns the internal I2C bus during a burst session; the IO
     // expander that drives the LEDs lives on that same bus.
@@ -63,6 +70,7 @@ bool setLedColor(int index, uint8_t r, uint8_t g, uint8_t b, const char** error)
         return false;
     }
     s_fxActive = false;  // a new colour wins over any glow
+    s_anim = ANIM_NONE;  // and over any animation
     const bool wasDark = !s_outputOn;
     s_outputOn = true;   // a host colour is activity: show it now
     if (index < 0) {
@@ -174,6 +182,7 @@ bool setLedRainbow(const char** error) {
         return false;
     }
     s_fxActive = false;
+    s_anim = ANIM_NONE;
     s_outputOn = true;
     for (int i = 0; i < LED_COUNT; ++i) {
         // 0-5 left and 6-11 right: each side gets the whole rainbow.
@@ -182,6 +191,184 @@ bool setLedRainbow(const char** error) {
     s_baseUniform = false;
     showBase();
     return true;
+}
+
+// ---- animated effects -------------------------------------------------------
+
+static uint8_t s_animRgb[3] = {};
+static bool s_animCycleColours = false;  // a new colour at every cycle
+static uint32_t s_animPeriodMs = 2000;
+static uint32_t s_animStartMs = 0;
+static uint32_t s_animDurationMs = 0;    // 0: no end
+static uint32_t s_animLastStepMs = 0;
+static uint32_t s_animCycle = 0;         // cycle number the colour belongs to
+// "random": the effect being shown now and when it changes.
+static LedAnim s_rndSub = ANIM_BREATHE;
+static uint32_t s_rndSubStartMs = 0;
+static uint32_t s_rndSubLenMs = 0;
+
+static uint32_t animDefaultPeriod(LedAnim a) {
+    switch (a) {
+        case ANIM_BREATHE: return 2400;  // one breath (up and down)
+        case ANIM_WAVE:    return 1200;  // one pass along the 6 LEDs of a side
+        default:           return 3000;  // one turn of the rainbow
+    }
+}
+
+static bool animKeepsLedsOn() { return s_anim != ANIM_NONE && s_animDurationMs != 0; }
+
+// A bright colour with a random hue, different enough from the last one.
+static void randomColour(uint8_t rgb[3]) {
+    static int lastHue = -1000;
+    int hue = 0;
+    for (int tries = 0; tries < 6; ++tries) {
+        hue = (int)(esp_random() % 360);
+        int d = abs(hue - lastHue) % 360;
+        if (d > 180) d = 360 - d;
+        if (d >= 60) break;
+    }
+    lastHue = hue;
+    hueToRgb(hue, rgb[0], rgb[1], rgb[2]);
+}
+
+static const char* animName(LedAnim a) {
+    switch (a) {
+        case ANIM_BREATHE: return "breathe";
+        case ANIM_WAVE:    return "wave";
+        case ANIM_RAINBOW: return "rainbow";
+        case ANIM_RANDOM:  return "random";
+        default:           return "";
+    }
+}
+
+const char* getLedAnimationName() { return animName(s_anim); }
+
+static void pickRandomSub(uint32_t now) {
+    static const LedAnim subs[] = {ANIM_BREATHE, ANIM_WAVE, ANIM_RAINBOW};
+    LedAnim next = s_rndSub;
+    while (next == s_rndSub) next = subs[esp_random() % 3];
+    s_rndSub = next;
+    s_rndSubStartMs = now;
+    s_rndSubLenMs = 5000 + esp_random() % 3000;  // 5-8 s each
+    randomColour(s_animRgb);
+    s_animCycle = 0;
+}
+
+bool setLedAnimation(const char* name, bool hasColour, uint8_t r, uint8_t g, uint8_t b,
+                     uint32_t periodMs, uint32_t durationMs, const char** error) {
+    LedAnim a;
+    if (!name || !*name || !strcmp(name, "none") || !strcmp(name, "off")) a = ANIM_NONE;
+    else if (!strcmp(name, "breathe")) a = ANIM_BREATHE;
+    else if (!strcmp(name, "wave")) a = ANIM_WAVE;
+    else if (!strcmp(name, "rainbow")) a = ANIM_RAINBOW;
+    else if (!strcmp(name, "random")) a = ANIM_RANDOM;
+    else {
+        if (error) *error = "effect must be breathe, wave, rainbow, random or none";
+        return false;
+    }
+    if (isCameraSessionActive()) {
+        if (error) *error = "camera session active; try again in a moment";
+        return false;
+    }
+    const uint32_t now = millis();
+    const bool wasShowing = s_anim != ANIM_NONE || s_fxActive;
+    s_fxActive = false;
+    if (a == ANIM_NONE) {
+        const bool was = wasShowing;
+        s_anim = ANIM_NONE;
+        if (was && s_outputOn) showBase();
+        return true;
+    }
+    s_anim = a;
+    s_animPeriodMs = periodMs ? constrain(periodMs, (uint32_t)300, (uint32_t)20000) : animDefaultPeriod(a);
+    s_animDurationMs = durationMs > 600000UL ? 600000UL : durationMs;
+    s_animStartMs = now;
+    s_animLastStepMs = 0;
+    s_animCycle = 0;
+    s_animCycleColours = false;
+    if (hasColour && (r || g || b)) {
+        s_animRgb[0] = r;
+        s_animRgb[1] = g;
+        s_animRgb[2] = b;
+    } else if (!hasColour && (s_base[0][0] || s_base[0][1] || s_base[0][2]) && s_baseUniform) {
+        memcpy(s_animRgb, s_base[0], 3);  // the colour already showing
+    } else {
+        s_animCycleColours = true;
+        randomColour(s_animRgb);
+    }
+    if (a == ANIM_RANDOM) {
+        s_rndSub = ANIM_NONE;
+        pickRandomSub(now);
+    }
+    if (!s_sleepLeds) s_outputOn = true;  // an effect is activity
+    return true;
+}
+
+// 0-255 level for a 0..1 position in a breath: smooth up and down, never
+// quite off (cosine curve, minimum ~4 %).
+static uint8_t breathLevel(uint32_t t, uint32_t period) {
+    const float ph = (float)(t % period) / (float)period;
+    const float v = 0.5f - 0.5f * cosf(ph * 2.0f * (float)PI);
+    return (uint8_t)(10 + v * 245);
+}
+
+static uint8_t scale8(uint8_t v, uint8_t level) { return (uint8_t)((uint16_t)v * level / 255); }
+
+static void drawAnimation(LedAnim a, uint32_t t, uint32_t period) {
+    // A new colour each cycle (breathe: at the dark point; wave: each pass).
+    if (s_animCycleColours && a != ANIM_RAINBOW) {
+        const uint32_t cycle = t / period;
+        if (cycle != s_animCycle) {
+            s_animCycle = cycle;
+            randomColour(s_animRgb);
+        }
+    }
+    if (a == ANIM_BREATHE) {
+        const uint8_t lv = breathLevel(t, period);
+        showAll(scale8(s_animRgb[0], lv), scale8(s_animRgb[1], lv), scale8(s_animRgb[2], lv));
+        return;
+    }
+    for (int i = 0; i < LED_COUNT; ++i) {
+        const int j = i % 6;  // 0-5 left and 6-11 right move together
+        uint8_t r, g, b;
+        if (a == ANIM_WAVE) {
+            // Head position 0..6 along the side; LEDs just behind it are
+            // bright and fade out over ~2.5 LEDs, the next ones light up.
+            const float head = (float)(t % period) * 6.0f / (float)period;
+            float d = head - (float)j;
+            if (d < 0) d += 6.0f;
+            float lv = 1.0f - d / 2.5f;
+            if (lv < 0) lv = 0;
+            const uint8_t level = (uint8_t)(lv * lv * 255);
+            r = scale8(s_animRgb[0], level);
+            g = scale8(s_animRgb[1], level);
+            b = scale8(s_animRgb[2], level);
+        } else {  // rainbow turning along each side
+            hueToRgb((int)(j * 60 + (t % period) * 360 / period), r, g, b);
+        }
+        setOne(i, r, g, b);
+    }
+    M5StackChan.refreshRgb();
+}
+
+// Called from updateLedEffect() when the LEDs are on and no glow is showing.
+static void stepAnimation(uint32_t now) {
+    if (s_anim == ANIM_NONE) return;
+    if (s_animDurationMs && now - s_animStartMs >= s_animDurationMs) {
+        s_anim = ANIM_NONE;
+        showBase();
+        return;
+    }
+    if (s_animLastStepMs && now - s_animLastStepMs < ANIM_STEP_MS) return;
+    s_animLastStepMs = now;
+    if (s_anim == ANIM_RANDOM) {
+        if (now - s_rndSubStartMs >= s_rndSubLenMs) pickRandomSub(now);
+        // Random mode changes the colour each cycle too ("cambiando colores").
+        s_animCycleColours = true;
+        drawAnimation(s_rndSub, now - s_rndSubStartMs, animDefaultPeriod(s_rndSub));
+        return;
+    }
+    drawAnimation(s_anim, now - s_animStartMs, s_animPeriodMs);
 }
 
 void ledBootRainbow(uint32_t durationMs) {
@@ -239,7 +426,7 @@ static void updateIdleGate(uint32_t now) {
     }
 #if STACKCHAN_LED_IDLE_OFF_MS > 0
     const bool idle = msSinceActivity() >= STACKCHAN_LED_IDLE_OFF_MS;
-    if (s_outputOn && idle && !s_fxActive) {
+    if (s_outputOn && idle && !s_fxActive && !animKeepsLedsOn()) {
         M5StackChan.showRgbColor(0, 0, 0);
         s_outputOn = false;
         s_batPulseOn = false;
@@ -296,7 +483,10 @@ void updateLedEffect() {
         s_fxActive = false;
         return;
     }
-    if (!s_fxActive) return;
+    if (!s_fxActive) {
+        stepAnimation(now);
+        return;
+    }
     const uint32_t elapsed = now - s_fxStartMs;
     if (elapsed < s_fxHoldMs) return;  // the colour was written once at start
     if (now - s_fxLastStepMs < FX_STEP_MS) return;
@@ -324,6 +514,6 @@ void setLedBrightnessPct(uint8_t pct) {
     // Show the base colours again at the new level (a running glow picks it
     // up on its next fade step). The camera owns the bus during a session:
     // then the new level shows on the next LED write.
-    if (isCameraSessionActive() || s_fxActive || !s_outputOn) return;
+    if (isCameraSessionActive() || s_fxActive || s_anim != ANIM_NONE || !s_outputOn) return;
     showBase();
 }

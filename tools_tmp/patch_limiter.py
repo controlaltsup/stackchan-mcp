@@ -1,0 +1,13 @@
+import hashlib, pathlib
+p = pathlib.Path(r"C:\Users\David\stackchan-mcp\mcp_server\duo.py")
+s = p.read_bytes().decode("utf-8")
+assert hashlib.md5(s.encode("utf-8")).hexdigest() == "3f526464d9e30a2598979f5d4dce0053", "duo.py changed since last copy"
+old_loop = '        for i, v in enumerate(samples):\n            v = int(v * gain)\n            samples[i] = 32767 if v > 32767 else (-32768 if v < -32768 else v)\n'
+new_loop = '        limit_gain_curve(samples, gain, params.framerate * params.nchannels)\n'
+old_head = 'def scale_wav(path: Any, gain: float) -> Any:\n    """Copy of a 16-bit WAV with its samples multiplied by gain (clipped);'
+new_head = 'LIMIT_CEILING = 26000  # ~ -2 dBFS (headroom for the small amp): loud peaks are turned down, never cut flat\n\n\ndef limit_gain_curve(samples: "array.array", gain: float, rate: int) -> None:\n    """Multiply samples by gain in place, with a soft limiter: where gain would\n    push a peak past LIMIT_CEILING the gain dips smoothly (5 ms blocks, 10 ms\n    look-ahead, ~60 ms recovery) instead of clipping. Hard clipping at 200 %\n    volume was the crackle on loud syllables and "s" sounds (19-dic: serial\n    log showed the robot idle during the crackle; the WAV had flat-topped peaks)."""\n    n = len(samples)\n    if n == 0:\n        return\n    block = max(1, rate // 200)  # 5 ms\n    nb = (n + block - 1) // block\n    want = []\n    for b in range(nb):\n        peak = max(abs(v) for v in samples[b * block:(b + 1) * block]) or 1\n        want.append(min(gain, LIMIT_CEILING / peak))\n    # Look-ahead: start turning down 2 blocks before a loud block.\n    look = [min(want[max(0, b - 2):b + 3]) for b in range(nb)]\n    # Recovery: gain may rise at most this much per block (~60 ms to recover 2x).\n    rise = max(0.01, (gain - 1.0) / 12) if gain > 1 else 0.05\n    curve = [0.0] * nb\n    g = look[0]\n    for b in range(nb):\n        g = min(look[b], g + rise)\n        curve[b] = g\n    for b in range(nb):\n        g0 = curve[b]\n        g1 = curve[b + 1] if b + 1 < nb else g0\n        base = b * block\n        end = min(n, base + block)\n        span = end - base\n        for k in range(span):\n            v = int(samples[base + k] * (g0 + (g1 - g0) * k / span))\n            samples[base + k] = 32767 if v > 32767 else (-32768 if v < -32768 else v)\n\n\ndef scale_wav(path: Any, gain: float) -> Any:\n    """Copy of a 16-bit WAV with its samples multiplied by gain (soft-limited);'
+assert s.count(old_loop) == 1 and s.count(old_head) == 1
+s = s.replace(old_loop, new_loop).replace(old_head, new_head)
+assert hashlib.md5(s.encode("utf-8")).hexdigest() == "e0a3f0dea99ccda1848c4f583b0bf883", "result mismatch"
+p.write_bytes(s.encode("utf-8"))
+print("OK duo.py patched")

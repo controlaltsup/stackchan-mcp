@@ -74,6 +74,12 @@ GLIDE_STEP_S = 0.1
 GLIDE_STEP_SPEED = 40  # firmware speed for each small step
 Y_MIN, Y_MAX = 10.0, 80.0  # docs say 5-85; the person wants a 5 degree margin
 MAX_DIALOGUE_LINES = 30
+# Dialogue pacing (19-dic, person: "bastante retraso entre que un robot habla y
+# el otro le contesta"). TTS_AHEAD lines are generated in advance; the next
+# robot gets its /play HANDOFF_MS before the current line ends, because it
+# needs ~0.4-0.7 s to download the WAV, stop its mic and start the speaker.
+TTS_AHEAD = 3
+HANDOFF_MS = int(os.environ.get("STACKCHAN_DUO_HANDOFF_MS", "300") or 0)
 IR_MIN_INTERVAL_MS = 500     # firmware clamps beacons to >= 500 ms between frames
 TITULAR_MIN_INTERVAL = 3600.0  # the "titular" autopilot question at most once an hour
 TITULAR_ANSWER_START_S = 8.0   # time to start answering after the question
@@ -215,6 +221,9 @@ class Duo:
             "B": parse_colour(os.environ.get("STACKCHAN_DUO_LED_B", "pink")),
         }
         self.pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="duo")
+        # TTS of upcoming dialogue lines, apart from self.pool so several lines
+        # generating at once never hold up LEDs/faces/heads.
+        self.tts_pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="duo-tts")
         self.lock = threading.Lock()  # one choreography at a time
         # Last commanded head position per robot (None = unknown: read it).
         self.pos: dict[str, tuple[float, float] | None] = {"A": None, "B": None}
@@ -354,13 +363,22 @@ class Duo:
             r: (lambda r=r: self.move(r, self.look_x[r], self.look_y, speed)) for r in ("A", "B")
         })
 
-    def wait_playback_end(self, robot: str, text_len: int = 0, max_wait: float | None = None) -> bool:
-        """Poll the robot until it stops playing. Returns False on timeout."""
+    def wait_playback_end(self, robot: str, text_len: int = 0, max_wait: float | None = None,
+                          handoff_at: float | None = None) -> bool:
+        """Poll the robot until it stops playing. Returns False on timeout.
+        handoff_at (time.monotonic()): return then even if it still sounds,
+        so the other robot can start downloading its line (dialogues)."""
         self.mark(f"esperar a que {robot} acabe de hablar")
         client = self.client(robot)
         limit = max_wait if max_wait is not None else min(5.0 + text_len * 0.12, 90.0)
         deadline = time.monotonic() + limit
-        time.sleep(0.4)
+        if handoff_at is not None:
+            deadline = min(deadline, max(handoff_at, time.monotonic() + 0.1))
+            # Nothing to learn from polling while the line is surely playing.
+            nap = handoff_at - time.monotonic() - 0.6
+            if nap > 0:
+                time.sleep(nap)
+        time.sleep(0.15)
         quiet_polls = 0
         while time.monotonic() < deadline:
             try:
@@ -377,8 +395,8 @@ class Duo:
             quiet_polls = 0 if busy else quiet_polls + 1
             if quiet_polls >= 2:
                 return True
-            time.sleep(0.25)
-        return False
+            time.sleep(0.12)
+        return handoff_at is not None
 
     # ---- sounds generated on the PC (no audio files needed) ----------------
 
@@ -537,12 +555,17 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
             return say_on(duo.client(robot), text, duo.voice[robot], track_face=False, wav_path=wav_path)
         return say_on(duo.client(robot), text, duo.voice[robot], track_face=False)
 
+    def prepare_trimmed(text: str, voice: str) -> Any:
+        wav = prepare_wav(text, voice)  # type: ignore[misc]
+        return trim_wav_silence(wav) if TRIM_KEEP_LEAD_MS >= 0 else wav
+
     def prefetch(robot: str, text: str) -> Future | None:
-        """Start generating a line's TTS in the background (None = not possible)."""
+        """Start generating a line's TTS in the background (None = not possible).
+        The WAV comes back without edge-tts' long silences at both ends."""
         if prepare_wav is None:
             return None
         try:
-            return duo.pool.submit(prepare_wav, text, duo.voice[robot])
+            return duo.tts_pool.submit(prepare_trimmed, text, duo.voice[robot])
         except Exception as exc:
             logger.warning("Duo TTS prefetch not started: %s", exc)
             return None
@@ -671,9 +694,16 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
             duo.client("B")  # fail early if B is not configured
             log = []
             with duo.lock:
-                # TTS of the first line runs while the heads turn; each next line
-                # is generated while the current one is being spoken.
-                upcoming = prefetch(script[0][0], script[0][1])
+                # TTS runs a few lines ahead (it takes 1.5-3 s, longer than a
+                # short line): the first ones are made while the heads turn.
+                futures: dict[int, Future | None] = {}
+
+                def ensure_prefetch(upto: int) -> None:
+                    for k in range(min(upto, len(script))):
+                        if k not in futures:
+                            futures[k] = prefetch(script[k][0], script[k][1])
+
+                ensure_prefetch(TTS_AHEAD + 1)
                 if look_at_each_other:
                     duo.look_at_each_other()
                 for i, (robot, text, mood, gesture) in enumerate(script):
@@ -683,26 +713,45 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
                         # never talk over each other (choppy audio, 12-dic).
                         log.append("(diálogo del modo automático cortado: la persona pidió algo)")
                         break
-                    current = upcoming
-                    upcoming = prefetch(script[i + 1][0], script[i + 1][1]) if i + 1 < len(script) else None
+                    ensure_prefetch(i + TTS_AHEAD + 1)
                     listener = duo.other(robot)
-                    duo.both({
-                        robot: lambda r=robot: duo.led(r, duo.colour[r]),
-                        listener: lambda r=listener: duo.led(r, dim(duo.colour[r])),
-                    })
-                    face_err, _ = show_tone(robot, mood, text)
-                    wav = prefetched(current)
+                    wav = prefetched(futures.get(i))
                     if i == 0:
                         wav = pad_wav_start(wav, FIRST_LINE_LEAD_MS)
+                    seconds = wav_seconds(wav)
+                    # LEDs and face go out while the robot downloads its line,
+                    # instead of before it (they were 3-5 HTTP calls in a row).
+                    looks = duo.pool.submit(lambda r=robot, l=listener, m=mood, t=text: (
+                        duo.both({
+                            r: lambda: duo.led(r, duo.colour[r]),
+                            l: lambda: duo.led(l, dim(duo.colour[l])),
+                        }),
+                        show_tone(r, m, t),
+                    )[1])
                     result = say(robot, text, wav)
+                    started = time.monotonic()
+                    try:
+                        face_err, _ = looks.result(timeout=10)
+                    except Exception as exc:
+                        face_err = f"cara: {exc}"
                     ok = not result.startswith("❌")
+                    last = i + 1 == len(script)
                     if ok:
-                        duo.wait_playback_end(robot, len(text))
+                        handoff = None
+                        # Early handoff only when the start was confirmed (no ⚠️)
+                        # and we know how long the line is; never on the last line.
+                        if (not last and seconds and HANDOFF_MS > 0 and pause_ms <= 0
+                                and not gesture and not result.startswith("⚠️")):
+                            handoff = started + seconds - HANDOFF_MS / 1000
+                        duo.wait_playback_end(robot, len(text), handoff_at=handoff)
                     if gesture in {"nod", "shake"}:
                         duo.gesture(robot, gesture, limited=True)
                     log.append(f"{robot}: {text}" + ("" if ok else f"  [{result}]")
                                + (f"  [{face_err}]" if face_err else ""))
                     time.sleep(clamp(pause_ms, 0, 3000) / 1000)
+                for fut in futures.values():  # lines not spoken (cut short)
+                    if fut is not None:
+                        fut.cancel()
                 duo.both({r: (lambda r=r: (duo.led(r, dim(duo.colour[r], 0.3)), duo.face(r, "calm")))
                           for r in ("A", "B")})
             return "🎭 Diálogo terminado:\n" + "\n".join(log)
@@ -1943,6 +1992,71 @@ def scale_wav(path: Any, gain: float) -> Any:
     except Exception as exc:
         logger.warning("Could not change the volume of %s: %s", path, exc)
         return path
+
+
+# edge-tts leaves ~0.2 s of silence before each line and ~0.9 s after it
+# (measured 19-dic on the PC's WAVs): over a second of dead air per turn.
+TRIM_KEEP_LEAD_MS = int(_env_float("STACKCHAN_DUO_TRIM_LEAD_MS", 60))
+TRIM_KEEP_TAIL_MS = int(_env_float("STACKCHAN_DUO_TRIM_TAIL_MS", 120))
+TRIM_THRESHOLD = 120  # |sample| below this counts as silence (16-bit)
+
+
+def trim_wav_silence(path: Any, keep_lead_ms: int = TRIM_KEEP_LEAD_MS,
+                     keep_tail_ms: int = TRIM_KEEP_TAIL_MS) -> Any:
+    """Copy of a 16-bit mono WAV without the long silence at both ends (keeps
+    a little, with a short fade so nothing clicks). The original if it is not
+    16-bit mono, is all silence, or anything fails. Pure Python (no numpy in
+    worker threads: that import deadlocked on Windows, 13-dic)."""
+    if path is None or keep_lead_ms < 0:
+        return path
+    try:
+        src = Path(path)
+        with wave.open(str(src), "rb") as w:
+            params = w.getparams()
+            frames = w.readframes(w.getnframes())
+        if params.sampwidth != 2 or params.nchannels != 1:
+            return path
+        samples = array.array("h", frames)
+        if sys.byteorder != "little":
+            samples.byteswap()
+        n = len(samples)
+        first = next((i for i in range(n) if abs(samples[i]) > TRIM_THRESHOLD), None)
+        if first is None:
+            return path
+        last = next(i for i in range(n - 1, -1, -1) if abs(samples[i]) > TRIM_THRESHOLD)
+        rate = params.framerate
+        start = max(0, first - rate * keep_lead_ms // 1000)
+        end = min(n, last + 1 + rate * keep_tail_ms // 1000)
+        if start == 0 and end == n:
+            return path
+        out_samples = samples[start:end]
+        fade = min(len(out_samples) // 4, rate * 15 // 1000)  # 15 ms fade-out
+        for k in range(fade):
+            idx = len(out_samples) - 1 - k
+            out_samples[idx] = int(out_samples[idx] * k / fade)
+        if sys.byteorder != "little":
+            out_samples.byteswap()
+        out = src.with_name(f"{src.stem}_trim.wav")
+        with wave.open(str(out), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(rate)
+            w.writeframes(out_samples.tobytes())
+        return out
+    except Exception as exc:
+        logger.warning("Could not trim silence of %s: %s", path, exc)
+        return path
+
+
+def wav_seconds(path: Any) -> float | None:
+    """Length of a WAV in seconds (None if unknown)."""
+    if path is None:
+        return None
+    try:
+        with wave.open(str(path), "rb") as w:
+            return w.getnframes() / float(w.getframerate())
+    except Exception:
+        return None
 
 
 def pad_wav_start(path: Any, ms: int) -> Any:

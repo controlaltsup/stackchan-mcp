@@ -20,6 +20,7 @@ NIGHT = datetime(2026, 12, 31)
 def files(tmp_path, monkeypatch):
     monkeypatch.setattr(nav_mod, "STATE_FILE", tmp_path / "navidad.json")
     monkeypatch.setattr(nav_mod, "AUDIO_DIR", tmp_path)
+    monkeypatch.setattr(nav_mod, "voice_log", lambda message: None)
 
 
 class FakeDuo:
@@ -128,19 +129,32 @@ def test_time_left():
 def test_carol_clips_are_playable(name):
     carol = CAROLS[name]
     for text, tune in carol.phrases:
-        notes = parse_tune(tune, carol.transpose)
+        assert text.count("|") == tune.count("|"), text
+        parts = [parse_tune(part, carol.transpose) for part in tune.split("|")]
+        notes = [note for part in parts for note in part]
         assert all(f == 0 or 280 < f < 1500 for f, _ in notes), text
         assert 2 < sum(b for _, b in notes) * 60 / carol.bpm < 15, text
-    path, seconds = nav_mod.phrase_wav(notes, carol.bpm, [0.5] * 24000)
+    path, seconds = nav_mod.phrase_wav(parts, carol.bpm, [[0.5] * 24000] * len(parts))
     validate_playback_wav(path)
     with wave.open(str(path)) as w:
         assert w.getnframes() / w.getframerate() >= seconds
 
 
-def test_sing_takes_turns_and_only_the_listener_moves():
+def test_sing_takes_turns_without_gaps_and_only_the_listener_moves():
     nav, duo, said, _ = make(datetime(2026, 12, 24, 12))
-    assert nav.sing("cascabel", first="B") == "villancico Cascabel de robots"
+    slow_say = nav.say
+
+    def say(*args):  # the robot takes 0.9 s to download each clip
+        result = slow_say(*args)
+        time.sleep(0.9)
+        return result
+
+    nav.say = say
+    assert nav.sing("cascabel") == "villancico Cascabel de robots"
     assert [s[1] for s in said] == ["B", "B", "A", "B", "A"]
+    beat = 60 / CAROLS["cascabel"].bpm
+    for before, after in zip(said[2:], said[3:]):
+        assert after[0] - before[0] == pytest.approx(8 * beat, abs=0.15)
     singing = None
     for call in duo.calls[:-6]:
         if call[0] == "say":
@@ -148,6 +162,22 @@ def test_sing_takes_turns_and_only_the_listener_moves():
         elif call[0] == "move":
             assert call[1] != singing
     assert not duo.lock.locked()
+
+
+def test_clips_are_kept_only_with_their_voice(tmp_path):
+    nav, _, _, _ = make(datetime(2026, 12, 24, 12))
+    voice = nav_mod.write_wav([0.1] * 24000, "voz")
+    text, tune = CAROLS["cascabel"].phrases[0]
+    asked = []
+    path, _ = nav._phrase("A", text, CAROLS["cascabel"], tune)
+    assert path.name.startswith("navidad_")  # no TTS: not kept
+    nav.voice_wav = lambda part, _voice: asked.append(part) or voice
+    first = nav._phrase("A", text, CAROLS["cascabel"], tune)
+    assert first == nav._phrase("A", text, CAROLS["cascabel"], tune) and len(asked) == 2
+    assert first[0].name.startswith("villancico_")
+    nav.clock = lambda: datetime(2027, 1, 7)
+    nav._prepare_all()
+    assert not list(tmp_path.glob("villancico_*"))
 
 
 def test_midnight_keeps_to_the_clock(monkeypatch):

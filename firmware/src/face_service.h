@@ -51,7 +51,8 @@ uint32_t showRetroOverlay(const char* title, const char* body, uint32_t duration
 // done) if it already ended or another overlay replaced it.
 bool extendOverlay(uint32_t id, uint32_t durationMs);
 // Whole screen in one colour for durationMs (robots finding each other by camera).
-// Like showCameraPreview, but the photo is stretched or shrunk to fill the screen.
+// Like showCameraPreview, but a photo of any size fills the screen: scaled
+// without distortion, and what does not fit is cropped.
 bool showJpegFullScreen(const uint8_t* jpegData, size_t jpegLen, uint32_t durationMs);
 bool showColourScreen(uint8_t r, uint8_t g, uint8_t b, uint32_t durationMs);
 // Boot only (before Wi-Fi): show title/body in the overlay style plus a

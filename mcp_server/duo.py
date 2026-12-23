@@ -94,6 +94,29 @@ TITULAR_ANSWER_START_S = 8.0   # time to start answering after the question
 # (the mic only starts recording after ~0.3 s of continuous voice, so a bare
 # "sí" can be too short: the question asks for "sí, por favor")
 TITULAR_ANSWER_MAX_S = 15.0    # hard limit until the answer recording is ready
+# Hint for Whisper while it waits for "sí, sí" / "no, no" (23-dic).
+TITULAR_ANSWER_HINT = "Sí, sí. No, no."
+
+
+def parse_titular_answer(transcript: str) -> str | None:
+    """"yes", "no" or None for the answer to "¿Quieres un titular?".
+    The person is asked to say the word twice, so "sí, sí" / "no, no" decide
+    first; a lone word only counts in a short answer (≤ 3 words), so a "no" in
+    the middle of a garbled phrase is not taken as a no (23-dic)."""
+    text = normalize(transcript or "")
+    if not text:
+        return None
+    yes = re.search(r"\bsi\s+si\b", text)
+    no = re.search(r"\bno\s+no\b", text)
+    if yes and not no:
+        return "yes"
+    if no and not yes:
+        return "no"
+    if yes and no:
+        return "yes" if yes.start() < no.start() else "no"
+    if len(text.split()) <= 3:
+        return parse_answer(text)
+    return None
 
 NAMED_COLOURS = {
     "off": (0, 0, 0), "red": (255, 0, 0), "green": (0, 255, 0),
@@ -1992,7 +2015,8 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
             return "❌ action: list, add, forget o forget_all"
         return safe(run)
 
-    auto.navidad = Navidad(duo, say, stackchan_duo_dialogue, prepare_trimmed if prepare_wav else None)
+    auto.navidad = Navidad(duo, say, stackchan_duo_dialogue, prepare_trimmed if prepare_wav else None,
+                           at_volume=lambda robot, path: scale_wav(path, get_volume(robot) / 100.0))
     auto.navidad.register(mcp, safe)
 
     # Claude Desktop starts this server twice: for the chat and for the Code tab.
@@ -2338,6 +2362,9 @@ def scale_wav(path: Any, gain: float) -> Any:
         return path
     try:
         src = Path(path)
+        out = src.with_name(f"{src.stem}_vol{int(gain * 100)}.wav")
+        if out.exists():  # already made (names are unique per clip)
+            return out
         with wave.open(str(src), "rb") as w:
             params = w.getparams()
             frames = w.readframes(w.getnframes())
@@ -2350,12 +2377,13 @@ def scale_wav(path: Any, gain: float) -> Any:
         limit_gain_curve(samples, gain, params.framerate * params.nchannels)
         if sys.byteorder != "little":
             samples.byteswap()
-        out = src.with_name(f"{src.stem}_vol{int(gain * 100)}.wav")
-        with wave.open(str(out), "wb") as w:
+        tmp = out.with_suffix(".tmp")
+        with wave.open(str(tmp), "wb") as w:
             w.setnchannels(params.nchannels)
             w.setsampwidth(2)
             w.setframerate(params.framerate)
             w.writeframes(samples.tobytes())
+        os.replace(tmp, out)
         return out
     except Exception as exc:
         logger.warning("Could not change the volume of %s: %s", path, exc)
@@ -2627,6 +2655,7 @@ class Autopilot:
     """Background thread that plays a random duo scene every 1-3 minutes of no activity."""
 
     navidad: Navidad | None = None  # Christmas mode (navidad.py), set by register_duo_tools
+    navidad_ready = False           # its carols were prepared (once per server)
 
     def __init__(self, duo: "Duo", tools: dict[str, Callable[..., str]]):
         self.duo = duo
@@ -2872,6 +2901,9 @@ class Autopilot:
                 if self.stop_event.wait(AUTOPILOT_LOCK_RETRY_S):
                     break
                 continue
+            if self.navidad is not None and not self.navidad_ready:
+                self.navidad_ready = True
+                self.navidad.prepare_all()
             wait = random.uniform(self.min_s, self.max_s)
             self.next_at = time.monotonic() + wait
             if self._wait_holding(wait, self._idle_phase()):
@@ -3164,6 +3196,22 @@ class Autopilot:
         mic = str(client.playback_status(timeout=timeout).get("mic_state", "idle")).lower()
         return mic in {"", "idle"}
 
+    def ask_quietly(self, robot: str, text: str) -> None:
+        """Say the question with the robot's mic off, then throw away anything
+        recorded meanwhile: on 23-dic Whisper heard the end of Claudia's own
+        question ("...titular...") mixed with the answer and took it as "no"."""
+        with self.duo.mics_paused((robot,)):
+            self.tools["say"](robot=robot, text=text, mood="happy", wait=True)
+        client = self.duo.client(robot)
+        timeout = self.duo.config.http_probe_timeout
+        time.sleep(0.3)
+        try:
+            if client.audio_status(timeout=timeout).get("ready"):
+                client.get_audio()  # old recording: reading it clears it
+                voice_log(f"{robot}: grabación de durante la pregunta descartada")
+        except requests.RequestException:
+            pass
+
     def wait_answer(self, robot: str) -> str:
         """Wait for the robot's mic to record an answer and transcribe it ("" = none)."""
         client = self.duo.client(robot)
@@ -3176,8 +3224,11 @@ class Autopilot:
                 return ""
             try:
                 if client.audio_status(timeout=timeout).get("ready"):
-                    result = capture_ready_recording(client, self.duo.config, lang="es")
-                    return str(result.get("text", "") or "")
+                    result = capture_ready_recording(client, self.duo.config, lang="es",
+                                                     prompt=TITULAR_ANSWER_HINT)
+                    text = str(result.get("text", "") or "")
+                    voice_log(f"{robot}: respuesta al titular: «{text}»")
+                    return text
                 mic = str(client.playback_status(timeout=timeout).get("mic_state", "")).lower()
                 heard = heard or mic in {"triggering", "recording", "sending"}
             except requests.RequestException:
@@ -3191,9 +3242,15 @@ class Autopilot:
         self.last_titular = time.monotonic()
         say = self.tools["say"]
         self.duo.move(robot, 0, 35)
-        say(robot=robot, text="¿Quieres que te cuente un titular de hoy? Dime: sí, sí. O: no, no.", mood="happy", wait=True)
-        transcript = self.wait_answer(robot)
-        answer = parse_answer(transcript)
+        question = "¿Quieres que te cuente un titular de hoy? Dime: sí, sí. O: no, no."
+        transcript, answer = "", None
+        for _ in range(2):  # one more try if the answer was not clear (23-dic)
+            self.ask_quietly(robot, question)
+            transcript = self.wait_answer(robot)
+            answer = parse_titular_answer(transcript)
+            if answer is not None or not transcript.strip():
+                break
+            question = "Perdona, no te he entendido. Dime: sí, sí. O: no, no."
         if answer != "yes":
             say(robot=robot, text="Vale, otro rato.", mood="calm", wait=True)
             return f"titular ({robot}): respuesta «{transcript}» → no"

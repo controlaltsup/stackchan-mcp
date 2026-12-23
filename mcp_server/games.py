@@ -216,18 +216,55 @@ class Games:
         """Run a game; mics_off: robots that never listen during it."""
         if not _game_lock.acquire(blocking=False):
             return "❌ Ya hay un juego en marcha"
+        ok = False
         try:
             self.duo.client("B")  # fail early if B is not configured
             with self.duo.mics_paused(mics_off):
-                return game(*args)
+                result = game(*args)
+            ok = True
+            return result
         except Stopped as exc:
             return f"🎲 {name} terminado antes: {exc}"
         finally:
+            if not ok:
+                self._wake_mics()
             for r in ("A", "B"):
                 with suppress(Exception):
                     self.duo.face(r, "calm")
                     self.duo.led(r, self.duo.colour[r])
             _game_lock.release()
+
+    def _wake_mics(self) -> None:
+        """A robot that restarted in the middle of a game keeps its mic switched
+        off (outing mode is saved on it): wait for it and switch it on again."""
+        for r in ("A", "B"):
+            deadline = time.monotonic() + 20.0
+            while time.monotonic() < deadline:
+                try:
+                    self.duo.client(r).audio_status(timeout=2.0)
+                    break
+                except Exception:
+                    time.sleep(1.0)
+        with suppress(Exception):
+            self.duo.recover_paused_mics()
+
+    def _ready_for_camera(self, robot: str) -> None:
+        """Wait until the robot closed its speaker and its mic is back.
+
+        23-dic: Claudia restarted right after "¡ya!". With the mic switched off
+        the firmware never closes the speaker after talking, so the camera
+        started with it still open; every camera use that had worked before
+        came after the mic was back, which closes the speaker first."""
+        client = self.duo.client(robot)
+        deadline = time.monotonic() + 6.0
+        while time.monotonic() < deadline:
+            with suppress(Exception):
+                status = client.playback_status(timeout=self.duo.config.http_probe_timeout)
+                if status.get("mic_running") and not status.get("playing"):
+                    time.sleep(0.3)
+                    return
+            time.sleep(0.2)
+        raise Stopped(f"el micro de {robot} no vuelve (¿modo paseo?) y así no enciendo la cámara")
 
     # ---- trivial
 
@@ -290,7 +327,7 @@ class Games:
 
     def rps(self, robot: str = "A", rounds: int = 3) -> str:
         r = self.duo.name(robot)
-        return self._play("Piedra, papel o tijera", self._rps, ("A", "B"), r, max(1, min(int(rounds), 5)))
+        return self._play("Piedra, papel o tijera", self._rps, (self.duo.other(r),), r, max(1, min(int(rounds), 5)))
 
     def _rps(self, robot: str, rounds: int) -> str:
         from .hand_shape import get_reader
@@ -330,6 +367,7 @@ class Games:
         from .hand_shape import get_reader, vote
         reader = get_reader()
         shapes: list[str | None] = []
+        self._ready_for_camera(robot)
         with self.duo.lock:
             if not start_camera(self.duo, robot):
                 raise Stopped("la cámara no arrancó")

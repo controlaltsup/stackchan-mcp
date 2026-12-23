@@ -20,6 +20,7 @@
 #include <M5Unified.h>
 #include <Preferences.h>
 #include <SPIFFS.h>
+#include <algorithm>
 #include <atomic>
 #include <string.h>
 #include <freertos/FreeRTOS.h>
@@ -723,6 +724,27 @@ bool extendOverlay(uint32_t id, uint32_t durationMs) {
     return true;
 }
 
+// Reads width and height from the JPEG frame header (SOF marker).
+static bool jpegSize(const uint8_t* d, size_t len, uint16_t* w, uint16_t* h) {
+    if (len < 4 || d[0] != 0xFF || d[1] != 0xD8) return false;
+    size_t i = 2;
+    while (i + 9 <= len) {
+        if (d[i] != 0xFF) return false;
+        const uint8_t m = d[i + 1];
+        if (m == 0xFF) {  // fill byte before a marker
+            i++;
+            continue;
+        }
+        if (m >= 0xC0 && m <= 0xCF && m != 0xC4 && m != 0xC8 && m != 0xCC) {
+            *h = (d[i + 5] << 8) | d[i + 6];
+            *w = (d[i + 7] << 8) | d[i + 8];
+            return *w > 0 && *h > 0;
+        }
+        i += 2 + ((d[i + 2] << 8) | d[i + 3]);
+    }
+    return false;
+}
+
 bool showJpegFullScreen(const uint8_t* jpegData, size_t jpegLen, uint32_t durationMs) {
     if (jpegData == nullptr || jpegLen == 0 || display_mutex == nullptr || bootSplashHolding()) {
         return false;
@@ -736,10 +758,27 @@ bool showJpegFullScreen(const uint8_t* jpegData, size_t jpegLen, uint32_t durati
         return false;
     }
     M5.Display.fillScreen(TFT_BLACK);
-    // scale 0 = fit that axis to the given width/height (LovyanGFX), so any
-    // photo size fills the whole 320x240 screen.
+    // Fill the whole screen without distorting the photo (owner, 23-dic): scale
+    // so both axes cover it and crop what is left over. The crop is centred
+    // sideways; on tall photos 1/3 comes off the top and 2/3 off the bottom,
+    // because heads are usually in the upper half.
+    const int32_t sw = M5.Display.width();
+    const int32_t sh = M5.Display.height();
+    float zoom = 0.0f;  // 0 = fit inside the screen (only if the size is unreadable)
+    int32_t offX = 0;
+    int32_t offY = 0;
+    uint16_t w = 0;
+    uint16_t h = 0;
+    if (jpegSize(jpegData, jpegLen, &w, &h)) {
+        zoom = std::max(static_cast<float>(sw) / w, static_cast<float>(sh) / h);
+        // The decoder halves big photos first and drops the last odd pixels:
+        // one pixel of margin keeps a black line off the edge.
+        if (zoom <= 0.5f) zoom = std::max((sw + 1.0f) / w, (sh + 1.0f) / h);
+        offX = static_cast<int32_t>((w * zoom - sw) / 2);
+        offY = static_cast<int32_t>((h * zoom - sh) / 3);
+    }
     const bool drawn = M5.Display.drawJpg(jpegData, static_cast<uint32_t>(jpegLen), 0, 0,
-                                          M5.Display.width(), M5.Display.height(), 0, 0, 0.0f, 0.0f);
+                                          sw, sh, offX, offY, zoom, zoom);
     releaseDisplay();
     if (!drawn) {
         camera_preview_active.store(false);

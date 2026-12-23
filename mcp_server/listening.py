@@ -16,6 +16,7 @@ def capture_ready_recording(
     *,
     lang: str = "zh",
     audio_dir: Path = AUDIO_DIR,
+    prompt: str | None = None,
 ) -> dict[str, Any]:
     """Consume and transcribe the current recording only when the device says it is ready."""
     status = client.audio_status()
@@ -47,7 +48,7 @@ def capture_ready_recording(
     wav_path.write_bytes(audio_data)
 
     try:
-        asr_result = audio_processing.transcribe_audio(wav_path, lang, config)
+        asr_result = audio_processing.transcribe_audio(wav_path, lang, config, prompt=prompt)
     except Exception as exc:  # keep the recording so it is not lost
         return {
             "ready": True,

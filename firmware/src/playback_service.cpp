@@ -217,6 +217,45 @@ static void releaseCurrentPlaybackBuffer() {
     s_currentAudioSize = 0;
 }
 
+// CoreS3 speaker amp (AW88298). M5.Speaker.begin() powers it up over I2C
+// BEFORE the I2S clocks run (they only start with the first samples), and now
+// and then the amp then plays a whole line crackling, or nothing at all
+// (23-dic: random line, either robot, clean WAV, nothing else in the log).
+// Fix: once the clocks run, switch its I2S input off and on again so it
+// locks onto the running clock. The lines start with 150-200 ms of silence,
+// so the ~40 ms this takes cut nothing that is heard.
+static constexpr uint8_t kAw88298Addr = 0x36;
+static constexpr uint32_t kAmpI2cHz = 400000;
+static constexpr uint32_t kAmpRearmDelayMs = 40;
+static bool s_ampNeedsRearm = false;
+
+static uint16_t aw88298ReadReg(uint8_t reg) {
+    uint8_t buf[2] = {0xFF, 0xFF};
+    if (!M5.In_I2C.readRegister(kAw88298Addr, reg, buf, 2, kAmpI2cHz)) return 0xFFFF;
+    return (uint16_t)((buf[0] << 8) | buf[1]);  // big-endian
+}
+
+static void aw88298WriteReg(uint8_t reg, uint16_t value) {
+    const uint8_t buf[2] = {(uint8_t)(value >> 8), (uint8_t)(value & 0xFF)};
+    M5.In_I2C.writeRegister(kAw88298Addr, reg, buf, 2, kAmpI2cHz);
+}
+
+static void rearmSpeakerAmpIfStarted(const char* tag) {
+    if (!s_ampNeedsRearm) return;
+    s_ampNeedsRearm = false;
+    if (M5.getBoard() != m5::board_t::board_M5StackCoreS3) return;
+    vTaskDelay(pdMS_TO_TICKS(kAmpRearmDelayMs));  // the speaker task starts I2S now
+    if (!M5.Speaker.isRunning()) return;
+    const uint16_t before = aw88298ReadReg(0x01);  // SYSST, for the log
+    aw88298WriteReg(0x04, 0x4000);  // I2SEN=0 (as M5Unified does on end)
+    vTaskDelay(pdMS_TO_TICKS(2));
+    aw88298WriteReg(0x04, 0x4040);  // I2SEN=1 AMPPD=0 PWDN=0 (as M5Unified does on begin)
+    vTaskDelay(pdMS_TO_TICKS(5));
+    const uint16_t after = aw88298ReadReg(0x01);
+    Serial.printf("[PLAY] Amp re-armed (%s) sysst=0x%04X -> 0x%04X\n", tag,
+                  (unsigned)before, (unsigned)after);
+}
+
 static bool prepareSpeakerPlayback() {
     // Voice from Claude (and other PCM/WAV) always wins over SD music.
     musicYieldSpeaker();
@@ -235,6 +274,7 @@ static bool prepareSpeakerPlayback() {
             Serial.println("[PLAY] Speaker.begin failed");
             return false;
         }
+        s_ampNeedsRearm = true;
     }
     M5.Speaker.setVolume(SPEAKER_VOLUME);
     return M5.Speaker.isRunning();
@@ -244,6 +284,7 @@ static bool endSpeakerPlayback() {
     if (audioGateEnter("speaker-end", 500)) {
         if (M5.Speaker.isRunning()) {
             M5.Speaker.end();
+            s_ampNeedsRearm = false;
             s_lastSpeakerEndMs = millis();
             vTaskDelay(pdMS_TO_TICKS(50));
         }
@@ -419,6 +460,7 @@ static bool startDownloadedWavPlayback(uint8_t* wavData, size_t wavSize) {
         audioGateLeave("wav-play");
         return false;
     }
+    rearmSpeakerAmpIfStarted("wav");
     setFaceExpression(FACE_PLAYING);
 
     s_playbackState.lipSyncOffset = s_playbackState.pcmOffset;
@@ -556,6 +598,7 @@ PcmPlaybackResult startPcmPlayback(uint8_t* pcmData, size_t pcmSize, const Strin
         audioGateLeave("pcm-play");
         return PCM_PLAYBACK_SPEAKER_FAILED;
     }
+    rearmSpeakerAmpIfStarted("pcm");
 
     setFaceExpression(FACE_PLAYING);
     s_playbackState.lipSyncOffset = 0;

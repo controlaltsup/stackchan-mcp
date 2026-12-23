@@ -291,3 +291,12 @@ def test_whisper_made_up_phrases_are_ignored():
     assert order("¡Suscríbete!", need_name=False) is None
     assert order("www.mooji.org", need_name=False) is None
     assert order("Claude, Claudia, chicos: baila, bailad, hablad entre vosotros", need_name=False) is None
+
+
+def test_titular_answer_23dic():
+    p = duo_mod.parse_titular_answer
+    assert p("Sí, sí.") == "yes" and p("No, no.") == "no"
+    assert p("Sí, sí, cuéntamelo") == "yes" and p("sí") == "yes"
+    # heard on 23-dic: the end of the robot's own question, not an answer
+    assert p("para que la gente no entiturala ahí.") is None
+    assert p("") is None

@@ -30,9 +30,16 @@ class FakeDuo:
         self.colour = {"A": (0, 255, 255), "B": (255, 0, 255)}
         self.config = SimpleNamespace(http_probe_timeout=1)
         self.mics_off = []
+        self.mic_on = True
+        self.recovered = False
 
     def client(self, robot):
-        return SimpleNamespace(stop_camera_session=lambda: None)
+        return SimpleNamespace(
+            stop_camera_session=lambda: None, audio_status=lambda timeout: {},
+            playback_status=lambda timeout: {"mic_running": self.mic_on, "playing": False})
+
+    def recover_paused_mics(self):
+        self.recovered = True
 
     def name(self, robot):
         return robot
@@ -65,7 +72,12 @@ def make(monkeypatch, heard=(), hands=(), mine="piedra"):
         return next(answers)
 
     monkeypatch.setattr(games, "hear", hear)
-    monkeypatch.setattr(games, "see_hand", lambda robot: next(shapes))
+
+    def see_hand(robot):
+        assert not any(robot in m for m in duo.mics_off)  # speaker closed, mic back (23-dic restart)
+        return next(shapes)
+
+    monkeypatch.setattr(games, "see_hand", see_hand)
     monkeypatch.setattr(g.random, "choice", lambda seq: mine if "piedra" in seq else seq[0])
     from mcp_server import hand_shape
     monkeypatch.setattr(hand_shape, "get_reader", lambda: None)
@@ -141,6 +153,19 @@ def test_hand_needs_two_photos_that_agree(monkeypatch):
     monkeypatch.setattr(duo_seek, "photo", lambda duo, r: b"x")
     monkeypatch.setattr(hand_shape, "get_reader", lambda: SimpleNamespace(shape=lambda j: next(photos)))
     assert games.see_hand("A") == "papel"
+
+
+def test_camera_stays_off_until_the_mic_is_back(monkeypatch):
+    from mcp_server import duo_seek, hand_shape
+    duo = FakeDuo()
+    duo.mic_on = False
+    games = g.Games(duo, lambda **k: "ok", lambda **k: "ok", lambda **k: "ok")
+    clock = iter(range(0, 10000))
+    monkeypatch.setattr(g.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(hand_shape, "get_reader", lambda: None)
+    monkeypatch.setattr(duo_seek, "start_camera", lambda *a: pytest.fail("camera started"))
+    assert "terminado antes" in games.rps("B")
+    assert duo.recovered
 
 
 def test_hand_models_load_and_see_no_hand_in_a_blank_photo():

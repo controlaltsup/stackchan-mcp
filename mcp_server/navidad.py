@@ -24,6 +24,7 @@ threads: that import deadlocked on Windows, 13-dic).
 from __future__ import annotations
 
 import array
+import hashlib
 import json
 import logging
 import math
@@ -42,6 +43,7 @@ from typing import Any, Callable
 from .activity import is_autopilot_thread, person_busy
 from .audio_server import AUDIO_DIR
 from .stackchan_config import PCM_SAMPLE_RATE
+from .voice_commands import voice_log
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +62,17 @@ CAROL_MIN_INTERVAL = 1200.0   # the autopilot sings at most every 20 min
 RETRY_S = 5.0                 # an event that found the robots busy tries again after this
 STRIKE_S = 3.0                # seconds between bell strikes, as in Puerta del Sol
 PLAY_DELAY_S = 0.7            # from /play to sound, until measured that night
+RING_S = 0.35                 # the last note rings this long after the phrase
 LEAD_S = 0.25                 # silence before each clip (speaker-start crackle)
+CLIP_VERSION = 1              # change it when phrase_wav changes: the kept clips are made again
+LIGHTS_BEFORE_S = 1.2         # the next singer gets its lights this long before its clip
+
+
+def sleep_until(at: float) -> None:
+    """Sleep until time.monotonic() reaches `at`."""
+    delay = at - time.monotonic()
+    if delay > 0:
+        time.sleep(delay)
 
 
 def load_state() -> dict[str, Any]:
@@ -93,7 +105,9 @@ def duo_colours(normal: dict[str, tuple[int, int, int]]) -> dict[str, tuple[int,
 
 
 # ---- carols ------------------------------------------------------------------
-# Each phrase: (words, tune). Tune = "note:beats ..."; "r" is a rest.
+# Each phrase: (words, tune). Tune = "note:beats ..."; "r" is a rest. A "|" in
+# both splits them: each part of the words starts with its part of the tune, so
+# the voice is spread over the phrase and not all said at the beginning.
 
 @dataclass(frozen=True)
 class Carol:
@@ -103,66 +117,66 @@ class Carol:
     phrases: tuple[tuple[str, str], ...]
 
 
-_CAMPANA_1 = "G4:1 G4:.5 G4:.5 G4:1 F#4:.5 G4:.5 A4:1.5 F#4:.5 D4:2 A4:1 A4:.5 B4:.5 C5:1 B4:.5 A4:.5 B4:1.5 A4:.5 G4:2"
-_CAMPANA_2 = "G4:1 G4:.5 G4:.5 G4:1 F#4:.5 G4:.5 A4:1.5 F#4:.5 D4:2 A4:1 A4:.5 B4:.5 C5:1 B4:.5 A4:.5 G4:1.5"
-_CAMPANA_V = ("B4:1.5 C5:.5 B4:.5 A4:.5 G4:1 D5:1.5 E5:.5 D5:.5 C5:.5 B4:1 "
+_CAMPANA_1 = "G4:1 G4:.5 G4:.5 G4:1 F#4:.5 G4:.5 A4:1.5 F#4:.5 D4:2 | A4:1 A4:.5 B4:.5 C5:1 B4:.5 A4:.5 B4:1.5 A4:.5 G4:2"
+_CAMPANA_2 = "G4:1 G4:.5 G4:.5 G4:1 F#4:.5 G4:.5 A4:1.5 F#4:.5 D4:2 | A4:1 A4:.5 B4:.5 C5:1 B4:.5 A4:.5 G4:1.5"
+_CAMPANA_V = ("B4:1.5 C5:.5 B4:.5 A4:.5 G4:1 D5:1.5 E5:.5 D5:.5 C5:.5 B4:1 | "
               "D5:1.5 D5:.5 C#5:1.5 A4:.5 D5:1.5 C5:.5 B4:.5 A4:.5 G4:1")
-_CAMPANA_R = ("B4:.5 D5:1 r:.5 D5:.5 E5:.5 D5:.5 C5:.5 E5:.5 D5:1 r:.5 D5:.5 E5:.5 D5:.5 E5:.5 F#5:.5 "
-              "G5:.5 D5:.5 B4:.5 E5:.5 D5:.5 C5:.5 B4:.5 A4:.5 G4:1")
+_CAMPANA_R = ("B4:.5 D5:1 r:.5 D5:.5 E5:.5 D5:.5 C5:.5 E5:.5 D5:1 r:.5 | D5:.5 E5:.5 D5:.5 E5:.5 F#5:.5 "
+              "G5:.5 D5:.5 | B4:.5 E5:.5 D5:.5 C5:.5 B4:.5 A4:.5 G4:1")
 _PECES_1 = "G5:1 G5:.5 G5:.5 G5:1 F#5:.5 E5:.5 F#5:.5 E5:.5 F#5:.5 D#5:.5 B4:2"
 _PECES_2 = "A5:1 A5:.5 A5:.5 A5:1 G5:.5 F#5:.5 G5:.5 F#5:.5 G5:.5 F#5:.5 E5:1.5"
 _NOCHE_1 = "G5:.75 A5:.25 G5:.5 E5:1.5"
-_NOCHE_3 = "A5:1 A5:.5 C6:.75 B5:.25 A5:.5 " + _NOCHE_1
-_CASCABEL_1 = "E5:.5 E5:.5 E5:1 E5:.5 E5:.5 E5:1 E5:.5 G5:.5 C5:.75 D5:.25 E5:2"
+_NOCHE_3 = "A5:1 A5:.5 C6:.75 B5:.25 A5:.5 | " + _NOCHE_1
+_CASCABEL_1 = "E5:.5 E5:.5 E5:1 E5:.5 E5:.5 E5:1 | E5:.5 G5:.5 C5:.75 D5:.25 E5:2"
 
 CAROLS: dict[str, Carol] = {
     "campana": Carol("Campana sobre campana", 126, 0, (
-        ("Campana sobre campana, y sobre campana una,", _CAMPANA_1),
-        ("asómate a la ventana, verás al Niño en la cuna.", _CAMPANA_2),
-        ("Belén, campanas de Belén, que los ángeles tocan, ¿qué nuevas me traéis?", _CAMPANA_R),
-        ("Recogido tu rebaño, ¿adónde vas, pastorcillo?", _CAMPANA_V),
-        ("Voy a llevar al portal requesón, manteca y vino.", _CAMPANA_V),
-        ("Belén, campanas de Belén, que los ángeles tocan, ¿qué nuevas me traéis?", _CAMPANA_R),
+        ("Campana sobre campana,| y sobre campana una,", _CAMPANA_1),
+        ("asómate a la ventana,| verás al Niño en la cuna.", _CAMPANA_2),
+        ("Belén, campanas de Belén,| que los ángeles tocan,| ¿qué nuevas me traéis?", _CAMPANA_R),
+        ("Recogido tu rebaño,| ¿adónde vas, pastorcillo?", _CAMPANA_V),
+        ("Voy a llevar al portal| requesón, manteca y vino.", _CAMPANA_V),
+        ("Belén, campanas de Belén,| que los ángeles tocan,| ¿qué nuevas me traéis?", _CAMPANA_R),
     )),
     "peces": Carol("Los peces en el río", 100, 0, (
         ("La Virgen se está peinando", _PECES_1),
         ("entre cortina y cortina.", _PECES_2),
         ("Los cabellos son de oro,", _PECES_1),
         ("y el peine, de plata fina.", _PECES_2),
-        ("Pero mira cómo beben los peces en el río,",
-         "E5:.25 F#5:.25 G5:.5 G5:.5 G5:.5 G5:.5 G5:1 G5:.5 G5:.5 A5:.5 G5:.5 A5:.5 G5:.5 F#5:.5 F#5:1"),
-        ("pero mira cómo beben por ver al Dios nacido.",
-         "F#5:.25 G5:.25 A5:.5 G5:.5 A5:.5 G5:.5 F#5:1 F#5:.5 E5:.5 D#5:.5 E5:.5 F#5:.5 G5:.5 E5:.5 E5:1"),
-        ("Beben y beben y vuelven a beber,",
-         "G5:1 G5:.5 G5:.5 G5:1 G5:.5 G5:.5 A5:.5 G5:.5 A5:.5 G5:.5 F#5:1.5"),
-        ("los peces en el río, por ver a Dios nacer.",
-         "F#5:.25 G5:.25 A5:.5 G5:.5 A5:.5 G5:.5 F#5:1 F#5:.5 E5:.5 D#5:.5 E5:.5 F#5:.5 G5:.5 E5:1.5"),
+        ("Pero mira cómo beben| los peces en el río,",
+         "E5:.25 F#5:.25 G5:.5 G5:.5 G5:.5 G5:.5 G5:1 G5:.5 G5:.5 | A5:.5 G5:.5 A5:.5 G5:.5 F#5:.5 F#5:1"),
+        ("pero mira cómo beben| por ver al Dios nacido.",
+         "F#5:.25 G5:.25 A5:.5 G5:.5 A5:.5 G5:.5 F#5:1 F#5:.5 E5:.5 | D#5:.5 E5:.5 F#5:.5 G5:.5 E5:.5 E5:1"),
+        ("Beben y beben| y vuelven a beber,",
+         "G5:1 G5:.5 G5:.5 G5:1 G5:.5 G5:.5 | A5:.5 G5:.5 A5:.5 G5:.5 F#5:1.5"),
+        ("los peces en el río,| por ver a Dios nacer.",
+         "F#5:.25 G5:.25 A5:.5 G5:.5 A5:.5 G5:.5 F#5:1 F#5:.5 E5:.5 | D#5:.5 E5:.5 F#5:.5 G5:.5 E5:1.5"),
     )),
     "noche": Carol("Noche de paz", 52, -5, (
-        ("Noche de paz, noche de amor,", f"{_NOCHE_1} {_NOCHE_1}"),
+        ("Noche de paz,| noche de amor,", f"{_NOCHE_1} | {_NOCHE_1}"),
         ("todo duerme en derredor.", "D6:1 D6:.5 B5:1.5 C6:1 C6:.5 G5:1.5"),
-        ("Entre los astros que esparcen su luz,", _NOCHE_3),
-        ("bella, anunciando al niñito Jesús,", _NOCHE_3),
+        ("Entre los astros| que esparcen su luz,", _NOCHE_3),
+        ("bella, anunciando| al niñito Jesús,", _NOCHE_3),
         ("brilla la estrella de paz,", "D6:1 D6:.5 F6:.75 D6:.25 B5:.5 C6:1.5 E6:1.5"),
         ("brilla la estrella de paz.", "C6:.5 G5:.5 E5:.5 G5:.75 F5:.25 D5:.5 C5:2.5"),
     )),
     "cascabel": Carol("Cascabel de robots", 108, 0, (
-        ("Cascabel, cascabel, suena sin parar,", _CASCABEL_1),
-        ("que ya vienen los robots contigo a celebrar.",
-         "F5:.5 F5:.5 F5:.75 F5:.25 F5:.5 E5:.5 E5:.5 E5:.25 E5:.25 E5:.5 D5:.5 D5:.5 E5:.5 D5:1 G5:1"),
-        ("Cascabel, cascabel, luces de color,", _CASCABEL_1),
-        ("rojo y verde por aquí, y dentro el corazón.",
-         "F5:.5 F5:.5 F5:.75 F5:.25 F5:.5 E5:.5 E5:.5 E5:.25 E5:.25 G5:.5 G5:.5 F5:.5 D5:.5 C5:2"),
+        ("Cascabel, cascabel,| suena sin parar,", _CASCABEL_1),
+        ("que ya vienen los robots| contigo a celebrar.",
+         "F5:.5 F5:.5 F5:.75 F5:.25 F5:.5 E5:.5 E5:.5 E5:.25 E5:.25 | E5:.5 D5:.5 D5:.5 E5:.5 D5:1 G5:1"),
+        ("Cascabel, cascabel,| luces de color,", _CASCABEL_1),
+        ("rojo y verde por aquí,| y dentro el corazón.",
+         "F5:.5 F5:.5 F5:.75 F5:.25 F5:.5 E5:.5 E5:.5 E5:.25 E5:.25 | G5:.5 G5:.5 F5:.5 D5:.5 C5:2"),
     )),
     "deseos": Carol("Queremos desearte feliz Navidad", 144, 0, (
-        ("Queremos desearte feliz Navidad,",
-         "D5:1 G5:1 G5:.5 A5:.5 G5:.5 F#5:.5 E5:1 E5:1 E5:1 A5:1 A5:.5 B5:.5 A5:.5 G5:.5 F#5:1 D5:1"),
-        ("con luces, con risas y un poco de paz.",
-         "D5:1 B5:1 B5:.5 C6:.5 B5:.5 A5:.5 G5:1 E5:1 D5:.5 D5:.5 E5:1 A5:1 F#5:1 G5:2"),
-        ("Traemos turrón y chispas de amor,",
-         "D5:1 G5:1 G5:1 G5:1 F#5:2 F#5:1 G5:1 F#5:1 E5:1 D5:2"),
-        ("y un próspero año que sea mejor.",
-         "A5:1 B5:1 A5:.5 A5:.5 G5:.5 G5:.5 D6:1 D5:1 D5:.5 D5:.5 E5:1 A5:1 F#5:1 G5:2"),
+        ("Queremos desearte| feliz Navidad,",
+         "D5:1 G5:1 G5:.5 A5:.5 G5:.5 F#5:.5 E5:1 E5:1 E5:1 | A5:1 A5:.5 B5:.5 A5:.5 G5:.5 F#5:1 D5:1"),
+        ("con luces, con risas| y un poco de paz.",
+         "D5:1 B5:1 B5:.5 C6:.5 B5:.5 A5:.5 G5:1 E5:1 | D5:.5 D5:.5 E5:1 A5:1 F#5:1 G5:2"),
+        ("Traemos turrón| y chispas de amor,",
+         "D5:1 G5:1 G5:1 G5:1 F#5:2 | F#5:1 G5:1 F#5:1 E5:1 D5:2"),
+        ("y un próspero año| que sea mejor.",
+         "A5:1 B5:1 A5:.5 A5:.5 G5:.5 G5:.5 D6:1 D5:1 | D5:.5 D5:.5 E5:1 A5:1 F#5:1 G5:2"),
     )),
 }
 
@@ -243,26 +257,37 @@ def write_wav(samples: list[float], name: str) -> Path:
     return path
 
 
-def phrase_wav(tune: list[tuple[float, float]], bpm: float, voice: list[float]) -> tuple[Path, float]:
-    """The tune with the spoken words over it (music turned down under the voice).
+def phrase_wav(parts: list[list[tuple[float, float]]], bpm: float, voices: list[list[float]]) -> tuple[Path, float]:
+    """The tune with the spoken words over it (music turned down under the voice);
+    voices[i] starts with parts[i], or when the voice before it ends.
     Returns (file, seconds until the next phrase should start)."""
     rate, beat = PCM_SAMPLE_RATE, 60 / bpm
-    music_s = sum(beats for _, beats in tune) * beat
-    voice_at = LEAD_S + 0.15
-    voice_s = len(voice) / rate
-    length = max(LEAD_S + music_s, voice_at + voice_s)
-    out = [0.0] * int((length + 0.35) * rate)
-    t = LEAD_S
-    for freq, beats in tune:
-        if freq:
-            add_bell(out, t, freq, beats * beat + 0.3, 0.42)
-        t += beats * beat
-    if voice:
-        begin, end = int(voice_at * rate), int((voice_at + voice_s) * rate)
-        ramp = int(0.08 * rate)
+    notes, spoken = [], []  # (seconds, frequency, length) / (seconds, samples)
+    t, free_at = LEAD_S, 0.0
+    for part, voice in zip(parts, voices):
+        if voice:
+            at = max(t + 0.1, free_at)
+            spoken.append((at, voice))
+            free_at = at + len(voice) / rate
+        for freq, beats in part:
+            if freq:
+                notes.append((t, freq, beats * beat + 0.3))
+            t += beats * beat
+    length = max(t, free_at)
+    out = [0.0] * int((length + RING_S) * rate)
+    for at, freq, seconds in notes:
+        add_bell(out, at, freq, seconds, 0.42)
+    ramp = int(0.08 * rate)
+    quiet = [0.0] * len(out)  # how much the music is turned down, 0..1
+    for at, voice in spoken:
+        begin, end = int(at * rate), int(at * rate) + len(voice)
         for i in range(max(0, begin - ramp), min(len(out), end + ramp)):
-            edge = min(1.0, (i - begin + ramp) / ramp, (end + ramp - i) / ramp)
-            out[i] *= 1 - 0.65 * edge
+            quiet[i] = max(quiet[i], min(1.0, (i - begin + ramp) / ramp, (end + ramp - i) / ramp))
+    for i, q in enumerate(quiet):
+        if q:
+            out[i] *= 1 - 0.65 * q
+    for at, voice in spoken:
+        begin = int(at * rate)
         for i, v in enumerate(voice):
             out[begin + i] += v
     return write_wav(out, "frase"), length
@@ -425,11 +450,14 @@ class Navidad:
 
     def __init__(self, duo: Any, say: Callable[..., str], dialogue: Callable[..., str],
                  voice_wav: Callable[[str, str], Any] | None,
+                 at_volume: Callable[[str, Any], Any] | None = None,
                  clock: Callable[[], datetime] = datetime.now):
         self.duo = duo
         self.say = say            # say(robot, text, wav_path=None): applies each robot's volume
         self.dialogue = dialogue  # the stackchan_duo_dialogue tool
         self.voice_wav = voice_wav
+        # Makes the copy at that robot's volume beforehand (say finds it done).
+        self.at_volume = at_volume or (lambda robot, path: path)
         self.clock = clock
         self.last_carol = -CAROL_MIN_INTERVAL
         self.carol_bag: list[str] = []
@@ -471,67 +499,144 @@ class Navidad:
             logger.warning("Navidad: no voice for %r: %s", text, exc)
             return []
 
-    def _phrase(self, robot: str, text: str, carol: Carol, tune: str) -> tuple[Path, float]:
-        return phrase_wav(parse_tune(tune, carol.transpose), carol.bpm, self._voice(robot, text))
+    def _kept(self, *key: Any) -> Path:
+        """Carol clips are kept between performances (making them on the spot kept
+        the person waiting, 23-dic); the file name depends on all that matters."""
+        digest = hashlib.sha256(repr((CLIP_VERSION, *key)).encode("utf-8")).hexdigest()[:16]
+        return AUDIO_DIR / f"villancico_{digest}.wav"
 
-    def _lights(self, singer: str, swap: bool = False) -> None:
+    def _phrase(self, robot: str, text: str, carol: Carol, tune: str) -> tuple[Path, float]:
+        kept = self._kept(self.duo.voice[robot], text, tune, carol.bpm, carol.transpose)
+        if kept.exists():
+            path = kept
+        else:
+            voices = [self._voice(robot, part.strip()) for part in text.split("|")]
+            path, _ = phrase_wav([parse_tune(part, carol.transpose) for part in tune.split("|")], carol.bpm, voices)
+            if all(voices):  # without its voice (no internet): good for now, not to keep
+                os.replace(path, kept)
+                path = kept
+        self.at_volume(robot, path)
+        with wave.open(str(path), "rb") as w:
+            return path, w.getnframes() / w.getframerate() - RING_S
+
+    def _intro(self, robot: str, carol: Carol) -> tuple[str, Path | None]:
+        text = f"¡Vamos con un villancico! {carol.title}."
+        kept = self._kept(self.duo.voice[robot], text)
+        if not kept.exists():
+            voice = self._voice(robot, text)
+            if not voice:
+                return text, None
+            os.replace(write_wav([0.0] * int(0.2 * PCM_SAMPLE_RATE) + voice, "intro"), kept)
+        self.at_volume(robot, kept)
+        return text, kept
+
+    def prepare_all(self) -> None:
+        """Make the clips of every carol once, one by one, in the background. The
+        autopilot calls it at start; when the season is over it deletes them."""
+        self.duo.tts_pool.submit(self._prepare_all)
+
+    def _prepare_all(self) -> None:
+        if not in_season(self.clock()):
+            for path in AUDIO_DIR.glob("villancico_*.wav"):
+                path.unlink(missing_ok=True)
+            return
+        started = time.monotonic()
+        try:
+            for name, carol in CAROLS.items():
+                order = self._order(name)
+                self._intro(order[0], carol)
+                for i, (text, tune) in enumerate(carol.phrases):
+                    self._phrase(order[i % 2], text, carol, tune)
+            voice_log(f"villancicos preparados en {time.monotonic() - started:.0f} s")
+        except Exception as exc:
+            logger.warning("Navidad: carols not prepared: %s", exc)
+
+    @staticmethod
+    def _order(name: str) -> str:
+        """Who starts each carol: always the same one, so one set of clips is enough."""
+        return "AB" if list(CAROLS).index(name) % 2 == 0 else "BA"
+
+    def _timed_say(self, robot: str, text: str, path: Path, guess: float) -> tuple[str, float, float]:
+        """(result, monotonic start of the sound, seconds it took to start)."""
+        sent = time.monotonic()
+        result = self.say(robot, text, path)
+        took = time.monotonic() - sent
+        if result.startswith(("❌", "⚠️")):  # ⚠️ = start not seen
+            took = guess
+        return result, sent + took, max(0.2, min(3.0, took))
+
+    def _lights(self, singer: str) -> None:
         """Wave on the one who sings, breathing on the other; red and green."""
-        duo, other = self.duo, self.duo.other(singer)
-        one, two = (GREEN, RED) if swap else (RED, GREEN)
-        duo.both({
-            singer: lambda: (duo.led_fx(singer, "wave", one), duo.face(singer, "happy")),
-            other: lambda: (duo.led_fx(other, "breathe", two), duo.face(other, "calm")),
-        })
+        self.duo.both({singer: lambda: self._light(singer, True),
+                       self.duo.other(singer): lambda: self._light(self.duo.other(singer), False)})
+
+    def _light(self, robot: str, sings: bool, swap: bool = False) -> None:
+        colour = (GREEN if swap else RED) if sings else (RED if swap else GREEN)
+        self.duo.led_fx(robot, "wave" if sings else "breathe", colour)
+        self.duo.face(robot, "happy" if sings else "calm")
 
     def _calm(self) -> None:
         duo = self.duo
         duo.both({r: (lambda r=r: (duo.led(r, duo.colour[r]), duo.face(r, "calm"),
                                    duo.move(r, duo.look_x[r], duo.look_y, 25))) for r in ("A", "B")})
 
-    def sing(self, name: str = "", first: str = "") -> str:
+    def sing(self, name: str = "") -> str:
         """One carol, a phrase each. Caller must not hold duo.lock."""
         duo = self.duo
         name = name or self.next_carol()
         carol = CAROLS[name]
-        first = first if first in ("A", "B") else random.choice("AB")
-        order = [first, duo.other(first)]
+        order = self._order(name)
+        first = order[0]
         duo.client("B")
         self.last_carol = time.monotonic()
         failed = 0
         clean_old_clips()
         with duo.lock, duo.mics_paused(("A", "B")):
+            opening = duo.tts_pool.submit(self._intro, first, carol)
             clips = [duo.tts_pool.submit(self._phrase, order[i % 2], text, carol, tune)
                      for i, (text, tune) in enumerate(carol.phrases)]
             try:
                 duo.look_at_each_other(25)
                 self._lights(first)
-                intro = f"¡Vamos con un villancico! {carol.title}."
-                if not self.say(first, intro).startswith("❌"):
+                intro, intro_wav = opening.result(timeout=60)
+                if not self.say(first, intro, intro_wav).startswith("❌"):
                     duo.wait_playback_end(first, len(intro))
+                # The robot downloads the whole clip before it sounds (about a
+                # second or more), so each one is sent that long before the
+                # phrase of the other ends. Lights go to a robot only while it
+                # is silent (crackle, 19-dic): before its phrase and after it.
+                delay, next_at, gaps = PLAY_DELAY_S + 0.5, time.monotonic(), []
                 for i, (text, _) in enumerate(carol.phrases):
-                    if is_autopilot_thread() and person_busy():
-                        return f"villancico {carol.title} (cortado: la persona pidió algo)"
                     robot, other = order[i % 2], duo.other(order[i % 2])
                     path, seconds = clips[i].result(timeout=90)
-                    self._lights(robot, swap=i % 4 >= 2)  # before /play (crackle, 19-dic)
-                    result = self.say(robot, text, path)
-                    started = time.monotonic()
+                    if i:
+                        sleep_until(next_at - delay - LIGHTS_BEFORE_S)
+                        duo.both({robot: lambda r=robot, w=i % 4 >= 2: self._light(r, True, w)})
+                        sleep_until(next_at - delay)
+                    if is_autopilot_thread() and person_busy():
+                        return f"villancico {carol.title} (cortado: la persona pidió algo)"
+                    result, started, delay = self._timed_say(robot, text.replace("|", ""), path, delay)
                     if result.startswith("❌"):
                         failed += 1
                         if failed >= 2:
                             raise RuntimeError(result)
+                        next_at = time.monotonic()
                         continue
+                    if i:
+                        gaps.append(started - next_at)
+                    next_at = started + seconds - LEAD_S  # its clip begins with LEAD_S of silence
                     # Only the one that is NOT singing moves, gently, once its own
                     # last note has faded.
-                    time.sleep(0.4)
+                    time.sleep(0.7)
                     tilt = 12 if i % 4 < 2 else -12
                     try:
+                        self._light(other, False, i % 4 >= 2)
                         duo.move(other, duo.look_x[other] + tilt, duo.look_y + 5, 20)
                     except Exception as exc:
-                        logger.warning("Navidad: %s did not move: %s", other, exc)
-                    last = i + 1 == len(carol.phrases)
-                    duo.wait_playback_end(robot, max_wait=seconds + 6, expected_end=started + seconds,
-                                          handoff_at=None if last else started + seconds - 0.3)
+                        logger.warning("Navidad: %s did not answer: %s", other, exc)
+                    if i + 1 == len(carol.phrases):
+                        duo.wait_playback_end(robot, max_wait=seconds + 6, expected_end=started + seconds)
+                voice_log(f"villancico {name}: retraso entre frases {', '.join(f'{g:+.1f}' for g in gaps)} s")
             finally:
                 for clip in clips:
                     clip.cancel()
@@ -633,11 +738,6 @@ class Navidad:
         duo = self.duo
         zero_mono = time.monotonic() + (zero - self.clock()).total_seconds()
 
-        def wait_until(t: float) -> None:
-            delay = t - time.monotonic()
-            if delay > 0:
-                time.sleep(delay)
-
         strokes = 0
         clean_old_clips()
         with duo.lock, duo.mics_paused(("A", "B")):
@@ -645,6 +745,8 @@ class Navidad:
             count = None
             try:
                 stroke = strike_wav()
+                for robot in ("A", "B"):
+                    self.at_volume(robot, stroke)
                 duo.look_at_each_other(25)
                 self._lights("A")
                 delay = PLAY_DELAY_S
@@ -666,9 +768,10 @@ class Navidad:
                     except Exception:
                         clips.append([])
                 count = count_wav(clips)
+                self.at_volume("A", count)
                 if time.monotonic() < zero_mono - 10:  # too late: straight to the bells
                     # The 10 s clip is bigger, so it needs longer to download.
-                    wait_until(zero_mono - 10 - LEAD_S - delay - 0.4)
+                    sleep_until(zero_mono - 10 - LEAD_S - delay - 0.4)
                     self.say("A", "10, 9, 8, 7, 6, 5, 4, 3, 2, 1...", count)
                 for i in range(12):
                     robot = "B" if i % 2 == 0 else "A"
@@ -676,14 +779,14 @@ class Navidad:
                     if time.monotonic() > at + 1.0:
                         continue  # a robot answered late: keep to the clock
                     try:
-                        wait_until(at - 1.6 - delay)
+                        sleep_until(at - 1.6 - delay)
                         duo.led(robot, (RED, GREEN, GOLD)[i % 3])
-                        wait_until(at - LEAD_S - delay)
+                        sleep_until(at - LEAD_S - delay)
                         if not self.say(robot, f"Campanada {i + 1}", stroke).startswith("❌"):
                             strokes += 1
                     except Exception as exc:
                         logger.warning("Navidad: stroke %d failed: %s", i + 1, exc)
-                wait_until(zero_mono + 12 * STRIKE_S)
+                sleep_until(zero_mono + 12 * STRIKE_S)
                 duo.both({r: (lambda r=r: (duo.led_fx(r, "rainbow", None, 20), duo.face(r, "happy")))
                           for r in ("A", "B")})
                 for robot, text in (("A", "¡Feliz año nuevo!"), ("B", "¡Feliz 2027 a todos!")):
@@ -705,7 +808,7 @@ class Navidad:
             if arg == "luces":
                 return self.lights()
             if arg not in {"falta", "feliz"}:
-                return self.sing(first=robot)
+                return self.sing()
         now = self.clock()
         if not in_season(now):
             text = "La Navidad ya ha terminado."

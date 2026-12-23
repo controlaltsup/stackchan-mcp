@@ -21,6 +21,10 @@ bool isMicrophoneCaptureStopped();
 void serviceMicrophoneResume();
 void updateMicrophone();
 bool requestTouchRecording();
+// The last 5 s heard, as a WAV, if there was sound nearly all the time (music
+// too quiet to start a recording); then it starts afresh. nullptr otherwise.
+// The caller frees it. Independent of the recordings for Claude.
+uint8_t* takeAmbientWav(size_t& wav_size);
 const char* getMicStateName();
 // True while a recording for Claude is being captured or stored.
 bool isMicRecordingActive();

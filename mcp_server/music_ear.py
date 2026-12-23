@@ -6,6 +6,10 @@ goes through YAMNet, a small sound classifier that runs on this PC: no audio
 leaves the house and nothing is saved. Whisper still hears it, so "Claude,
 silencio" works with music on; an order always wins over a dance.
 
+Music that is too quiet to start a recording: every few seconds one robot is
+asked for the last 5 s it heard (GET /audio/ambient, firmware from 23-dic). It
+only answers with audio if there was sound nearly all the time.
+
 One recording that is clearly music is enough, or two likely ones close
 together. While the music goes on they dance a few times and then rest. They
 do not dance to a robot's own radio or SD music: the extra Wi-Fi traffic would
@@ -43,6 +47,11 @@ MIN_SECONDS = 4.0         # shorter recordings are voices, knocks or ringtones
 SURE_SCORE = 0.5          # one recording like this is enough (a real song at home: 0.70; noises: 0.26 at most)
 PAIR_S = 120.0            # two likely recordings must be this close together
 SONG_GAP_S = 120.0        # no music for this long: the next one starts afresh
+ASK_S = 4.0               # between questions about quiet music, A and B in turns
+ASK_AGAIN_S = 15.0        # after sound that was not music (TV, people)
+AMBIENT_S = 6.0           # the robots' own voices must be older than what is asked for (5 s)
+NO_ANSWER_S = 60.0        # a robot that does not answer
+OLD_FIRMWARE_S = 600.0    # a robot without /audio/ambient
 TARGET_RMS = 0.1          # quiet recordings are turned up before listening
 MAX_GAIN = 100.0
 
@@ -97,6 +106,9 @@ class MusicEar:
         self.last_music = 0.0   # monotonic time of the last recording with music (0 = none)
         self.danced = 0         # dances in a row to the music that is on
         self.rest_until = 0.0
+        self.next_ask = 0.0
+        self.ask_robot = "A"
+        self.no_ask_until = {"A": 0.0, "B": 0.0}
         self.last_heard = "nada todavía"
         self.problem = ""
         self.detector: Any = None
@@ -149,6 +161,36 @@ class MusicEar:
         self.problem = ""
         self.last_heard = f"{time.strftime('%H:%M')} {self.names[robot]}, música {score:.0%}"
         return score
+
+    def wait(self, seconds: float) -> None:
+        self.next_ask = time.monotonic() + seconds
+
+    def ask(self, quiet_since: float, offline_until: dict[str, float]) -> tuple[str, float]:
+        """(robot, score) of the last seconds one robot heard; 0 = no music, or not now."""
+        now = time.monotonic()
+        robot = self.ask_robot
+        if (now < self.next_ask or now < self.rest_until or now - quiet_since < AMBIENT_S
+                or self.detector is None or not self.enabled()):
+            return robot, 0.0
+        self.wait(ASK_S)
+        self.ask_robot = "B" if robot == "A" else "A"
+        if now < max(self.no_ask_until[robot], offline_until[robot]):
+            return robot, 0.0
+        try:
+            client = self.duo.client(robot)
+            resp = client.request("get", f"{client.base_url}/audio/ambient",
+                                  timeout=min(3.0, self.duo.config.http_probe_timeout))
+        except Exception:
+            self.no_ask_until[robot] = now + NO_ANSWER_S
+            return robot, 0.0
+        if resp.status_code == 404:
+            self.no_ask_until[robot] = now + OLD_FIRMWARE_S
+        if resp.status_code != 200:
+            return robot, 0.0
+        score = self.listen(robot, "ambient", resp.content)
+        if not self.is_music(score):
+            self.wait(ASK_AGAIN_S)
+        return robot, score
 
     def is_music(self, score: float) -> bool:
         return score >= self.min_score

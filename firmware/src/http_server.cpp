@@ -383,6 +383,22 @@ static void handleAudio() {
 }
 
 // ────────────────────────────────────────────
+// GET /audio/ambient
+// → last 5 s of the room as a WAV if there was sound nearly all the time, else
+// 204. The PC looks for music in it. Not activity: it must not keep the robot awake.
+// ────────────────────────────────────────────
+static void handleAudioAmbient() {
+    size_t size = 0;
+    uint8_t* wav = takeAmbientWav(size);
+    if (!wav) {
+        server.send(204, "text/plain", "");
+        return;
+    }
+    server.send_P(200, "audio/wav", (const char*)wav, size);
+    free(wav);
+}
+
+// ────────────────────────────────────────────
 // POST /move
 // body: {"x": float, "y": float, "speed": int}
 // → Servo move head (degrees)
@@ -1899,6 +1915,7 @@ void initHttpServer() {
     httpServer.on("/booth",        HTTP_POST, handleBoothSet);
     httpServer.on("/audio/status", HTTP_GET,  handleAudioStatus);
     httpServer.on("/audio",        HTTP_GET,  handleAudio);
+    httpServer.on("/audio/ambient", HTTP_GET, handleAudioAmbient);
     httpServer.on("/move",         HTTP_POST, handleMove);
     httpServer.on("/home",         HTTP_POST, handleHome);
     httpServer.on("/nod",          HTTP_POST, handleNod);

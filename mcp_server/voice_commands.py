@@ -361,6 +361,7 @@ class VoiceListener:
         self.offline_until: dict[str, float] = {"A": 0.0, "B": 0.0}
         self.followup: dict[str, float] = {"A": 0.0, "B": 0.0}  # name only: next phrase counts
         self.need_reset = True
+        self.quiet_since = 0.0  # monotonic time the robots were last seen to stop talking
         self.busy_since = 0.0  # monotonic start of the transcription running now (0 = none)
         self.on_transcribe: Callable[[], Any] | None = None  # e.g. mark the lease as busy
         self.on_status: Callable[[str, dict], None] | None = None  # every GET /audio/status (caresses)
@@ -375,7 +376,7 @@ class VoiceListener:
         """Call right after the robots stop talking. A recording that is ready now
         is old; one that is still being recorded holds a robot's voice."""
         self.need_reset = False
-        now = time.monotonic()
+        now = self.quiet_since = time.monotonic()
         for robot in ("A", "B"):
             self.last_seen_empty[robot] = 0.0
             self.drop_next[robot] = False

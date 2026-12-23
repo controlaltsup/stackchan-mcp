@@ -92,6 +92,31 @@ static inline float calcRmsNorm(const int16_t* data, size_t n) {
 
 static bool storeRecordingForMcp(int16_t* audio_data, size_t sample_count, RecordingSource source);
 
+// Rolling copy of the last seconds, whatever the recording state (23-dic): the
+// PC looks for music in it. Only the main loop touches it (mic and HTTP).
+static constexpr size_t AMBIENT_FRAMES = 5 * MIC_SAMPLE_RATE / MIC_FRAME_SAMPLES;
+static constexpr float AMBIENT_MIN_RMS = 0.003f;  // a song at home measured ~0.006
+static int16_t* ambient_ring = nullptr;           // AMBIENT_FRAMES frames, PSRAM
+static bool ambient_loud[AMBIENT_FRAMES];         // that frame had sound
+static size_t ambient_next = 0;
+static size_t ambient_count = 0;
+
+static void resetAmbient() {
+    ambient_next = 0;
+    ambient_count = 0;
+}
+
+static void addAmbientFrame(float rms) {
+    if (!ambient_ring) {
+        ambient_ring = (int16_t*)ps_malloc(AMBIENT_FRAMES * MIC_FRAME_SAMPLES * sizeof(int16_t));
+        if (!ambient_ring) return;
+    }
+    memcpy(ambient_ring + ambient_next * MIC_FRAME_SAMPLES, capture_frame, sizeof(capture_frame));
+    ambient_loud[ambient_next] = rms >= AMBIENT_MIN_RMS;
+    ambient_next = (ambient_next + 1) % AMBIENT_FRAMES;
+    if (ambient_count < AMBIENT_FRAMES) ++ambient_count;
+}
+
 const char* getMicStateName() {
     switch (mic_state) {
         case MIC_IDLE: return "idle";
@@ -225,6 +250,31 @@ static uint8_t* buildWav(int16_t* audio_data, size_t sample_count, size_t& wav_s
     memcpy(wav + sizeof(WAVHeader), audio_data, header.data_size);
     return wav;
 }
+
+uint8_t* takeAmbientWav(size_t& wav_size) {
+    if (isBoothMode() || !ambient_ring || ambient_count < AMBIENT_FRAMES) return nullptr;
+    if (mic_state != MIC_IDLE) return nullptr;  // sending it would leave a gap in that recording
+    size_t loud = 0;
+    for (bool frame : ambient_loud) loud += frame ? 1 : 0;
+    if (loud * 10 < AMBIENT_FRAMES * 8) return nullptr;  // silence, or talk with pauses
+
+    constexpr size_t samples = AMBIENT_FRAMES * MIC_FRAME_SAMPLES;
+    WAVHeader header;
+    header.data_size = samples * sizeof(int16_t);
+    header.file_size = header.data_size + sizeof(WAVHeader) - 8;
+    uint8_t* wav = (uint8_t*)ps_malloc(sizeof(WAVHeader) + header.data_size);
+    if (!wav) return nullptr;
+    memcpy(wav, &header, sizeof(WAVHeader));
+    // The ring is full: ambient_next is the oldest frame.
+    const size_t split = ambient_next * MIC_FRAME_SAMPLES;
+    const size_t older = (samples - split) * sizeof(int16_t);
+    memcpy(wav + sizeof(WAVHeader), ambient_ring + split, older);
+    memcpy(wav + sizeof(WAVHeader) + older, ambient_ring, split * sizeof(int16_t));
+    wav_size = sizeof(WAVHeader) + header.data_size;
+    resetAmbient();
+    return wav;
+}
+
 static void applyMicConfig() {
     auto mic_cfg = M5.Mic.config();
     mic_cfg.sample_rate        = MIC_SAMPLE_RATE;
@@ -251,6 +301,7 @@ bool initMicrophone() {
     memset(pre_trigger_buf, 0, sizeof(pre_trigger_buf));
     pre_buf_write = 0;
     pre_buf_full  = false;
+    resetAmbient();
 
     bool mic_started = false;
     if (!audioGateEnter("mic-init", 1000)) {
@@ -306,6 +357,8 @@ bool suspendMicrophoneCapture() {
     pre_buf_full = false;
     memset(pre_trigger_buf, 0, sizeof(pre_trigger_buf));
     if (record_buffer) memset(record_buffer, 0, max_samples * sizeof(int16_t));
+    resetAmbient();
+    if (ambient_ring) memset(ambient_ring, 0, AMBIENT_FRAMES * MIC_FRAME_SAMPLES * sizeof(int16_t));
     clearLastRecording();
     clearMicResumeRequest();
     if (wasRecording && !isPlaybackActive() && !isPcmStreamActive()) {
@@ -386,6 +439,7 @@ void updateMicrophone() {
     last_rms = rms;
     last_frame_ms = now;
     frame_count++;
+    addAmbientFrame(rms);
     if (peak_window_start_ms == 0 || now - peak_window_start_ms >= 2000) {
         peak_window_start_ms = now;
         recent_peak_rms = rms;

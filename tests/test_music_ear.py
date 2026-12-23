@@ -51,6 +51,7 @@ class FakeRobot:
 
     def __init__(self):
         self.ready, self.playing, self.sd = False, False, False
+        self.ambient = 204  # what GET /audio/ambient answers; None = unreachable
 
     def audio_status(self, timeout=None):
         return {"ready": self.ready, "source": "voice"}
@@ -59,6 +60,11 @@ class FakeRobot:
         return {"mic_state": "recording" if not self.ready else "idle", "playing": self.playing}
 
     def request(self, method, url, timeout=None):
+        if url.endswith("/audio/ambient"):
+            if self.ambient is None:
+                raise OSError("off")
+            self.asked = getattr(self, "asked", 0) + 1
+            return SimpleNamespace(status_code=self.ambient, content=wav([0.0] * 1600))
         return SimpleNamespace(status_code=200, json=lambda: {"playing": self.sd})
 
     def get_audio(self):
@@ -105,6 +111,15 @@ class Setup:
         self.now += 1
         self.robots[robot].ready = True
         return self.auto._voice_tick()
+
+
+    def tick(self, seconds):
+        """Time goes by with nothing recorded. True = they did something."""
+        done = False
+        for _ in range(int(seconds)):
+            self.now += 1
+            done = self.auto._voice_tick() or done
+        return done
 
 
 @pytest.fixture
@@ -174,3 +189,48 @@ def test_without_the_model_orders_still_work(tmp_path, monkeypatch):
     ear = MusicEar(s.auto.duo, NAMES, broken, tmp_path / "musica.json")
     s.auto.hear_music(ear)
     assert s.hear() is False and s.dances == [] and "sin modelo" in ear.describe()
+
+
+def test_quiet_music_is_found_by_asking(s):
+    assert s.tick(20) is False and s.robots["A"].asked > 0  # a quiet room
+    s.robots["B"].ambient = 200
+    assert s.tick(12) is True and s.dances and s.inbox == []
+
+
+def test_quiet_talk_is_asked_less_often(s):
+    s.score = 0.0
+    for robot in s.robots.values():
+        robot.ambient = 200
+    assert s.tick(60) is False
+    assert s.robots["A"].asked + s.robots["B"].asked <= 5
+
+
+def test_the_robots_own_voices_are_not_asked_for(s):
+    s.robots["A"].ambient = s.robots["B"].ambient = 200
+    s.auto.voice.pause()  # a scene has just ended
+    assert s.tick(6) is False
+    assert s.tick(3) is True
+
+
+def test_old_firmware_and_unreachable_robots_are_left_alone(s):
+    s.robots["A"].ambient, s.robots["B"].ambient = 404, None
+    assert s.tick(100) is False and s.robots["A"].asked == 1
+
+
+def test_radio_on_a_robot_does_not_make_them_ask_all_the_time(s):
+    s.robots["A"].playing, s.robots["B"].ambient = True, 200
+    assert s.tick(60) is False and s.robots["B"].asked <= 2
+
+
+def test_one_robot_off_does_not_slow_down_the_orders(s, monkeypatch):
+    def off(timeout=None):
+        raise OSError("off")
+    s.robots["B"].ambient = 200
+    monkeypatch.setattr(s.robots["A"], "playback_status", off)
+    assert s.tick(120) is False and s.robots["B"].asked <= 3
+
+
+def test_another_server_holds_the_robots(s):
+    s.auto.instance_lock = SimpleNamespace(try_acquire=lambda phase="": False)
+    s.robots["A"].ambient = s.robots["B"].ambient = 200
+    assert s.tick(120) is False and s.robots["A"].asked + s.robots["B"].asked <= 3

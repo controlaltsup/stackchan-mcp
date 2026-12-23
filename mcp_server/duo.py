@@ -3431,7 +3431,7 @@ class Autopilot:
             logger.warning("Voice orders: check failed: %s", exc)
             return False
         if heard is None:
-            return self.thank_caress()
+            return self.thank_caress() or self._music_tick()
         order = voice.order_for(heard)
         if order is None and "buenos dias" in normalize(heard.text) and self.morning.pending():
             # The first "buenos días" of the day needs no name.
@@ -3462,6 +3462,18 @@ class Autopilot:
         voice_log(f"orden: {self.last_order}")
         return True
 
+    def _music_tick(self) -> bool:
+        """Ask a robot for the last seconds of the room: music too quiet to start
+        a recording. True = they danced."""
+        ear, voice = self.music, self.voice
+        if ear is None or voice is None or time.monotonic() < self.paused_until or self.in_quiet_hours():
+            return False
+        robot, score = ear.ask(voice.quiet_since, voice.offline_until)
+        if not ear.is_music(score):
+            return False
+        voice_log(f"{robot}: música floja en la habitación ({score:.0%})")
+        return self.dance_to_music(robot, score)
+
     def dance_to_music(self, robot: str, score: float) -> bool:
         """There is music in the room: both robots dance, without beeps. True = they danced."""
         ear = self.music
@@ -3472,10 +3484,13 @@ class Autopilot:
         try:
             if self.robots_busy(ignore_mic=True) or ear.own_music():  # the mics keep recording the music
                 voice_log(f"{robot}: oye música, pero algún robot está sonando o dormido; no bailan")
+                ear.wait(60.0)
                 return False
         except Exception:
-            return False  # a robot is off or unreachable
+            ear.wait(60.0)  # a robot is off or unreachable
+            return False
         if person_busy() or not self.instance_lock.try_acquire(f"escena: música desde {time.strftime('%H:%M:%S')}"):
+            ear.wait(60.0)
             return False
         style = random.choice(list(RANDOM_DANCES))
         result = "❌"

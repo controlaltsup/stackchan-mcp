@@ -3501,7 +3501,7 @@ class Autopilot:
         except Exception as exc:
             logger.warning("Dance to music failed: %s", exc)
         finally:
-            ear.dance_done(stopped=result.startswith(("❌", "⏹")))
+            ear.dance_done(stopped=result.startswith("⏹"), failed=result.startswith("❌"))
             if self.voice is not None:
                 self.voice.pause()
         self.last = f"{time.strftime('%H:%M')} {robot_label(robot)} oyó música ({score:.0%}): baile {style}"

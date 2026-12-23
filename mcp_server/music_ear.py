@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import Any
 
 from .stackchan_config import env_float
+from .voice_commands import voice_log
 
 logger = logging.getLogger(__name__)
 
@@ -44,14 +45,17 @@ RATE = 16000
 WINDOW = 15600            # samples YAMNet hears at a time (0.975 s)
 SPEECH, MUSIC = 0, 132    # YAMNet classes
 MIN_SECONDS = 4.0         # shorter recordings are voices, knocks or ringtones
-SURE_SCORE = 0.5          # one recording like this is enough (a real song at home: 0.70; noises: 0.26 at most)
+SURE_SCORE = 0.55         # one recording like this is enough (real songs at home: 0.50-0.80; noises: 0.50 at most, church bells more)
 PAIR_S = 120.0            # two likely recordings must be this close together
 SONG_GAP_S = 120.0        # no music for this long: the next one starts afresh
 ASK_S = 4.0               # between questions about quiet music, A and B in turns
 ASK_AGAIN_S = 15.0        # after sound that was not music (TV, people)
 AMBIENT_S = 6.0           # the robots' own voices must be older than what is asked for (5 s)
 NO_ANSWER_S = 60.0        # a robot that does not answer
+FAILED_REST_S = 60.0      # after a dance that broke off (weak Wi-Fi)
 OLD_FIRMWARE_S = 600.0    # a robot without /audio/ambient
+SLOW_S = 1.5              # an answer that takes longer means weak Wi-Fi: leave that robot alone
+HINT_SCORE = 0.1          # worth a second listen without the background hiss
 TARGET_RMS = 0.1          # quiet recordings are turned up before listening
 MAX_GAIN = 100.0
 
@@ -70,6 +74,7 @@ class MusicDetector:
         options.inter_op_num_threads = 1
         self.session = onnxruntime.InferenceSession(str(model), options, providers=["CPUExecutionProvider"])
         self.input = self.session.get_inputs()[0].name
+        self.detail = ""  # what the last recording sounded like, for voz.log
 
     def score(self, data: bytes) -> float | None:
         """None if the recording is too short to tell or is not 16 kHz mono."""
@@ -84,12 +89,39 @@ class MusicDetector:
         rms = float(np.sqrt(np.mean(samples ** 2)))
         if rms <= 0:
             return 0.0
-        samples = np.clip(samples * min(TARGET_RMS / rms, MAX_GAIN), -1, 1).astype(np.float32)
+        samples = samples * min(TARGET_RMS / rms, MAX_GAIN)
+        music, speech = self._classify(samples)
+        if music >= HINT_SCORE:
+            # Perhaps music under the hiss of a quiet recording: listen again without the hiss.
+            clean_music, clean_speech = self._classify(self._without_hiss(samples))
+            music, speech = max(music, clean_music), max(speech, clean_speech)
+        self.detail = f"música {music:.0%}, voz {speech:.0%}"
+        # People talking over background music: they are not to be interrupted.
+        return 0.0 if speech > music else music
+
+    def _classify(self, samples: Any) -> tuple[float, float]:
+        """(music, speech), 0-1. Music comes and goes in a song: its best quarter counts."""
+        np = self.np
+        samples = np.clip(samples, -1, 1).astype(np.float32)
         out = np.stack([self.session.run(None, {self.input: samples[i:i + WINDOW]})[0][0]
                         for i in range(0, len(samples) - WINDOW + 1, WINDOW)])
-        music, speech = np.median(out[:, [MUSIC, SPEECH]], axis=0)
-        # People talking over background music: they are not to be interrupted.
-        return 0.0 if speech > music else float(music)
+        return float(np.percentile(out[:, MUSIC], 75)), float(np.median(out[:, SPEECH]))
+
+    def _without_hiss(self, samples: Any) -> Any:
+        """Spectral subtraction: takes away the noise that is there all the time."""
+        np = self.np
+        size, hop = 512, 128
+        window = np.hanning(size + 1)[:-1]
+        padded = np.pad(samples, size)
+        starts = range(0, len(padded) - size, hop)
+        spectra = np.fft.rfft(np.stack([padded[i:i + size] * window for i in starts]))
+        level = np.maximum(np.abs(spectra), 1e-9)
+        noise = np.percentile(level, 15, axis=0) * 1.6
+        frames = np.fft.irfft(spectra * np.maximum(1 - noise / level, 0.1)) * window
+        out = np.zeros(len(padded))
+        for i, frame in zip(starts, frames, strict=True):
+            out[i:i + size] += frame
+        return out[size:size + len(samples)] / 1.5  # the windows add up to 1.5
 
 
 class MusicEar:
@@ -160,6 +192,7 @@ class MusicEar:
             return 0.0
         self.problem = ""
         self.last_heard = f"{time.strftime('%H:%M')} {self.names[robot]}, música {score:.0%}"
+        voice_log(f"{robot}: suena a {getattr(self.detector, 'detail', '')}" + (" (música floja)" if source == "ambient" else ""))
         return score
 
     def wait(self, seconds: float) -> None:
@@ -183,6 +216,8 @@ class MusicEar:
         except Exception:
             self.no_ask_until[robot] = now + NO_ANSWER_S
             return robot, 0.0
+        if time.monotonic() - now > SLOW_S:
+            self.no_ask_until[robot] = now + NO_ANSWER_S
         if resp.status_code == 404:
             self.no_ask_until[robot] = now + OLD_FIRMWARE_S
         if resp.status_code != 200:
@@ -219,9 +254,12 @@ class MusicEar:
                 return True
         return False
 
-    def dance_done(self, stopped: bool) -> None:
-        """After each dance; `stopped` = the person stopped it, or it failed."""
+    def dance_done(self, stopped: bool, failed: bool = False) -> None:
+        """After each dance; `stopped` = the person stopped it, `failed` = a robot did not answer."""
         now = time.monotonic()
+        if failed:
+            self.rest_until = now + FAILED_REST_S
+            return
         self.last_music = now  # the dance itself is not a silence
         self.danced += 1
         if stopped or self.danced >= self.dances:

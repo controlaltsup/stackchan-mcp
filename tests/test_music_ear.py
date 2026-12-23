@@ -84,6 +84,7 @@ class Setup:
         monkeypatch.setattr(duo_mod, "append_event", self.inbox.append)
         monkeypatch.setattr(duo_mod, "voice_log", lambda *a: None)
         monkeypatch.setattr(voice_commands, "voice_log", lambda *a: None)
+        monkeypatch.setattr(music_ear, "voice_log", lambda *a: None)
         self.robots = {"A": FakeRobot(), "B": FakeRobot()}
         duo = SimpleNamespace(config=SimpleNamespace(http_probe_timeout=3.0), clients=self.robots, last_op="",
                               lock=threading.Lock(), client=self.robots.__getitem__, face=lambda r, f: None)
@@ -158,6 +159,14 @@ def test_stopping_a_dance_gives_a_rest(s):
     s.result = "⏹ Baile parado desde /status"
     assert s.hear() is True
     assert s.hear() is False and len(s.dances) == 1
+
+
+def test_a_dance_that_breaks_off_is_tried_again_soon(s):
+    s.result = "❌ Error: el robot B no responde"
+    assert s.hear() is True
+    assert s.hear() is False
+    s.now += 60
+    assert s.hear() is True
 
 
 def test_an_order_wins_over_the_music(s, monkeypatch):

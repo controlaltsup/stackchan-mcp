@@ -154,7 +154,7 @@ def test_sing_takes_turns_without_gaps_and_only_the_listener_moves():
     assert [s[1] for s in said] == ["B", "B", "A", "B", "A"]
     beat = 60 / CAROLS["cascabel"].bpm
     for before, after in zip(said[2:], said[3:]):
-        assert after[0] - before[0] == pytest.approx(8 * beat, abs=0.15)
+        assert after[0] - before[0] == pytest.approx(8 * beat + nav_mod.PHRASE_GAP_S, abs=0.15)
     singing = None
     for call in duo.calls[:-6]:
         if call[0] == "say":

@@ -50,6 +50,7 @@ from typing import Any, Callable
 import requests
 
 from . import audio_processing
+from .absurd_dialogues import ABSURD_DIALOGUES
 from .activity import (autopilot_context, is_autopilot_thread, note_activity, person_busy,
                        seconds_idle, tool_in_use)
 from .air_watch import AirWatch
@@ -62,6 +63,7 @@ from .games import Games, register_games
 from .listening import capture_ready_recording
 from .memories import MemoryStore, is_delicate, listing, memory_dialogue, recall_text
 from .morning import Morning
+from .music_ear import MusicEar, register_music
 from .navidad import SCENE_WEIGHT as NAVIDAD_WEIGHT, Navidad, duo_colours
 from .news import DEFAULT_NEWS_RSS, fetch_random_headline, normalize, parse_answer
 from .notices import Notices, register_notices
@@ -91,7 +93,7 @@ MAX_DIALOGUE_LINES = 30
 # robot gets its /play HANDOFF_MS before the current line ends, because it
 # needs ~0.4-0.7 s to download the WAV, stop its mic and start the speaker.
 TTS_AHEAD = 3
-HANDOFF_MS = int(os.environ.get("STACKCHAN_DUO_HANDOFF_MS", "300") or 0)
+HANDOFF_MS = int(os.environ.get("STACKCHAN_DUO_HANDOFF_MS", "100") or 0)
 IR_MIN_INTERVAL_MS = 500     # firmware clamps beacons to >= 500 ms between frames
 MEMORY_MIN_INTERVAL = 2400.0  # they bring up something the person told them at most every 40 min
 TITULAR_MIN_INTERVAL = 3600.0  # the "titular" autopilot question at most once an hour
@@ -2103,6 +2105,9 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
         "sound": stackchan_duo_sound,
     })
     auto.cats = cats
+    music = MusicEar(duo, ROBOT_NAMES)
+    auto.hear_music(music)
+    register_music(mcp, music, safe)
     register_notices(mcp, Notices(duo, stackchan_duo_say, auto.in_quiet_hours, ROBOT_NAMES), safe)
 
     @mcp.tool()
@@ -2360,10 +2365,10 @@ def load_weekly_dialogues(path: Path = WEEKLY_DIALOGUES_FILE) -> list[list[tuple
 
 def next_dialogue() -> list[tuple[str, str, str]]:
     """Shuffle bag: no dialogue repeats until all have played. Each round reloads
-    the weekly file; the week's dialogues come first, then the fixed ones."""
+    the weekly file; the week's and the absurd ones come first, then the rest."""
     global _last_dialogue
     if not _dialogue_bag:
-        weekly = load_weekly_dialogues()
+        weekly = load_weekly_dialogues() + ABSURD_DIALOGUES
         _dialogue_pool[:] = weekly + list(AUTO_DIALOGUES)
         new = list(range(len(weekly)))
         old = list(range(len(weekly), len(_dialogue_pool)))
@@ -2831,6 +2836,7 @@ class Autopilot:
         self.air = AirWatch(duo, tools)      # stuffy air warning (ENV Pro)
         self.morning = Morning(duo, tools)   # weather, agenda and a headline, once a day
         self.cats: CatWatch | None = None  # cushion guard (23-dic), set by register_duo_tools
+        self.music: MusicEar | None = None  # dancing to music in the room, set by register_duo_tools
         self.joke_bag: list[int] = []
         self.voice_announced = False
         self.voice_dumped = False
@@ -2839,6 +2845,11 @@ class Autopilot:
             # server takes over after AUTOPILOT_LEASE_S (13-dic hang).
             self.voice.on_transcribe = lambda: self.instance_lock.try_acquire(
                 f"escena: oyendo una orden desde {time.strftime('%H:%M:%S')}")
+
+    def hear_music(self, ear: MusicEar) -> None:
+        self.music = ear
+        if self.voice is not None:
+            self.voice.on_audio = ear.listen
 
     @staticmethod
     def _parse_quiet(value: str) -> tuple[int, int] | None:
@@ -3426,6 +3437,8 @@ class Autopilot:
             # The first "buenos días" of the day needs no name.
             order = Order(robot=heard.robot, command="saludo", text=normalize(heard.text))
         if order is None:
+            if self.music is not None and self.music.is_music(heard.music):
+                return self.dance_to_music(heard.robot, heard.music)  # lyrics are not for the inbox
             voice_log(f"{heard.robot}: no es una orden (sin nombre ni toque en la cabeza)")
             if heard.text.strip():  # not for us: keep it for stackchan_voice_inbox
                 try:
@@ -3449,6 +3462,37 @@ class Autopilot:
         voice_log(f"orden: {self.last_order}")
         return True
 
+    def dance_to_music(self, robot: str, score: float) -> bool:
+        """There is music in the room: both robots dance, without beeps. True = they danced."""
+        ear = self.music
+        # Asked first: it also keeps track of how long the music has been on.
+        if (ear is None or not ear.wants_dance(score) or self.in_quiet_hours()
+                or time.monotonic() < self.paused_until):
+            return False
+        try:
+            if self.robots_busy(ignore_mic=True) or ear.own_music():  # the mics keep recording the music
+                voice_log(f"{robot}: oye música, pero algún robot está sonando o dormido; no bailan")
+                return False
+        except Exception:
+            return False  # a robot is off or unreachable
+        if person_busy() or not self.instance_lock.try_acquire(f"escena: música desde {time.strftime('%H:%M:%S')}"):
+            return False
+        style = random.choice(list(RANDOM_DANCES))
+        result = "❌"
+        try:
+            with autopilot_context():
+                result = self.tools["dance"](style=style, sound=False)
+                self.rest_faces()
+        except Exception as exc:
+            logger.warning("Dance to music failed: %s", exc)
+        finally:
+            ear.dance_done(stopped=result.startswith(("❌", "⏹")))
+            if self.voice is not None:
+                self.voice.pause()
+        self.last = f"{time.strftime('%H:%M')} {robot_label(robot)} oyó música ({score:.0%}): baile {style}"
+        voice_log(f"{self.last}: {result.splitlines()[0]}")
+        return True
+
     def _speak(self, robot: str, text: str, mood: str = "") -> None:
         # Replies to a spoken order: the mic just recorded it (crackle fix).
         with self.duo.mics_paused((robot,)):
@@ -3456,10 +3500,14 @@ class Autopilot:
 
     def next_joke(self) -> list[tuple[str, str, str]]:
         """A geek joke dialogue, none repeated until all have been told."""
-        jokes = GEEK_DIALOGUES + GEEK_DIALOGUES_2
+        old = GEEK_DIALOGUES + GEEK_DIALOGUES_2
+        jokes = old + ABSURD_DIALOGUES
         if not self.joke_bag:
-            self.joke_bag = list(range(len(jokes)))
-            random.shuffle(self.joke_bag)
+            first = list(range(len(old), len(jokes)))  # the absurd ones are told first
+            rest = list(range(len(old)))
+            random.shuffle(first)
+            random.shuffle(rest)
+            self.joke_bag = rest + first  # pop() takes from the end
         return jokes[self.joke_bag.pop()]
 
     def _play_lines(self, script: list[tuple[str, str, str]], first: str) -> None:

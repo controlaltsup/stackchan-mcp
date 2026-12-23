@@ -243,7 +243,9 @@ static void aw88298WriteReg(uint8_t reg, uint16_t value) {
 static void rearmSpeakerAmpIfStarted(const char* tag) {
     if (!s_ampNeedsRearm) return;
     s_ampNeedsRearm = false;
-    if (M5.getBoard() != m5::board_t::board_M5StackCoreS3) return;
+    // Same test as M5Unified's CoreS3 amp callback: the board may be detected as
+    // CoreS3, CoreS3SE or StackChan, all with the AW88298 on these pins.
+    if (M5.Speaker.config().pin_bck != GPIO_NUM_34) return;
     vTaskDelay(pdMS_TO_TICKS(kAmpRearmDelayMs));  // the speaker task starts I2S now
     if (!M5.Speaker.isRunning()) return;
     const uint16_t before = aw88298ReadReg(0x01);  // SYSST, for the log

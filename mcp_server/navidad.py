@@ -65,6 +65,7 @@ PLAY_DELAY_S = 0.7            # from /play to sound, until measured that night
 RING_S = 0.35                 # the last note rings this long after the phrase
 LEAD_S = 0.25                 # silence before each clip (speaker-start crackle)
 CLIP_VERSION = 1              # change it when phrase_wav changes: the kept clips are made again
+PHRASE_GAP_S = 0.2            # breath between singers (person asked for 0.1-0.2 s more, 23-dic)
 LIGHTS_BEFORE_S = 1.2         # the next singer gets its lights this long before its clip
 
 
@@ -615,7 +616,10 @@ class Navidad:
                         sleep_until(next_at - delay)
                     if is_autopilot_thread() and person_busy():
                         return f"villancico {carol.title} (cortado: la persona pidió algo)"
-                    result, started, delay = self._timed_say(robot, text.replace("|", ""), path, delay)
+                    result, started, took = self._timed_say(robot, text.replace("|", ""), path, delay)
+                    # Averaged: downloads vary, and with only the last one some
+                    # phrases came in 0.4 s early (measured 23-dic).
+                    delay = (delay + took) / 2 if i else took
                     if result.startswith("❌"):
                         failed += 1
                         if failed >= 2:
@@ -623,8 +627,8 @@ class Navidad:
                         next_at = time.monotonic()
                         continue
                     if i:
-                        gaps.append(started - next_at)
-                    next_at = started + seconds - LEAD_S  # its clip begins with LEAD_S of silence
+                        gaps.append(started - next_at + PHRASE_GAP_S)
+                    next_at = started + seconds - LEAD_S + PHRASE_GAP_S  # its clip begins with LEAD_S of silence
                     # Only the one that is NOT singing moves, gently, once its own
                     # last note has faded.
                     time.sleep(0.7)

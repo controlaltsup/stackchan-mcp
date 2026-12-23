@@ -337,6 +337,7 @@ class Heard:
     robot: str     # robot whose microphone recorded it
     source: str    # "voice" or "touch"
     text: str      # transcript
+    music: float = 0.0  # how much it sounds like music (music_ear.py)
 
 
 class VoiceListener:
@@ -363,6 +364,7 @@ class VoiceListener:
         self.busy_since = 0.0  # monotonic start of the transcription running now (0 = none)
         self.on_transcribe: Callable[[], Any] | None = None  # e.g. mark the lease as busy
         self.on_status: Callable[[str, dict], None] | None = None  # every GET /audio/status (caresses)
+        self.on_audio: Callable[[str, str, bytes], float] | None = None  # (robot, source, wav) -> music score
 
     def pause(self) -> None:
         """Something else is using the robots (a scene, the person, quiet hours):
@@ -455,6 +457,7 @@ class VoiceListener:
             voice_log(f"{robot}: grabación descartada (antigua, de durante una escena)")
             return None
         seconds = wav_seconds(data)
+        music = self.on_audio(robot, source, data) if self.on_audio is not None else 0.0
         path = self.audio_dir / f"voz_{robot}_{int(time.time() * 1000)}.wav"
         voice_log(f"{robot}: grabación nueva ({source}, {seconds:.1f} s), transcribiendo...")
         t0 = time.monotonic()
@@ -475,8 +478,8 @@ class VoiceListener:
             except OSError:
                 pass
         logger.info("Voice orders: %s heard (%s, %.1f s): %s", robot, source, seconds, text)
-        voice_log(f"{robot}: oído en {time.monotonic() - t0:.1f} s: «{text}»")
-        return Heard(robot=robot, source=source, text=text)
+        voice_log(f"{robot}: oído en {time.monotonic() - t0:.1f} s: «{text}»" + (f" (música {music:.0%})" if music >= 0.2 else ""))
+        return Heard(robot=robot, source=source, text=text, music=music)
 
     def call_back(self, robot: str, seconds: float = 12.0) -> None:
         """Only the name was said: the next phrase of this robot needs no name."""

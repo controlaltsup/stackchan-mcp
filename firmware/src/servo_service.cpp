@@ -41,6 +41,7 @@ static constexpr uint32_t BOOT_GLIDE_STEP_MS = 40;
 // Spring stiffness used to follow the 40 ms targets (stiff enough to track,
 // the path itself is what keeps it slow).
 static constexpr int BOOT_TRACK_SPEED_BSP = 700;
+static constexpr int GLIDE_IN_PLACE_BSP = 30;      // 3 deg
 static constexpr int GESTURE_FAR_YAW_BSP = 150;    // 15 deg
 static constexpr int GESTURE_FAR_PITCH_BSP = 300;  // 30 deg above home
 static SemaphoreHandle_t s_glideLock = nullptr;
@@ -130,7 +131,8 @@ static bool startGesture(GestureKind gesture, bool limited) {
     }
     // Gestures are quick and end at home. From a pose far from it (buttons in
     // /status, a dance) glide home first, so they never start with a big swing.
-    const bool far = abs(lastYawAngle - HOME_YAW_BSP) > GESTURE_FAR_YAW_BSP ||
+    // Before the first command the pose is unknown: glide too.
+    const bool far = lastCommandMs == 0 || abs(lastYawAngle - HOME_YAW_BSP) > GESTURE_FAR_YAW_BSP ||
                      abs(lastPitchAngle - HOME_PITCH_BSP) > GESTURE_FAR_PITCH_BSP;
     if (far) {
         if (!servoGlideHome()) return false;
@@ -254,8 +256,16 @@ static bool startGlide(int yaw0, int pitch0, int yaw1, int pitch1) {
     // The glide starts exactly where the head is: this first move resyncs the
     // BSP animation with the measured angle (no jump). Torque stays on for the
     // whole glide (no sag at the slow ends of the path).
+    // If it is where the last command left it, start from that command: the
+    // resync reads the servo again unchecked, and a failed read would jerk it.
+    const bool inPlace = lastCommandMs != 0 && abs(yaw0 - lastYawAngle) <= GLIDE_IN_PLACE_BSP &&
+                         abs(pitch0 - lastPitchAngle) <= GLIDE_IN_PLACE_BSP;
+    if (inPlace) {
+        yaw0 = lastYawAngle;
+        pitch0 = lastPitchAngle;
+    }
     M5StackChan.Motion.setAutoTorqueReleaseEnabled(false);
-    M5StackChan.Motion.setAutoAngleSyncEnabled(true);
+    M5StackChan.Motion.setAutoAngleSyncEnabled(!inPlace);
     M5StackChan.Motion.move(yaw0, pitch0, BOOT_TRACK_SPEED_BSP);
     M5StackChan.Motion.setAutoAngleSyncEnabled(false);
     noteCommand(yaw0, pitch0, BOOT_TRACK_SPEED_BSP);
@@ -282,7 +292,12 @@ bool servoGlideTo(float yawDeg, float pitchDeg) {
     const int yaw1 = degToBspAngle(clampf(yawDeg, YAW_MIN_DEG, YAW_MAX_DEG));
     const int pitch1 = degToBspAngle(clampf(pitchDeg, PITCH_MIN_DEG, PITCH_MAX_DEG));
     if (s_bootGlideActive && !s_bootGlideCancel && s_glide.yaw1 == yaw1 && s_glide.pitch1 == pitch1) {
-        return true;  // already on its way there
+        // Already on its way there; a gesture waiting for this glide is off.
+        gestureAfterGlide = false;
+        activeGesture = GESTURE_NONE;
+        gestureStep = 0;
+        nextGestureStepMs = 0;
+        return true;
     }
     cancelGesture();
     // A cancelled glide sends no more steps; wait (<= ~60 ms) for its task to end.
@@ -293,6 +308,13 @@ bool servoGlideTo(float yawDeg, float pitchDeg) {
     }
     int yaw0 = M5StackChan.Motion.getCurrentYawAngle();
     int pitch0 = M5StackChan.Motion.getCurrentPitchAngle();
+    // A failed read looks like yaw -1280 or pitch 0, and 0 is also a real pose
+    // (head resting down): believe it only if it repeats.
+    for (int retry = 0; retry < 3 && !(yaw0 > -1280 && yaw0 < 1280 && pitch0 > 0 && pitch0 < 900); ++retry) {
+        delay(5);
+        yaw0 = M5StackChan.Motion.getCurrentYawAngle();
+        pitch0 = M5StackChan.Motion.getCurrentPitchAngle();
+    }
     if (!(yaw0 > -1280 && yaw0 < 1280 && pitch0 >= 0 && pitch0 < 900)) {
         // Read failed: any move from a guessed start could whip the head,
         // so do not move at all (like initServo()).

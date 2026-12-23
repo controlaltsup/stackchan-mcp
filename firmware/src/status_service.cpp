@@ -334,7 +334,7 @@ button{background:var(--btn);color:var(--btnfg);border:1px solid var(--line);bor
 button[data-p="/led"]{color:#fff;border-color:transparent;text-shadow:0 1px 1px rgba(0,0,0,.3)}
 code{font-size:12px;font-family:var(--mono)}small{color:var(--mute)}
 select,input{font:inherit;font-size:13px;padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:var(--card2);color:var(--fg)}input:focus,select:focus{outline:2px solid var(--acc);outline-offset:-1px}
-#acc{margin:16px 20px 14px}#acc>h2{font-size:12px}
+#acc,#bai{margin:16px 20px 14px}#acc>h2,#bai>h2{font-size:12px}
 .ag{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(330px,1fr))}
 .ac{background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
 .ac h3{display:flex;align-items:baseline;gap:8px;font-size:13px;margin:0 0 6px;color:var(--fg);font-weight:700}.ac h3 small{font-weight:400;font-size:12px}
@@ -342,7 +342,7 @@ select,input{font:inherit;font-size:13px;padding:5px 8px;border:1px solid var(--
 .ab b{flex:0 0 92px;color:var(--mute);font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.05em}.ab b:empty{visibility:hidden}
 .tg{position:relative;display:inline-block;width:40px;height:22px;flex:0 0 auto}.tg input{opacity:0;width:0;height:0}.tg span{position:absolute;inset:0;background:var(--line);border-radius:22px;cursor:pointer;transition:.2s}.tg span:before{content:"";position:absolute;width:16px;height:16px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.2s;box-shadow:0 1px 2px rgba(0,0,0,.25)}.tg input:checked+span{background:var(--acc)}.tg input:checked+span:before{transform:translateX(18px)}.tg input:disabled+span{opacity:.4;cursor:default}
 .sl{accent-color:var(--acc);width:120px;flex:0 1 120px;min-width:80px}.slv{min-width:44px;font-variant-numeric:tabular-nums}
-#ares{font-family:var(--mono)}
+#ares,#bres{font-family:var(--mono)}#bres{color:var(--mute);font-size:12px;margin-top:10px}
 section.new{animation:hl 1.8s ease-out}@keyframes hl{from{box-shadow:0 0 0 3px var(--acc)}to{box-shadow:var(--sh)}}
 /* Retro: 80s green phosphor terminal */
 [data-theme=retro]{--bg:#020a02;--card:#041204;--card2:#031003;--fg:#39ff6a;--mute:#1fae45;--line:#145c25;--ok:#7dff9b;--bad:#ff5f3a;--acc:#39ff6a;--acc2:#a8ffbd;--btn:#041204;--btnfg:#39ff6a;--r:0;--sh:none;--font:"Courier New",ui-monospace,Consolas,monospace;--mono:var(--font)}
@@ -360,8 +360,7 @@ section.new{animation:hl 1.8s ease-out}@keyframes hl{from{box-shadow:0 0 0 3px v
 <header><h1>Stack-chan</h1><span id="st">loading…</span><span class="hd"><a href="/ayuda">Guía</a><select id="thm" title="Estilo"><option value="">Estilo normal</option><option value="retro">Estilo retro 80s</option></select><button id="rs">Rescan Grove</button></span></header>
 <section id="acc"><h2>Acciones</h2>
 <div class="ag">
-<div class="ac"><h3>Cabeza y cara</h3>
-<div class="ab"><b>Cabeza</b><button data-p="/nod">Asentir</button><button data-p="/shake">Negar</button><button data-p="/home">Al frente</button></div>
+<div class="ac"><h3>Cara y reposo</h3>
 <div class="ab"><b>Cara</b><button data-p="/face" data-b='{"face":"happy"}'>Feliz</button><button data-p="/face" data-b='{"face":"calm"}'>Tranquila</button><button data-p="/face" data-b='{"face":"shy"}'>Tímida</button><button data-p="/face" data-b='{"face":"smug"}'>Pícara</button><button data-p="/face" data-b='{"face":"pouty"}'>Enfado</button><button data-p="/face" data-b='{"face":"sad"}'>Triste</button><button data-p="/face" data-b='{"face":"sleepy"}'>Sueño</button><button data-p="/face" data-b='{"face":"dizzy"}'>Mareo</button></div>
 <div class="ab"><b>Reposo</b><button data-p="/standby" data-b='{"level":"off"}'>Quieto</button><button data-p="/standby" data-b='{"level":"calm"}'>Tranquilo</button><button data-p="/standby" data-b='{"level":"normal"}'>Normal</button><button data-p="/standby" data-b='{"level":"lively"}'>Animado</button></div>
 <div class="ab"><b>Estado</b><label class="tg"><input type="checkbox" id="tsl" checked><span></span></label><small id="tsll">despierto</small></div>
@@ -394,6 +393,24 @@ section.new{animation:hl 1.8s ease-out}@keyframes hl{from{box-shadow:0 0 0 3px v
 </div>
 </div>
 <div id="ares" style="color:var(--mute);font-size:12px;margin-top:10px"></div>
+</section>
+<section id="bai"><h2>Bailes y movimientos</h2>
+<div class="ag">
+<div class="ac"><h3>Este robot</h3>
+<div class="ab"><b>Mirar</b><button data-p="/move" data-b='{"x":35,"y":30,"glide":true}'>← Su izquierda</button><button data-p="/move" data-b='{"x":-35,"y":30,"glide":true}'>Su derecha →</button><button data-p="/move" data-b='{"x":0,"y":65,"glide":true}'>↑ Arriba</button><button data-p="/move" data-b='{"x":0,"y":10,"glide":true}'>↓ Abajo</button><button data-p="/home">Al frente</button></div>
+<div class="ab"><b>Gestos</b><button data-p="/nod">Asentir</button><button data-p="/shake">Negar</button></div>
+</div>
+<div class="ac"><h3>Bailes de los dos <small id="bst">—</small></h3>
+<div class="ab"><b>Al azar</b><button data-d="aleatorio">Mezcla</button><button data-d="gemelos">A la vez</button><button data-d="reflejo">En espejo</button><button data-d="contrarios">Al revés</button></div>
+<div class="ab"><b>Coreografías</b><button data-d="vals">Vals</button><button data-d="disco">Disco</button><button data-d="canon">Canon</button><button data-d="duelo">Duelo</button><button data-d="marea">Marea</button></div>
+<div class="ab"><b></b><button data-d="parar">⏹ Parar</button></div>
+</div>
+<div class="ac"><h3>Movimientos de los dos</h3>
+<div class="ab"><b>Cabezas</b><button data-d="mirarse">Mirarse</button><button data-d="frente">Al frente</button><button data-d="asentir">Asentir</button><button data-d="negar">Negar</button></div>
+<div class="ab"><b>Figura</b><select id="bfig"><option value="balanceo">Balanceo</option><option value="cabeceo">Cabeceo</option><option value="diagonal">Diagonal</option><option value="zigzag">Zigzag</option><option value="cuadro">Cuadrado</option><option value="reverencia">Reverencia</option><option value="miradita">Miradita</option><option value="circulo">Círculo</option><option value="ocho">Ocho</option><option value="serpiente">Serpiente</option><option value="espiral">Espiral</option></select><select id="bmod"><option value="igual">a la vez</option><option value="espejo">en espejo</option><option value="inverso">al revés</option></select><button id="bgo">▶ Hacer</button></div>
+</div>
+</div>
+<div id="bres"></div>
 </section>
 <main id="m"></main>
 <script>
@@ -469,12 +486,12 @@ function render(d){
  $('#m').innerHTML=h;
 }
 let busy=false,lastSeq=-1,hist=null,lastD=null;
-async function tick(){if(busy)return;busy=true;try{const r=await fetch('/status.json',{cache:'no-store'});{const d=await r.json();render(d);try{radioInfo(d)}catch(e){}try{tgSync(d)}catch(e){}try{szSync(d)}catch(e){}}$('#st').textContent='updated '+new Date().toLocaleTimeString();}catch(e){$('#st').textContent='offline: '+e.message}busy=false}
+async function tick(){if(busy)return;busy=true;try{const r=await fetch('/status.json',{cache:'no-store'});{const d=await r.json();render(d);try{radioInfo(d)}catch(e){}try{danceInfo(d)}catch(e){}try{tgSync(d)}catch(e){}try{szSync(d)}catch(e){}}$('#st').textContent='updated '+new Date().toLocaleTimeString();}catch(e){$('#st').textContent='offline: '+e.message}busy=false}
 $('#rs').onclick=async()=>{const b=$('#rs');b.disabled=true;try{const r=await fetch('/status/rescan-grove',{method:'POST'});if(!r.ok)$('#st').textContent='rescan refused ('+r.status+')';await tick();}finally{b.disabled=false}};
 tick();setInterval(tick,2000);loadHist();setInterval(loadHist,60000);
 // Action buttons (18-dic): POST to the robot's own endpoints.
-async function act(p,b,btn){const o=$('#ares');if(btn)btn.disabled=true;try{const r=await fetch(p,{method:'POST',headers:{'Content-Type':'application/json'},body:b||'{}'});let t='';try{const j=await r.json();t=j.success===false?('error: '+(j.error||r.status)):'hecho';}catch(e){t=r.ok?'hecho':('error '+r.status);}o.textContent=(btn?btn.textContent+': ':'')+t+' · '+new Date().toLocaleTimeString();}catch(e){o.textContent='sin conexión: '+e.message}finally{if(btn)btn.disabled=false;setTimeout(tick,400);}}
-document.querySelectorAll('#acc button[data-p]').forEach(b=>b.onclick=()=>act(b.dataset.p,b.dataset.b,b));
+async function act(p,b,btn){const o=$(btn&&btn.closest('#bai')?'#bres':'#ares');if(btn)btn.disabled=true;try{const r=await fetch(p,{method:'POST',headers:{'Content-Type':'application/json'},body:b||'{}'});let t='';try{const j=await r.json();t=j.success===false?('error: '+(j.error||r.status)):j.ack===false?'ahora no puede moverse':'hecho';}catch(e){t=r.ok?'hecho':('error '+r.status);}o.textContent=(btn?btn.textContent+': ':'')+t+' · '+new Date().toLocaleTimeString();}catch(e){o.textContent='sin conexión: '+e.message}finally{if(btn)btn.disabled=false;setTimeout(tick,400);}}
+document.querySelectorAll('#acc button[data-p],#bai button[data-p]').forEach(b=>b.onclick=()=>act(b.dataset.p,b.dataset.b,b));
 $('#amsgb').onclick=()=>{const t=$('#amsg').value.trim();if(t)act('/message',JSON.stringify({title:'Mensaje',text:t,seconds:10}),$('#amsgb'));};
 $('#aremb').onclick=()=>{const t=$('#arem').value.trim()||'Recordatorio';const m=parseInt($('#aremm').value,10)||10;act('/reminders',JSON.stringify({text:t,minutes:m}),$('#aremb'));};
 document.querySelectorAll('#acc button[data-r]').forEach(b=>b.onclick=()=>act('/radio/cmd',JSON.stringify({action:b.dataset.r}),b));
@@ -505,6 +522,15 @@ function radioInfo(d){const r=d.radio,el=$('#rst');if(!r||r.age_s>15){rCur='';$(
  const st=Array.isArray(r.stations)?r.stations:[],k=JSON.stringify(st);
  if(k!==rsKeys){rsKeys=k;const s=$('#rsel');s.length=1;st.forEach(x=>{if(Array.isArray(x)&&x.length>=2){const o=document.createElement('option');o.value=x[0];o.textContent=x[1];s.appendChild(o);}});}
  {const s=$('#rsel');if(document.activeElement!==s&&Date.now()-rSelT>8000){const want=r.on&&r.key?String(r.key):'';s.value=[...s.options].some(o=>o.value===want)?want:'';}}}
+// Dances (23-dic): orders for the PC, in the radio queue. While they dance, the
+// buttons that move only this robot are off, so they don't pull the head away.
+const dance=(o,b)=>act('/radio/cmd',JSON.stringify({action:'dance',station:o}),b);
+document.querySelectorAll('#bai button[data-d]').forEach(b=>b.onclick=()=>dance(b.dataset.d,b));
+$('#bgo').onclick=()=>dance($('#bfig').value+'-'+$('#bmod').value,$('#bgo'));
+function danceInfo(d){const r=d.radio,live=!!(r&&r.age_s<=15),ok=live&&r.dance!=null,on=ok&&r.dance.startsWith('bailando');
+ $('#bst').textContent=!live?'PC desconectado (abre Claude Desktop)':!ok?'reinicia Claude Desktop para usarlos':(r.dance||'parados');
+ document.querySelectorAll('#bai button[data-d],#bgo').forEach(b=>{b.disabled=!ok;});
+ document.querySelectorAll('#bai button[data-p]').forEach(b=>{b.disabled=on;});}
 $('#abrb').onclick=()=>act('/brightness',JSON.stringify({display:parseInt($('#abr').value,10),auto:false}),$('#abrb'));
 $('#aph').onclick=async()=>{const b=$('#aph'),o=$('#ares');b.disabled=true;o.textContent='haciendo la foto…';try{const r=await fetch('/snapshot?preview=1',{cache:'no-store'});o.textContent=r.ok?'foto hecha (abajo, «Last photo»)':'la cámara no respondió ('+r.status+')';}catch(e){o.textContent='sin conexión: '+e.message}b.disabled=false;setTimeout(tick,400);};
 </script></body></html>)HTML";

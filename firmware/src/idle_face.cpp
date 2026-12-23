@@ -42,8 +42,7 @@ bool isNightMode() {
 
 // Idle wander: small, slow moves, far from the 80 degree cap. How lively and
 // how often is the standby setting (17-dic, POST /standby, saved in NVS).
-// The speed stays 15 % at every level (the servos must never turn fast).
-static constexpr int WANDER_SPEED_PCT = 15;
+// Always a slow glide (servoGlideTo): the servos must never turn fast.
 struct WanderLevel { float yawMax, pitchMin, pitchMax; uint32_t gapMinMs, gapMaxMs; };
 // off, calm, normal, lively
 static const WanderLevel kLevels[4] = {
@@ -114,7 +113,7 @@ static void updateIdleWander(uint32_t now, bool busy) {
     const float yaw = (float)random(-(long)lv.yawMax, (long)lv.yawMax + 1);
     float pitch = (float)random((long)lv.pitchMin, (long)lv.pitchMax + 1);
     if (pitch > 80.0f) pitch = 80.0f;  // belt and braces; servoMove also caps
-    servoMove(yaw, pitch, WANDER_SPEED_PCT);
+    servoGlideTo(yaw, pitch);  // slow from any pose (the /status buttons can leave it far)
     // One gentle move, then a random pause before the next one.
     const float k = kPace[s_standbyPace];
     s_nextWanderMs = now + (uint32_t)random((long)(lv.gapMinMs * k), (long)(lv.gapMaxMs * k) + 1);
@@ -243,7 +242,7 @@ void updateIdleFace() {
     }
     if (!s_deepSleep && idleMs >= STACKCHAN_DEEP_SLEEP_MS) {
         s_deepSleep = true;
-        servoHome(15);  // look straight ahead, then stay still
+        servoGlideHome();  // look straight ahead, then stay still
         Serial.println("[IDLE] Deep sleep");
     }
 #endif

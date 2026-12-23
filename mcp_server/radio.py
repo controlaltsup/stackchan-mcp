@@ -33,6 +33,7 @@ from typing import Any
 import requests
 
 from .activity import note_activity
+from .dances import DanceButtons, current_state
 from .stackchan_client import StackchanClient
 from .stackchan_config import (
     PCM_SAMPLE_RATE,
@@ -971,6 +972,8 @@ class Radio:
             "stations": [[k, n] for k, (n, _u) in STATIONS.items()],
             "custom": [k for k in STATIONS if k not in BUILTIN_STATIONS],
             "message": self.messages.get(robot, ""),
+            # Dance buttons (23-dic): the page enables them when this key is there.
+            **({"dance": current_state()} if _DANCES is not None else {}),
         }
 
     def _say_card(self, robot: str, text: str) -> None:
@@ -992,6 +995,8 @@ class Radio:
 
     def handle_button(self, robot: str, cmd: dict[str, Any]) -> str:
         action = str(cmd.get("action") or "").lower()
+        if action == "dance":  # not radio, but it comes in the same queue
+            return _DANCES.press(str(cmd.get("station") or "")) if _DANCES is not None else "sin bailes"
         st = self.robot_state(robot)
         keys = list(STATIONS)
         key = st["key"] if st["key"] in STATIONS else keys[0]
@@ -1044,6 +1049,7 @@ class Radio:
     def buttons_loop(self) -> None:
         unsupported_until: dict[str, float] = {}
         last_state: dict[str, float] = {}
+        dance_shown: dict[str, str] = {}
         while True:
             for robot, client in self.clients.items():
                 if client is None or time.monotonic() < unsupported_until.get(robot, 0.0):
@@ -1062,6 +1068,10 @@ class Radio:
                         last_state[robot] = 0.0
                     if robot in self.state_dirty:
                         self.state_dirty.discard(robot)
+                        last_state[robot] = 0.0
+                    dance = current_state()
+                    if dance_shown.get(robot, "") != dance:  # a dance starts or ends: show it now
+                        dance_shown[robot] = dance
                         last_state[robot] = 0.0
                     if time.monotonic() - last_state.get(robot, 0.0) > 4.0:
                         last_state[robot] = time.monotonic()
@@ -1089,6 +1099,13 @@ class Radio:
 
 
 _RADIO: Radio | None = None
+_DANCES: DanceButtons | None = None
+
+
+def set_dance_buttons(buttons: DanceButtons) -> None:
+    """Called by the duo tools: the dance buttons in /status share this queue."""
+    global _DANCES
+    _DANCES = buttons
 
 
 def radio_yield(client: Any) -> None:

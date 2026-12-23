@@ -415,7 +415,9 @@ static void handleMove() {
                     "{\"success\":false,\"error\":\"gesture active\"}");
         return;
     }
-    bool ack = servoMove(x, y, speed);
+    // "glide":true (buttons in /status): slow eased path, "speed" is ignored.
+    const bool glide = doc["glide"] | false;
+    bool ack = glide ? servoGlideTo(x, y) : servoMove(x, y, speed);
 
     Serial.printf("[HTTP] POST /move -> x=%.1f y=%.1f speed=%d\n", x, y, speed);
     server.send(200, "application/json", ack ? "{\"success\":true,\"ack\":true}" : "{\"success\":true,\"ack\":false}");
@@ -432,7 +434,8 @@ static void handleHome() {
         server.send(503, "application/json", "{\"success\":false,\"error\":\"servo not ready\"}");
         return;
     }
-    bool ack = servoHome(50);
+    // A glide since 23-dic: a spring move from the side was far too fast.
+    bool ack = servoGlideHome();
     Serial.println("[HTTP] POST /home");
     server.send(200, "application/json", ack ? "{\"success\":true,\"ack\":true}" : "{\"success\":true,\"ack\":false}");
 }
@@ -898,6 +901,8 @@ static void handleCameraTune() {
 //        keeps only the LAST order (a new one replaces it)
 //   GET  /radio/cmd?take=1 → the order and clears it ({} if none; orders older
 //        than 10 s are dropped). Loop task only, so take is atomic.
+//   Dances use the same queue (23-dic): {"action":"dance","station":"vals"}; the
+//        PC (dances.py, duo.py) knows the names, "parar" stops the dance.
 //   POST /radio/state {...} → kept and shown in /status.json "radio" (+ age_s)
 // ────────────────────────────────────────────
 void setRadioState(const char* json);  // status_service.cpp
@@ -917,7 +922,7 @@ static void handleRadioCmd() {
             return;
         }
         const char* action = doc["action"] | "";
-        static const char* const kActions[] = {"play", "stop", "next", "prev", "vol_up", "vol_down", "add", "remove", "volume"};
+        static const char* const kActions[] = {"play", "stop", "next", "prev", "vol_up", "vol_down", "add", "remove", "volume", "dance"};
         bool ok = false;
         for (const char* a : kActions) ok = ok || strcmp(action, a) == 0;
         const char* station = doc["station"] | "";
@@ -941,6 +946,8 @@ static void handleRadioCmd() {
         const bool isRemove = strcmp(action, "remove") == 0;
         if (ok && isAdd && (!*url || !*name)) ok = false;       // add needs both
         if (ok && isRemove && !*station) ok = false;            // remove needs the key
+        const bool isDance = strcmp(action, "dance") == 0;
+        if (ok && isDance && !*station) ok = false;             // dance needs its name
         const bool isVolume = strcmp(action, "volume") == 0;
         const int volume = doc["volume"].is<int>() ? doc["volume"].as<int>() : -1;
         if (ok && isVolume && (volume < 5 || volume > 100)) ok = false;  // volume needs 5-100
@@ -949,7 +956,7 @@ static void handleRadioCmd() {
             return;
         }
         strlcpy(s_radioCmdAction, action, sizeof(s_radioCmdAction));
-        strlcpy(s_radioCmdStation, (isPlay || isRemove) ? station : "", sizeof(s_radioCmdStation));
+        strlcpy(s_radioCmdStation, (isPlay || isRemove || isDance) ? station : "", sizeof(s_radioCmdStation));
         strlcpy(s_radioCmdUrl, (isPlay || isAdd) ? url : "", sizeof(s_radioCmdUrl));
         strlcpy(s_radioCmdName, (isPlay || isAdd) ? name : "", sizeof(s_radioCmdName));
         s_radioCmdVolume = isVolume ? volume : -1;

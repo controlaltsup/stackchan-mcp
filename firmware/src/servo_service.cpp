@@ -41,6 +41,8 @@ static constexpr uint32_t BOOT_GLIDE_STEP_MS = 40;
 // Spring stiffness used to follow the 40 ms targets (stiff enough to track,
 // the path itself is what keeps it slow).
 static constexpr int BOOT_TRACK_SPEED_BSP = 700;
+static constexpr int GESTURE_FAR_YAW_BSP = 150;    // 15 deg
+static constexpr int GESTURE_FAR_PITCH_BSP = 300;  // 30 deg above home
 static SemaphoreHandle_t s_glideLock = nullptr;
 static volatile bool s_bootGlideActive = false;
 static volatile bool s_bootGlideCancel = false;
@@ -59,6 +61,7 @@ enum GestureKind {
 
 static GestureKind activeGesture = GESTURE_NONE;
 static uint8_t gestureStep = 0;
+static bool gestureAfterGlide = false;  // first glide home, then the gesture
 static unsigned long nextGestureStepMs = 0;
 // "Calm head" (17-dic): a limited gesture (dialogue lines, autopilot, petting)
 // is skipped if any gesture started less than this long ago. Direct commands,
@@ -125,8 +128,17 @@ static bool startGesture(GestureKind gesture, bool limited) {
                       now - s_lastGestureStartMs);
         return false;
     }
+    // Gestures are quick and end at home. From a pose far from it (buttons in
+    // /status, a dance) glide home first, so they never start with a big swing.
+    const bool far = abs(lastYawAngle - HOME_YAW_BSP) > GESTURE_FAR_YAW_BSP ||
+                     abs(lastPitchAngle - HOME_PITCH_BSP) > GESTURE_FAR_PITCH_BSP;
+    if (far) {
+        if (!servoGlideHome()) return false;
+    } else {
+        cancelBootGlide();
+    }
+    gestureAfterGlide = far;
     s_lastGestureStartMs = now;
-    cancelBootGlide();
     activeGesture = gesture;
     gestureStep = 0;
     nextGestureStepMs = 0;
@@ -135,15 +147,17 @@ static bool startGesture(GestureKind gesture, bool limited) {
 
 static void cancelGesture() {
     cancelBootGlide();
+    gestureAfterGlide = false;
     activeGesture = GESTURE_NONE;
     gestureStep = 0;
     nextGestureStepMs = 0;
 }
 
-static bool startGlideHome(int yaw0, int pitch0);
+static bool startGlide(int yaw0, int pitch0, int yaw1, int pitch1);
 
 struct BootGlide {
     int yaw0, pitch0;  // start, BSP 0.1 degree units
+    int yaw1, pitch1;  // end
     uint32_t durationMs;
 };
 static BootGlide s_glide;
@@ -151,8 +165,8 @@ static BootGlide s_glide;
 static void bootGlideTask(void* arg) {
     (void)arg;
     const uint32_t start = millis();
-    const float dy = (float)(HOME_YAW_BSP - s_glide.yaw0);
-    const float dp = (float)(HOME_PITCH_BSP - s_glide.pitch0);
+    const float dy = (float)(s_glide.yaw1 - s_glide.yaw0);
+    const float dp = (float)(s_glide.pitch1 - s_glide.pitch0);
     while (true) {
         const uint32_t elapsed = millis() - start;
         float t = (float)elapsed / (float)s_glide.durationMs;
@@ -164,9 +178,9 @@ static void bootGlideTask(void* arg) {
         // start that was already higher (the path only goes down from there).
         const int pitchCap = s_glide.pitch0 > (int)(PITCH_MAX_DEG * 10.0f) ? s_glide.pitch0 : (int)(PITCH_MAX_DEG * 10.0f);
         if (pitch > pitchCap) pitch = pitchCap;
-        if (t >= 1.0f) {  // exact home on the last step
-            yaw = HOME_YAW_BSP;
-            pitch = HOME_PITCH_BSP;
+        if (t >= 1.0f) {  // exact target on the last step
+            yaw = s_glide.yaw1;
+            pitch = s_glide.pitch1;
         }
         xSemaphoreTake(s_glideLock, portMAX_DELAY);
         const bool cancelled = s_bootGlideCancel;
@@ -184,7 +198,7 @@ static void bootGlideTask(void* arg) {
         xSemaphoreGive(s_glideLock);
         vTaskDelay(pdMS_TO_TICKS(BOOT_GLIDE_STEP_MS));
     }
-    Serial.printf("[SERVO] Boot glide %s after %lu ms\n", s_bootGlideCancel ? "interrupted" : "done",
+    Serial.printf("[SERVO] Glide %s after %lu ms\n", s_bootGlideCancel ? "interrupted" : "done",
                   (unsigned long)(millis() - start));
     vTaskDelete(nullptr);
 }
@@ -221,7 +235,7 @@ bool initServo() {
                       "no boot move, later moves start from a fresh reading\n", yaw0, pitch0);
         return true;
     }
-    if (!startGlideHome(yaw0, pitch0)) {  // no task: one slow spring move as before
+    if (!startGlide(yaw0, pitch0, HOME_YAW_BSP, HOME_PITCH_BSP)) {  // no task: one slow spring move as before
         M5StackChan.Motion.setAutoTorqueReleaseEnabled(true);
         M5StackChan.Motion.move(HOME_YAW_BSP, HOME_PITCH_BSP, 100);
         noteCommand(HOME_YAW_BSP, HOME_PITCH_BSP, 100);
@@ -234,9 +248,9 @@ bool initServo() {
     return true;
 }
 
-// Shared by the boot glide and servoGlideHome(): start the eased glide from
-// (yaw0, pitch0) (BSP 0.1 degree units) to home. False if no task started.
-static bool startGlideHome(int yaw0, int pitch0) {
+// Shared by the boot glide and servoGlideTo(): start the eased glide from
+// (yaw0, pitch0) to (yaw1, pitch1), BSP 0.1 degree units. False if no task started.
+static bool startGlide(int yaw0, int pitch0, int yaw1, int pitch1) {
     // The glide starts exactly where the head is: this first move resyncs the
     // BSP animation with the measured angle (no jump). Torque stays on for the
     // whole glide (no sag at the slow ends of the path).
@@ -246,11 +260,11 @@ static bool startGlideHome(int yaw0, int pitch0) {
     M5StackChan.Motion.setAutoAngleSyncEnabled(false);
     noteCommand(yaw0, pitch0, BOOT_TRACK_SPEED_BSP);
 
-    const float dist = fmaxf(fabsf((float)(HOME_YAW_BSP - yaw0)), fabsf((float)(HOME_PITCH_BSP - pitch0))) / 10.0f;
+    const float dist = fmaxf(fabsf((float)(yaw1 - yaw0)), fabsf((float)(pitch1 - pitch0))) / 10.0f;
     uint32_t ms = (uint32_t)(dist / BOOT_GLIDE_DEG_PER_S * 1000.0f);
     if (ms < BOOT_GLIDE_MIN_MS) ms = BOOT_GLIDE_MIN_MS;
     if (ms > BOOT_GLIDE_MAX_MS) ms = BOOT_GLIDE_MAX_MS;
-    s_glide = {yaw0, pitch0, ms};
+    s_glide = {yaw0, pitch0, yaw1, pitch1, ms};
 
     if (s_glideLock == nullptr) s_glideLock = xSemaphoreCreateMutex();
     s_bootGlideCancel = false;
@@ -260,13 +274,21 @@ static bool startGlideHome(int yaw0, int pitch0) {
 }
 
 bool servoGlideHome() {
-    if (!servoReady) return false;
-    if (s_bootGlideActive && !s_bootGlideCancel) return true;  // already gliding home
+    return servoGlideTo(HOME_YAW_BSP / 10.0f, HOME_PITCH_BSP / 10.0f);
+}
+
+bool servoGlideTo(float yawDeg, float pitchDeg) {
+    if (!servoReady || !isfinite(yawDeg) || !isfinite(pitchDeg)) return false;
+    const int yaw1 = degToBspAngle(clampf(yawDeg, YAW_MIN_DEG, YAW_MAX_DEG));
+    const int pitch1 = degToBspAngle(clampf(pitchDeg, PITCH_MIN_DEG, PITCH_MAX_DEG));
+    if (s_bootGlideActive && !s_bootGlideCancel && s_glide.yaw1 == yaw1 && s_glide.pitch1 == pitch1) {
+        return true;  // already on its way there
+    }
     cancelGesture();
     // A cancelled glide sends no more steps; wait (<= ~60 ms) for its task to end.
     for (int i = 0; i < 6 && s_bootGlideActive; ++i) delay(10);
     if (s_bootGlideActive) {
-        Serial.println("[SERVO] Glide home skipped: previous glide still ending");
+        Serial.println("[SERVO] Glide skipped: previous glide still ending");
         return false;
     }
     int yaw0 = M5StackChan.Motion.getCurrentYawAngle();
@@ -274,17 +296,17 @@ bool servoGlideHome() {
     if (!(yaw0 > -1280 && yaw0 < 1280 && pitch0 >= 0 && pitch0 < 900)) {
         // Read failed: any move from a guessed start could whip the head,
         // so do not move at all (like initServo()).
-        Serial.printf("[SERVO] Glide home skipped: position read failed (yaw=%d pitch=%d)\n", yaw0, pitch0);
+        Serial.printf("[SERVO] Glide skipped: position read failed (yaw=%d pitch=%d)\n", yaw0, pitch0);
         return false;
     }
-    if (!startGlideHome(yaw0, pitch0)) {
+    if (!startGlide(yaw0, pitch0, yaw1, pitch1)) {
         // No task: stay where we are rather than a fast spring move.
         M5StackChan.Motion.setAutoTorqueReleaseEnabled(true);
-        Serial.println("[SERVO] Glide home skipped: no glide task");
+        Serial.println("[SERVO] Glide skipped: no glide task");
         return false;
     }
-    Serial.printf("[SERVO] Gliding home from yaw=%d pitch=%d in %lu ms\n", yaw0, pitch0,
-                  (unsigned long)s_glide.durationMs);
+    Serial.printf("[SERVO] Gliding from yaw=%d pitch=%d to yaw=%d pitch=%d in %lu ms\n", yaw0, pitch0,
+                  yaw1, pitch1, (unsigned long)s_glide.durationMs);
     return true;
 }
 
@@ -335,6 +357,10 @@ bool servoShake(bool limited) {
 
 void updateServoGesture() {
     if (!servoReady || activeGesture == GESTURE_NONE) return;
+    if (gestureAfterGlide) {
+        if (s_bootGlideActive) return;
+        gestureAfterGlide = false;
+    }
 
     unsigned long now = millis();
     if (nextGestureStepMs != 0 && now < nextGestureStepMs) return;

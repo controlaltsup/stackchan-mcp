@@ -50,7 +50,11 @@ bool servoMove(float yawDeg, float pitchDeg, int speedPct = 50);
 // Return to home position (center)
 bool servoHome(int speedPct = 50);
 
-// Slow eased glide home (~20 deg/s, like the boot glide). Used by sleep mode.
+// Slow eased glide (~20 deg/s, like the boot glide), starting from the measured
+// position. Angles are clamped as in servoMove(). Used by POST /move {"glide":true}.
+bool servoGlideTo(float yawDeg, float pitchDeg);
+
+// The same glide to the home pose. Used by sleep mode and POST /home.
 bool servoGlideHome();
 
 // Nod "yes" gesture. limited=true: skipped (returns false) if any gesture

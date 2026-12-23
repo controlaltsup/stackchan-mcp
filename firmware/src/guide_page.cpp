@@ -119,7 +119,8 @@ pre{background:var(--card2);border:1px solid var(--line);border-radius:8px;paddi
 <p>Si no encuentra el Wi-Fi, crea la red abierta <b>StackChan-Setup</b>: conéctate con el móvil y abre <code>http://192.168.4.1</code>.</p>
 
 <h3 id="botones-status">Botones en /status (sin pedírselo a Claude)</h3>
-<p>En <a href="/status">/status</a> hay una sección <b>Acciones</b> que funciona solo con el robot, sin Claude: cabeza, caras, luces, efectos de luz (Respirar, Ola, Arcoíris girando, Aleatorio y Parar efecto), dormir y despertar, mensaje en pantalla, recordatorio y parar alarma, pomodoro, reposo, brillo automático o fijo (con deslizador), subtítulos (deslizador de tamaño de letra), música de la SD (con deslizador «Volumen SD»), hacer una foto y el carrusel de fotos (botones «▶ Carrusel» y «⏹ Parar» en la caja «Música SD y cámara»).</p>
+<p>En <a href="/status">/status</a> hay una sección <b>Acciones</b> que funciona solo con el robot, sin Claude: cara y reposo, bailes y movimientos, luces, efectos de luz (Respirar, Ola, Arcoíris girando, Aleatorio y Parar efecto), dormir y despertar, mensaje en pantalla, recordatorio y parar alarma, pomodoro, reposo, brillo automático o fijo (con deslizador), subtítulos (deslizador de tamaño de letra), música de la SD (con deslizador «Volumen SD»), hacer una foto y el carrusel de fotos (botones «▶ Carrusel» y «⏹ Parar» en la caja «Música SD y cámara»).</p>
+<p>En la caja <b>Bailes y movimientos</b>, solo con el robot, puedes moverle la cabeza despacio (mirar a su izquierda, su derecha, arriba, abajo o al frente) y asentir o negar (antes estaban en «Cara y reposo»). Con Claude Desktop abierto, además, los dos bailan juntos unos 20-40 s, distintos cada vez: <b>Mezcla</b>, <b>A la vez</b>, <b>En espejo</b> (izquierda y derecha cambiadas), <b>Al revés</b> (también arriba y abajo) y las coreografías <b>Vals</b>, <b>Disco</b>, <b>Canon</b>, <b>Duelo</b> y <b>Marea</b>. También movimientos de los dos: Mirarse, Al frente, Asentir, Negar y una figura suelta (balanceo, cabeceo, diagonal, zigzag, cuadrado, reverencia, miradita, círculo, ocho, serpiente o espiral), a la vez, en espejo o al revés. «Parar» corta cualquier baile; si pulsas otro, lo sustituye. Los gestos de la cabeza se apagan mientras bailan.</p>
 <p>La tarjeta <b>Radio</b> muestra la emisora y el volumen, o «apagada». Cada robot controla su propia radio. Botones: ▶ encender (vuelve a la última emisora), ⏹ apagar, ⏮ / ⏭ emisora anterior o siguiente, un deslizador «Volumen» (de 5 a 100, de 5 en 5; se aplica al soltar, solo con el PC conectado) y un desplegable para elegir emisora. Necesita Claude Desktop abierto en el PC, que recoge el botón en 1 s; si no lo está, pone «PC desconectado (abre Claude Desktop)» y el botón pulsado se descarta a los 10 s.</p>
 <p><b>Emisoras propias:</b> en la misma tarjeta escribe un nombre y una dirección http(s) (MP3, AAC o .m3u8). «▶ Probar» la pone sin guardarla. «➕ Guardar» la prueba unos 6 a 10 s y, si suena, la añade a la lista y la pone (máximo 8 propias). «🗑 Quitar» aparece al elegir una emisora propia en el desplegable. Debajo sale el resultado («añadida», «no suena: …»). Se guardan en el PC (<code>%USERPROFILE%\.stackchan\radio_emisoras.json</code>) y valen para los dos robots.</p>
 
@@ -129,7 +130,7 @@ pre{background:var(--card2);border:1px solid var(--line);border-radius:8px;paddi
 2. Doble toque o pulsación larga en la cabeza y luego la orden, sin nombre.</p>
 <p>Si solo dices el nombre, contesta «¿Sí? Dime.» y tienes unos 12 s. Una frase corta que es solo una orden («¡Baila!») también vale.</p>
 <table><tr><th>Orden</th><th>Ejemplo</th><th>Qué pasa</th></tr>
-<tr><td>Bailar</td><td>«Oye Claude, baila»</td><td>Baile</td></tr>
+<tr><td>Bailar</td><td>«Oye Claude, baila»</td><td>Baile (elige también entre los nuevos)</td></tr>
 <tr><td>Foto</td><td>«Claudia, hazme una foto»</td><td>Foto guardada en <code>stackchan-mcp\fotos</code></td></tr>
 <tr><td>Chiste</td><td>«Claude, cuéntame un chiste»</td><td>Chiste friki</td></tr>
 <tr><td>Noticia</td><td>«Chicos, ¿alguna noticia?»</td><td>Titular de El País</td></tr>
@@ -145,6 +146,7 @@ pre{background:var(--card2);border:1px solid var(--line);border-radius:8px;paddi
 <tr><td>Saludo</td><td>«Hola, Claudia»</td><td>Te saluda</td></tr></table>
 <p><small>El PC le da a Whisper una pista con las palabras de las órdenes, así entiende mejor «Baila» o «Hablad entre vosotros», y acepta una letra cambiada en las órdenes largas («Maila» = baila); en «silencio» y «despertad» no vale cambiar letras. Las frases que Whisper se inventa con el ruido (del tipo «Subtítulos por la comunidad de Amara.org» o «¡Suscríbete!») se ignoran. En .env, <code>STACKCHAN_VOICE_PROMPT</code> cambia esa pista («0» la quita).</small></p>
 <p><small>Lo que han oído queda en <code>C:\Users\David\stackchan-mcp\voz.log</code>.</small></p>
+<p><small>A veces, en modo automático, un robot pregunta si quieres que te lea un titular; contéstale «sí, sí» o «no, no». Si no te entiende, lo pregunta una vez más.</small></p>
 
 <h3 id="web">Páginas web del robot</h3>
 <p>Cambia la IP según el robot (.235 Claude, .243 Claudia). Los enlaces abren las de este robot.</p>
@@ -221,7 +223,7 @@ Start-Process http://192.168.1.243/status</pre>
 <tr><td><code>stackchan_duo_move</code></td><td>Mover la cabeza de uno o de los dos</td><td>«Inclina la cabeza de Claudia hacia arriba»</td></tr>
 <tr><td><code>stackchan_duo_pose</code></td><td>Caras y LEDs de los dos a la vez; en vez de un color puedes poner un efecto («ola azul», «respirar rosa», «aleatorio»)</td><td>«Pon a Claude cara de chulo en verde y a Claudia tímida en rosa»</td></tr>
 <tr><td><code>stackchan_duo_gesture</code></td><td>Asentir, negar o centro, a la vez o en eco</td><td>«Que asientan, primero Claude y luego Claudia»</td></tr>
-<tr><td><code>stackchan_duo_dance</code></td><td>Baile: espejo, igual, ola, turnos, o largas: vals, disco, canon, duelo, marea</td><td>«Que bailen el vals»</td></tr>
+<tr><td><code>stackchan_duo_dance</code></td><td>Baile de los dos: mezcla, a la vez, en espejo (izq./dcha. cambiadas), al revés (también arriba/abajo), ola, turnos, o coreografías (vals, disco, canon, duelo, marea); también una figura suelta a la vez, en espejo o al revés</td><td>«Que bailen en espejo» / «Haced un círculo al revés»</td></tr>
 <tr><td><code>stackchan_duo_photo</code></td><td>Uno hace una foto y el otro reacciona</td><td>«Que Claudia haga una foto y Claude la comente»</td></tr>
 <tr><td><code>stackchan_duo_chain</code></td><td>Efectos en cadena: pingpong, luces, ola, respirar, fiesta, contagio, susto, eco</td><td>«Haz el efecto susto empezando por Claudia»</td></tr>
 <tr><td><code>stackchan_duo_lights</code></td><td>Efectos de luz animados en los dos (o en uno): respirar, ola, arcoíris girando, aleatorio o parar; con color y duración opcionales</td><td>«Pon los LEDs en ola azul» / «Luces aleatorias en los dos robots 30 segundos»</td></tr>
@@ -236,7 +238,7 @@ Start-Process http://192.168.1.243/status</pre>
 <tr><td><code>stackchan_duo_follow</code></td><td>Seguir tu cara con la cabeza, suave (5 a 270 s); para sola tras 30 s sin verte. Necesita OpenCV en el PC</td><td>«Claude, sígueme con la mirada un minuto»</td></tr>
 <tr><td><code>stackchan_duo_seek</code></td><td>Los dos se buscan con la cámara (cabeza abajo, giros muy lentos; el buscado pinta la pantalla de color). Al encontrarse: «¡Te encontré!», cara tímida y arcoíris. Necesita OpenCV en el PC</td><td>«Buscaos el uno al otro»</td></tr>
 <tr><td><code>stackchan_duo_find_me</code></td><td>Un robot te busca moviendo la cabeza despacio y haciendo fotos; al verte te mira y dice «¡Bieeen! ¡Te encontré! ¡Yujuu!». Necesita OpenCV en el PC</td><td>«Claudia, búscame»</td></tr>
-<tr><td><code>stackchan_duo_slideshow</code></td><td>Carrusel de las fotos (.jpg) de /fotos (SD), en bucle (2 a 60 s por foto), cada una a pantalla completa. Tocar la cabeza lo para</td><td>«Pon el carrusel de fotos en Claude»</td></tr>
+<tr><td><code>stackchan_duo_slideshow</code></td><td>Carrusel de las fotos (.jpg) de /fotos (SD), en bucle (2 a 60 s por foto), cada una a pantalla completa (llena la pantalla recortando lo que sobra; se salta las de más de 400 KB). Tocar la cabeza lo para</td><td>«Pon el carrusel de fotos en Claude»</td></tr>
 <tr><td><code>stackchan_duo_volume</code></td><td>Volumen de su voz (20 a 200 %, 100 = normal)</td><td>«Sube el volumen de Claudia a 140»</td></tr>
 <tr><td><code>stackchan_duo_sleep</code></td><td>Dormir o despertar uno o los dos</td><td>«Duerme a los dos robots» / «Despierta a Claudia»</td></tr>
 <tr><td><code>stackchan_duo_autopilot</code></td><td>Modo automático: escenas solas cada 1 a 3 min si nadie los usa (en silencio de 23 a 8)</td><td>«Apaga el modo automático» / «¿Cómo va el modo automático?»</td></tr>
@@ -275,6 +277,8 @@ Start-Process http://192.168.1.243/status</pre>
 <h3>Modo Navidad (hasta el 6 de enero de 2027)</h3>
 <p>Solo hasta el 6 de enero de 2027 incluido; luego se apaga solo. Al hablar, Claude se ilumina de rojo y Claudia de verde. Por su cuenta, a ratos recitan un villancico por turnos sobre música de campanitas (como mucho uno cada 20 min), hacen luces rojas y verdes o charlan de las fiestas. Por voz: «Chicos, cantad un villancico», «Claudia, pon las luces de Navidad», «Claude, ¿cuánto falta para Nochevieja?», «Claudia, feliz Navidad». Vía Claude (<code>stackchan_duo_navidad</code>): cantar un villancico (campana, peces, noche, cascabel, deseos), luces, diálogo, ensayo de las campanadas (minuto y medio), encender o apagar el modo y ver el estado.</p>
 <p><b>Nochevieja:</b> avisos a las 20, 21, 22, 23, 23:30, 23:45 y 23:55; cuenta atrás de 10 a 1 y doce campanadas, una cada 3 s, desde las 00:00. Es la única noche con excepción al silencio de 23 a 8 (hasta las 00:30), y solo para esto y las órdenes de voz. No cantan de verdad: recitan la letra sobre la melodía. Si dices «silencio», también callan los avisos de Nochevieja. Necesita el PC encendido y sin suspender, Claude Desktop abierto y los dos robots conectados.</p>
+<h3>Aviso por voz al terminar</h3>
+<p>Cuando Claude termina una tarea o un hilo, uno de los robots lo dice en voz alta; se turnan y nunca hablan los dos a la vez. Pídelo con «avísame por voz cuando termines». Vía Claude: <code>stackchan_duo_notify</code>. Solo funciona en conversaciones con el PC conectado; callan de 23 a 8 h y si están dormidos, y si llevan 40 s sonando no avisan. Funciona tras reiniciar Claude Desktop; no hace falta grabar el firmware.</p>
 </section>
 
 </main>

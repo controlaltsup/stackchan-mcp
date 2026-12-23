@@ -35,6 +35,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+from .memories import after_name, parse_about_me, parse_memory
 from .news import normalize
 
 logger = logging.getLogger(__name__)
@@ -73,12 +74,17 @@ COLOUR_WORDS = {
 # (command, words). Checked in this order; a word ending in "*" matches the
 # start of a word. Whole normalized words only.
 COMMANDS = (
+    ("navidad", ("villancico*", "navid*", "canta", "cantad", "cantame", "cantanos", "cantais", "nochevieja",
+                 "campanadas", "cuenta atras", "cuanto falta", "cuantos dias faltan", "cuantos dias quedan",
+                 "feliz ano", "felices fiestas", "felices reyes")),
     ("despertar", ("despierta*", "despertad*", "despertaos", "volved", "activaos", "ya podeis hablar")),
     ("silencio", ("silencio", "callaos", "callate", "calla", "callad", "a dormir", "dormid", "duerme*",
                   "dejad de hablar", "basta", "para ya", "parad")),
     ("volumen", ("volumen", "mas alto", "mas fuerte", "mas bajo", "mas flojo", "mas suave", "mas bajito",
                  "habla alto", "habla bajo", "hablad alto", "hablad bajo", "bajito", "no se te oye",
                  "no te oigo", "sube*", "baja el", "baja la", "bajad")),
+    ("trivial", ("trivial*", "hazme preguntas", "hazme una pregunta", "preguntas frikis")),
+    ("piedra", ("piedra*", "tijera*")),
     ("luz", ("luz", "luces", "led", "leds", "color", "colores")),
     ("hora", ("que hora", "hora es", "la hora")),
     ("temperatura", ("temperatura", "que calor", "que frio", "humedad", "grados", "cuanto calor",
@@ -92,6 +98,11 @@ COMMANDS = (
     ("miraos", ("miraos", "mirarse", "miraros", "mirad entre", "mirate con", "cara a cara")),
     ("mirame", ("mirame", "miradme", "mira aqui", "mirad aqui", "aqui estoy")),
     ("baila", ("baila*", "bailad", "baile*", "coreografia*", "danza*", "a bailar")),
+    ("animo", ("como estas", "como estais", "que tal estas", "que tal estais", "como te sientes",
+               "como te encuentras", "que te pasa", "estas bien", "estas triste", "estas content*",
+               "estas aburrid*", "estas enfadad*")),
+    ("juego", ("jugamos", "juguemos", "a jugar", "jugar a algo", "jugar conmigo", "juega conmigo",
+               "jugad conmigo")),
     ("saludo", ("hola", "buenos dias", "buenas tardes", "buenas noches", "buenas", "que tal")),
 )
 
@@ -109,7 +120,7 @@ _COMMAND_RE = [(cmd, re.compile("|".join(_term_re(t) for t in terms))) for cmd, 
 class Order:
     robot: str | None   # "A", "B", "both" or None (no name heard)
     command: str | None  # see COMMANDS, None = not understood
-    arg: str = ""       # colour name for "luz"
+    arg: str = ""       # colour name for "luz", the fact for "recuerda"
     text: str = ""      # normalized transcript
 
 
@@ -138,7 +149,7 @@ FUZZY_MIN_LEN = 5
 _FUZZY_WORDS = [
     (cmd, tuple(t.rstrip("*") for t in terms
                 if " " not in t and len(t.rstrip("*")) >= FUZZY_MIN_LEN and not t.startswith("habl")))
-    for cmd, terms in COMMANDS if cmd not in {"luz", "volumen", "saludo", "silencio", "despertar"}
+    for cmd, terms in COMMANDS if cmd not in {"navidad", "luz", "volumen", "saludo", "juego", "animo", "silencio", "despertar"}
 ]
 
 
@@ -176,7 +187,9 @@ def is_hallucination(transcript: str) -> bool:
 # Hint for Whisper with the words of the orders, so it writes "baila" and not
 # "maila" (19-dic). STACKCHAN_VOICE_PROMPT overrides it; "0" turns it off.
 WHISPER_HINT = ("Claude, Claudia, chicos: baila, bailad, hablad entre vosotros, cuéntame un chiste, "
-                "una noticia, saca una foto, miraos, mírame, qué hora es, silencio, despertad.")
+                "una noticia, saca una foto, miraos, mírame, qué hora es, jugamos al trivial, "
+                "piedra, papel o tijera, silencio, despertad, cantad un villancico, "
+                "recuerda que, ¿qué recuerdas?, olvida eso, ¿cómo estás?")
 
 
 def whisper_hint() -> str | None:
@@ -207,6 +220,13 @@ def parse_command(text: str) -> tuple[str | None, str]:
             if cmd == "volumen":
                 down = re.search(r"\b(baj\w*|flojo|suave)\b", text)
                 return cmd, "down" if down else "up"
+            if cmd == "navidad":
+                if re.search(r"\bfeli(?:z|ces)\b", text):
+                    return cmd, "feliz"
+                if re.search(r"\b(?:luz|luces|leds?)\b", text):
+                    return cmd, "luces"
+                falta = re.search(r"\b(?:cuanto|cuantos|cuenta|nochevieja|campanadas)\b", text)
+                return cmd, "falta" if falta else ""
             if cmd == "luz":
                 if re.search(r"\b(apaga\w*|quita\w*|fuera)\b", text):
                     return cmd, "off"
@@ -248,11 +268,24 @@ def parse_order(transcript: str, *, need_name: bool = True) -> Order | None:
     robot, rest = find_name(text)
     if robot is None:
         rest = text
+    # Things to remember go first: "recuerda que mañana tengo baile" is not a
+    # dance order. Only when they talk to the robots (name, touch or follow-up).
+    to_us = robot is not None or not need_name
+    raw = after_name(transcript, len(text.split()) - len(rest.split())) if robot else transcript
+    memory = parse_memory(raw) if to_us else None
+    if memory is not None:
+        return Order(robot=robot, command=memory[0], arg=memory[1], text=text)
     command, arg = parse_command(rest)
+    if command is None and to_us:
+        fact = parse_about_me(raw)  # "Claudia, mañana tengo médico"
+        if fact:
+            return Order(robot=robot, command="recuerda", arg=fact, text=text)
+    if robot is None and need_name and command == "navidad" and arg in {"falta", "feliz"}:
+        return None  # "¿cuánto falta?" between people is not an order
     if robot is None and need_name:
         # The mic often cuts the first word ("Claude, baila" arrives as "¡Baila!"),
         # so a short phrase that is just an order also counts (13-dic test).
-        if command is None or command == "saludo" or len(text.split()) > SHORT_ORDER_WORDS:
+        if command is None or command in {"saludo", "juego", "animo"} or len(text.split()) > SHORT_ORDER_WORDS:
             return None
     return Order(robot=robot, command=command, arg=arg, text=text)
 
@@ -329,6 +362,7 @@ class VoiceListener:
         self.need_reset = True
         self.busy_since = 0.0  # monotonic start of the transcription running now (0 = none)
         self.on_transcribe: Callable[[], Any] | None = None  # e.g. mark the lease as busy
+        self.on_status: Callable[[str, dict], None] | None = None  # every GET /audio/status (caresses)
 
     def pause(self) -> None:
         """Something else is using the robots (a scene, the person, quiet hours):
@@ -384,6 +418,8 @@ class VoiceListener:
             self.offline_until[robot] = now + 30.0  # off or unreachable: try later
             self.last_seen_empty[robot] = 0.0
             return None
+        if self.on_status is not None:
+            self.on_status(robot, status)
         if status.get("booth_mode"):
             return None
         if not status.get("ready"):

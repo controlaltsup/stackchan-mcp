@@ -44,6 +44,12 @@ uint8_t setSubtitleSizePct(int pct);  // clamps, saves, redraws; returns the val
 // Temporarily show a short message (title + body, UTF-8) over the face, then
 // redraw the face. Uses the same gate as the camera preview.
 bool showTextOverlay(const char* title, const char* body, uint32_t durationMs = 2500);
+// Same, in the retro terminal look of the boot banner (23-dic; cards and
+// the SD listing). Returns an overlay id (0 = not shown) for extendOverlay().
+uint32_t showRetroOverlay(const char* title, const char* body, uint32_t durationMs = 2500);
+// Keep overlay `id` on screen at least durationMs more; false (and nothing
+// done) if it already ended or another overlay replaced it.
+bool extendOverlay(uint32_t id, uint32_t durationMs);
 // Whole screen in one colour for durationMs (robots finding each other by camera).
 // Like showCameraPreview, but the photo is stretched or shrunk to fill the screen.
 bool showJpegFullScreen(const uint8_t* jpegData, size_t jpegLen, uint32_t durationMs);

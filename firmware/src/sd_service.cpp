@@ -475,7 +475,7 @@ bool sdCleanPath(String& path) {
 bool sdShowOnScreen() {
     String text;
     const bool ok = sdSummary(text, 6, 24);
-    const bool shown = showTextOverlay("SD card", text.c_str(), ok ? 10000 : 3000);
+    const bool shown = showRetroOverlay("SD card", text.c_str(), ok ? 10000 : 3000) != 0;
     return ok && shown;
 }
 

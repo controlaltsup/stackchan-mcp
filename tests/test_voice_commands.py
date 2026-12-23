@@ -176,6 +176,9 @@ class FakeDuo:
     def other(self, r):
         return "B" if r == "A" else "A"
 
+    def mics_paused(self, robots):  # real one switches the mics off (19-dic)
+        return __import__("contextlib").nullcontext()
+
     def client(self, r):
         return self.clients[r]
 

@@ -1,0 +1,164 @@
+import contextlib
+import json
+import threading
+from types import SimpleNamespace
+
+import pytest
+
+from mcp_server import games as g
+from mcp_server.trivial_questions import QUESTIONS
+from mcp_server.voice_commands import is_hallucination, parse_order
+
+
+def question(word):
+    return next(q for q in QUESTIONS if word in q.ok)
+
+
+@pytest.fixture(autouse=True)
+def quick(monkeypatch, tmp_path):
+    monkeypatch.setattr(g.time, "sleep", lambda s: None)
+    monkeypatch.setattr(g, "voice_log", lambda m: None)
+    monkeypatch.setattr(g, "ASKED_FILE", tmp_path / "asked.json")
+    monkeypatch.setattr(g.remember_asked, "__defaults__", (tmp_path / "asked.json",))
+    monkeypatch.setattr(g.pick_questions, "__defaults__", (tmp_path / "asked.json",))
+
+
+class FakeDuo:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.look_y = 25
+        self.colour = {"A": (0, 255, 255), "B": (255, 0, 255)}
+        self.config = SimpleNamespace(http_probe_timeout=1)
+        self.mics_off = []
+
+    def client(self, robot):
+        return SimpleNamespace(stop_camera_session=lambda: None)
+
+    def name(self, robot):
+        return robot
+
+    def other(self, robot):
+        return "B" if robot == "A" else "A"
+
+    def move(self, *a):
+        pass
+
+    led = face = move
+
+    @contextlib.contextmanager
+    def mics_paused(self, robots):
+        self.mics_off.append(robots)
+        yield
+        self.mics_off.pop()
+
+
+def make(monkeypatch, heard=(), hands=(), mine="piedra"):
+    said = []
+    duo = FakeDuo()
+    games = g.Games(duo, lambda robot, text, mood, wait: said.append((robot, text, mood)) or "ok",
+                    lambda **k: "ok", lambda **k: "ok")
+    answers, shapes = iter(heard), iter(hands)
+
+    def hear(robot, prompt):
+        assert robot == "B"
+        assert not any("B" in m for m in duo.mics_off)  # Claudia must be listening
+        return next(answers)
+
+    monkeypatch.setattr(games, "hear", hear)
+    monkeypatch.setattr(games, "see_hand", lambda robot: next(shapes))
+    monkeypatch.setattr(g.random, "choice", lambda seq: mine if "piedra" in seq else seq[0])
+    from mcp_server import hand_shape
+    monkeypatch.setattr(hand_shape, "get_reader", lambda: None)
+    return games, said
+
+
+def test_questions_do_not_give_the_answer_away():
+    assert len({q.q for q in QUESTIONS}) == len(QUESTIONS) >= 45
+    for q in QUESTIONS:
+        assert g.is_right(f"La respuesta es {q.a}", q), q
+        assert not g.is_right(q.q, q), q
+        assert not g.is_right(q.hint, q), q
+        for other in ("no lo sé", "la respuesta es una patata", "paso", "ni idea"):
+            assert not g.is_right(other, q), (other, q)
+
+
+def test_answers_as_whisper_writes_them():
+    assert g.is_right("¡Es Grifindor!", question("gryffindor"))
+    assert g.is_right("La respuesta es 42.", question("42"))
+    assert not g.is_right("La respuesta es 420.", question("42"))
+    assert g.is_right("la criptonita", question("kriptonita"))
+    assert g.judge("no lo sé", question("42")) == "pass"
+    assert g.judge("basta, no quiero jugar", question("42")) == "stop"
+    assert g.judge("", question("42")) == "silence"
+    assert g.judge("para Navidad", question("42")) == "wrong"
+
+
+def test_questions_are_not_repeated():
+    seen = []
+    for _ in range(len(QUESTIONS) - 1):
+        q = g.pick_questions(1)[0]
+        assert q.q not in seen
+        seen.append(q.q)
+        g.remember_asked(q)
+    assert json.loads(g.ASKED_FILE.read_text(encoding="utf-8")) == [seen[-1]] or len(seen) == len(QUESTIONS) - 1
+    assert len(g.pick_questions(3)) == 3
+
+
+def test_trivial_right_second_try_and_stop(monkeypatch):
+    qs = [question("42"), question("erizo"), question("azul")]
+    monkeypatch.setattr(g, "pick_questions", lambda n: qs)
+    games, said = make(monkeypatch, heard=["cuarenta y dos", "un gato", "un erizo", "basta"])
+    result = games.trivial(3)
+    assert "parado" in result and result.count("acierto") == 2
+    assert ("B", "¡No! Te queda un intento.", "en desacuerdo") in said
+    games, said = make(monkeypatch, heard=["", "", "ni idea", "azul"])
+    assert "1 de 3" in games.trivial(3)
+
+
+def test_rps(monkeypatch):
+    assert [g.winner("piedra", x) for x in ("tijera", "papel", "piedra")] == ["robot", "person", "draw"]
+    games, said = make(monkeypatch, hands=["tijera", None, "papel", "papel"])
+    assert "robot 1, persona 2" in games.rps("A", 3)
+    assert any("Exijo la revancha" in t for _, t, _ in said)
+    games, said = make(monkeypatch, hands=[None, None, None])
+    assert "mano no vista" in games.rps("B", 3)
+
+
+def test_only_one_game_and_errors_end_it(monkeypatch):
+    games, _ = make(monkeypatch)
+    with g._game_lock:
+        assert games.rps("A").startswith("❌")
+    games._say = lambda **k: "❌ Error: apagado"
+    assert "terminado antes" in games.rps("A")
+    assert not g._game_lock.locked()
+
+
+def test_hand_needs_two_photos_that_agree(monkeypatch):
+    from mcp_server import duo_seek, hand_shape
+    games = g.Games(FakeDuo(), lambda **k: "ok", lambda **k: "ok", lambda **k: "ok")
+    photos = iter([(False, None), (True, "piedra"), (True, "papel"), (True, "papel")])
+    monkeypatch.setattr(duo_seek, "start_camera", lambda duo, r: True)
+    monkeypatch.setattr(duo_seek, "photo", lambda duo, r: b"x")
+    monkeypatch.setattr(hand_shape, "get_reader", lambda: SimpleNamespace(shape=lambda j: next(photos)))
+    assert games.see_hand("A") == "papel"
+
+
+def test_hand_models_load_and_see_no_hand_in_a_blank_photo():
+    cv2 = pytest.importorskip("cv2")
+    np = pytest.importorskip("numpy")
+    from mcp_server.hand_shape import get_reader
+    jpeg = cv2.imencode(".jpg", np.full((240, 320, 3), 90, np.uint8))[1].tobytes()
+    assert get_reader().shape(jpeg) == (False, None)
+
+
+def test_spoken_orders():
+    def order(text):
+        o = parse_order(text)
+        return o and (o.robot, o.command)
+    assert order("Claudia, jugamos al trivial") == ("B", "trivial")
+    assert order("Claude, piedra, papel o tijera") == ("A", "piedra")
+    assert order("Chicos, jugamos a piedra papel o tijera") == ("both", "piedra")
+    assert order("Piedra, papel o tijera") == (None, "piedra")
+    assert order("Claude, ¿jugamos?") == ("A", "juego")
+    assert order("¿Jugamos?") is None
+    assert not is_hallucination("Claude, jugamos a piedra, papel o tijera")

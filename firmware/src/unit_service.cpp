@@ -31,20 +31,41 @@ static void unitOverlay(const char* title, const char* body, uint32_t ms) {
 #endif
 }
 
-// Cards (NFC / RFID) do pop up on the LCD again, briefly (asked 19-dic):
-// half a second, then the face comes back. Gestures stay off. Set
-// STACKCHAN_CARD_OVERLAY to 0 in config.h to hide cards too.
+// Cards (NFC / RFID) pop up on the LCD in the retro look of the boot banner
+// and stay there while the card is on the reader (23-dic): at least
+// STACKCHAN_CARD_OVERLAY_MS, then STACKCHAN_CARD_LINGER_MS after the last
+// poll that still saw it. Gestures stay off. Set STACKCHAN_CARD_OVERLAY to 0
+// in config.h to hide cards too.
 #ifndef STACKCHAN_CARD_OVERLAY
 #define STACKCHAN_CARD_OVERLAY 1
 #endif
 #ifndef STACKCHAN_CARD_OVERLAY_MS
-#define STACKCHAN_CARD_OVERLAY_MS 500
+#define STACKCHAN_CARD_OVERLAY_MS 1000
+#endif
+#ifndef STACKCHAN_CARD_LINGER_MS
+#define STACKCHAN_CARD_LINGER_MS 1000  // covers 2 missed polls (300 ms each)
+#endif
+#if STACKCHAN_CARD_OVERLAY || STACKCHAN_UNIT_OVERLAY
+static uint32_t s_cardOverlayId = 0;
+static char s_cardBody[48] = "";  // to show it again if it was cut short
 #endif
 static void cardOverlay(const char* body) {
 #if STACKCHAN_CARD_OVERLAY || STACKCHAN_UNIT_OVERLAY
-    showTextOverlay("Tarjeta", body, STACKCHAN_CARD_OVERLAY_MS);
+    snprintf(s_cardBody, sizeof(s_cardBody), "%s", body ? body : "");
+    s_cardOverlayId = showRetroOverlay("Tarjeta", s_cardBody, STACKCHAN_CARD_OVERLAY_MS);
 #else
     (void)body;
+#endif
+}
+// Same card seen again: keep its overlay up (not if something replaced it).
+static void cardStillThere() {
+#if STACKCHAN_CARD_OVERLAY || STACKCHAN_UNIT_OVERLAY
+    if (extendOverlay(s_cardOverlayId, STACKCHAN_CARD_LINGER_MS)) return;
+    // It ended early (audio skipped the polls, a slow poll, the display was
+    // busy): show it again, but never over another overlay or preview.
+    if (s_cardBody[0] && !isFaceOverlayActive()) {
+        s_cardOverlayId = showRetroOverlay("Tarjeta", s_cardBody, STACKCHAN_CARD_LINGER_MS);
+    }
 #endif
 }
 
@@ -437,6 +458,8 @@ static void pollRfid() {
             s_lastUid[sizeof(s_lastUid) - 1] = '\0';
             pushEvent("card", uid, text);
             cardOverlay(text[0] ? text : uid);
+        } else {
+            cardStillThere();
         }
     } else if (s_lastUid[0] && ++s_missedPolls >= 3) {
         // Card gone for ~1 s: the same card counts again next time.
@@ -540,6 +563,8 @@ static void pollNfc() {
             s_nfcLastUid[sizeof(s_nfcLastUid) - 1] = '\0';
             pushEvent("card", uid, text);
             cardOverlay(text[0] ? text : uid);
+        } else {
+            cardStillThere();
         }
     } else if (s_nfcLastUid[0] && ++s_nfcMissedPolls >= 3) {
         // Card gone for ~1 s: the same card counts again next time.

@@ -42,6 +42,9 @@ static SemaphoreHandle_t display_mutex    = nullptr;
 // once, then force the newest face state to be redrawn when the preview ends.
 static std::atomic<bool>     camera_preview_active{false};
 static std::atomic<uint32_t> camera_preview_until_ms{0};
+// Overlay id (23-dic): bumped by every overlay/preview, so a card can keep
+// its own overlay on screen (extendOverlay) but never someone else's.
+static std::atomic<uint32_t> overlay_gen{0};
 // Boot splash: the face (and overlays) stay off until the Wi-Fi phase is over.
 static std::atomic<bool>     boot_splash_active{true};
 static std::atomic<uint32_t> boot_splash_release_ms{0};  // 0 = not released yet
@@ -642,6 +645,7 @@ bool showTextOverlay(const char* title, const char* body, uint32_t durationMs) {
     }
     // Setting the flag first makes the face task let go of the display.
     const bool wasActive = camera_preview_active.load();
+    overlay_gen.fetch_add(1);
     camera_preview_until_ms.store(millis() + durationMs);
     camera_preview_active.store(true);
     if (!takeDisplay(pdMS_TO_TICKS(1000))) {
@@ -659,10 +663,71 @@ bool showTextOverlay(const char* title, const char* body, uint32_t durationMs) {
     return true;
 }
 
+// Retro overlay (23-dic): the boot banner's PC terminal look (black
+// background, phosphor-green text, "> " prompts, block cursor) for cards
+// and the SD card listing. Caller holds the display lock.
+static void drawRetroOverlay(const char* title, const char* body) {
+    const uint16_t green = M5.Display.color565(0x33, 0xFF, 0x33);
+    const uint16_t dimGreen = M5.Display.color565(0x1A, 0x99, 0x1A);
+    M5.Display.fillScreen(TFT_BLACK);
+    M5.Display.setTextWrap(true, false);
+    M5.Display.setFont(&fonts::efontJA_24);  // covers accents, ñ and °
+    M5.Display.setTextDatum(textdatum_t::top_left);
+    M5.Display.setTextSize(1);
+    M5.Display.setTextColor(dimGreen, TFT_BLACK);
+    M5.Display.setCursor(16, 20);
+    M5.Display.print("> ");
+    M5.Display.print(title ? title : "");
+    const bool big = body && !strchr(body, '\n') && utf8Chars(body) <= 8;
+    M5.Display.setTextColor(green, TFT_BLACK);
+    M5.Display.setTextSize(big ? 2 : 1);
+    M5.Display.setCursor(16, 80);
+    // One-line body as a prompt; a listing (SD card) without the prefix, so
+    // its 24-character lines do not wrap.
+    if (!(body && strchr(body, '\n'))) M5.Display.print("> ");
+    M5.Display.print(body ? body : "");
+    const int cursorX = M5.Display.getCursorX() + 4;
+    const int cursorY = M5.Display.getCursorY();
+    const int cursorH = M5.Display.fontHeight();
+    M5.Display.fillRect(cursorX, cursorY + 2, cursorH / 2, cursorH - 4, green);
+    M5.Display.setTextSize(1);
+}
+
+uint32_t showRetroOverlay(const char* title, const char* body, uint32_t durationMs) {
+    if (display_mutex == nullptr || bootSplashHolding()) {
+        return 0;
+    }
+    uint32_t id = overlay_gen.fetch_add(1) + 1;
+    if (id == 0) id = overlay_gen.fetch_add(1) + 1;  // 0 means "none"
+    const bool wasActive = camera_preview_active.load();
+    camera_preview_until_ms.store(millis() + durationMs);
+    camera_preview_active.store(true);
+    if (!takeDisplay(pdMS_TO_TICKS(1000))) {
+        if (!wasActive) {
+            camera_preview_active.store(false);
+            gif_changed = true;
+        }
+        return 0;
+    }
+    camera_preview_until_ms.store(millis() + durationMs);  // full time after the wait
+    drawRetroOverlay(title, body);
+    M5.Display.setFont(&fonts::Font0);
+    releaseDisplay();
+    return id;
+}
+
+bool extendOverlay(uint32_t id, uint32_t durationMs) {
+    if (id == 0 || !camera_preview_active.load() || overlay_gen.load() != id) return false;
+    const uint32_t until = millis() + durationMs;
+    if ((int32_t)(until - camera_preview_until_ms.load()) > 0) camera_preview_until_ms.store(until);
+    return true;
+}
+
 bool showJpegFullScreen(const uint8_t* jpegData, size_t jpegLen, uint32_t durationMs) {
     if (jpegData == nullptr || jpegLen == 0 || display_mutex == nullptr || bootSplashHolding()) {
         return false;
     }
+    overlay_gen.fetch_add(1);
     camera_preview_until_ms.store(millis() + durationMs);
     camera_preview_active.store(true);
     if (!takeDisplay(pdMS_TO_TICKS(2000))) {
@@ -689,6 +754,7 @@ bool showColourScreen(uint8_t r, uint8_t g, uint8_t b, uint32_t durationMs) {
         return false;
     }
     const bool wasActive = camera_preview_active.load();
+    overlay_gen.fetch_add(1);
     camera_preview_until_ms.store(millis() + durationMs);
     camera_preview_active.store(true);
     if (!takeDisplay(pdMS_TO_TICKS(1000))) {
@@ -753,6 +819,8 @@ bool showCameraPreview(const uint8_t* jpegData, size_t jpegLen, uint32_t duratio
     if (jpegData == nullptr || jpegLen == 0 || display_mutex == nullptr || bootSplashHolding()) {
         return false;
     }
+
+    overlay_gen.fetch_add(1);
 
     camera_preview_until_ms.store(millis() + durationMs);
     camera_preview_active.store(true);

@@ -55,6 +55,8 @@ from .activity import (autopilot_context, is_autopilot_thread, note_activity, pe
 from .air_watch import AirWatch
 from .audio_server import AUDIO_DIR, audio_url, start_audio_server
 from .cats import CatWatch, register_cats
+from .dances import (RANDOM_DANCES, DanceButtons, DancePlayer, DanceStopped, heads_lock, make_dance, one_figure,
+                     order_time, parse_figure, show_state, wait_or_stop)
 from .humor import REMARK_MIN_INTERVAL, Humor
 from .games import Games, register_games
 from .listening import capture_ready_recording
@@ -62,6 +64,8 @@ from .memories import MemoryStore, is_delicate, listing, memory_dialogue, recall
 from .morning import Morning
 from .navidad import SCENE_WEIGHT as NAVIDAD_WEIGHT, Navidad, duo_colours
 from .news import DEFAULT_NEWS_RSS, fetch_random_headline, normalize, parse_answer
+from .notices import Notices, register_notices
+from .radio import set_dance_buttons
 from .stackchan_client import StackchanClient
 from .stackchan_config import PCM_SAMPLE_RATE, VALID_FACES, StackchanConfig
 from .voice_commands import Order, VoiceListener, find_name, time_in_words, voice_log, whisper_hint
@@ -78,6 +82,7 @@ GLIDE_JUMP_DEG = 60.0
 GLIDE_AVG_DPS = 20.0   # peak 30 deg/s
 GLIDE_FACE_DPS = 12.0  # peak 18 deg/s
 GLIDE_STEP_S = 0.1
+POS_FRESH_S = 3.0      # after this long the head may have moved by itself: read it again
 GLIDE_STEP_SPEED = 40  # firmware speed for each small step
 Y_MIN, Y_MAX = 10.0, 80.0  # docs say 5-85; the person wants a 5 degree margin
 MAX_DIALOGUE_LINES = 30
@@ -280,6 +285,7 @@ class Duo:
         self.lock = threading.Lock()  # one choreography at a time
         # Last commanded head position per robot (None = unknown: read it).
         self.pos: dict[str, tuple[float, float] | None] = {"A": None, "B": None}
+        self.pos_at = {"A": -math.inf, "B": -math.inf}  # when it was known (monotonic)
         self.last_op = ""  # last robot operation started (shown while a scene seems stuck)
 
     @property
@@ -331,9 +337,11 @@ class Duo:
         return results
 
     def position(self, robot: str) -> tuple[float, float] | None:
-        """Where the head is: the last command, or the robot's own reading."""
+        """Where the head is: the last command if recent, or the robot's own
+        reading (a gesture, a button in /status or its idle wander moves the
+        head without us). None = unknown."""
         known = self.pos.get(robot)
-        if known is not None:
+        if known is not None and time.monotonic() - self.pos_at[robot] < POS_FRESH_S:
             return known
         client = self.client(robot)
         try:
@@ -353,12 +361,26 @@ class Duo:
         except Exception:
             return None
         self.pos[robot] = known
+        self.pos_at[robot] = time.monotonic()
         return known
+
+    def locate(self) -> None:
+        """Read where both heads really are, or raise: never move from a guess."""
+        for robot in ("A", "B"):
+            self.client(robot)
+            self.pos[robot] = None
+            for _ in range(4):
+                if self.position(robot) is not None:
+                    break
+                time.sleep(0.25)
+            else:
+                raise RuntimeError(f"no puedo leer la posición de la cabeza de {ROBOT_NAMES[robot]}")
 
     def _move(self, robot: str, x: float, y: float, speed: int) -> dict:
         self.mark(f"mover {robot}")
         result = self.client(robot).move(x, y, speed)
         self.pos[robot] = (x, y)
+        self.pos_at[robot] = time.monotonic()
         return result
 
     def move(self, robot: str, x: float, y: float, speed: int = 60) -> dict:
@@ -428,7 +450,10 @@ class Duo:
             raise ValueError("gesto debe ser nod, shake o home")
         if gesture == "home":  # firmware home (0, 10) could be a big fast turn: glide there
             return self.glide(robot, 0, Y_MIN)
-        return self.client(robot).gesture(gesture, limited=limited)
+        try:
+            return self.client(robot).gesture(gesture, limited=limited)
+        finally:
+            self.pos[robot] = None  # the firmware ends a gesture looking to the front
 
     # ---- mic off while talking (19-dic crackle) ----------------------------
     # A robot whose mic had just been listening (to the other robot or to the
@@ -761,6 +786,7 @@ CHOREOGRAPHIES = {
     "marea": "marea: una ola de luz y de cabeza que pasa de un robot al otro, ida y vuelta",
 }
 CHOREO_MIN_INTERVAL = 1200.0  # the autopilot plays one at most every 20 min
+BUTTON_WAIT_S = 15.0          # a button in /status waits this long for a running scene
 FIND_MIN_INTERVAL = 1800.0    # the infrared "buscarse" scene at most every 30 min
 RAINBOW = ("red", "orange", "yellow", "green", "cyan", "blue", "purple", "pink")
 
@@ -1094,14 +1120,42 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
     # ---- choreographies: timed scenes for both robots ------------------------
     # duo.move() clamps yaw to -128..128 and pitch to 10..80; callers hold duo.lock.
 
+    dance_since = 0.0  # wall time when the current dance started; callers hold duo.lock
+
+    def dance_wait(seconds: float) -> None:
+        """time.sleep for dances: raises DanceStopped when stop is pressed in /status."""
+        wait_or_stop(seconds, dance_since)
+
+    @contextlib.contextmanager
+    def heads(since: float):
+        """Both heads for us alone, in this server and the other, at a known pose."""
+        with duo.lock, heads_lock(BUTTON_WAIT_S, since):
+            wait_or_stop(0, since)  # stop pressed while waiting
+            duo.locate()
+            yield
+
+    @contextlib.contextmanager
+    def dancing(name: str):
+        """Holds the heads for one dance and shows its name in /status."""
+        nonlocal dance_since
+        since = order_time()
+        with heads(since):
+            dance_since = since
+            show_state(f"bailando: {name}")
+            try:
+                # The first step of a dance expects the heads near the front.
+                duo.both({r: (lambda r=r: duo.glide(r, 0, duo.look_y)) for r in ("A", "B")
+                          if math.dist(duo.pos[r] or (0, duo.look_y), (0, duo.look_y)) > 20})
+                yield
+            finally:
+                show_state("")
+
     def choreo_clock() -> Callable[[float], None]:
         """at(t) sleeps until t seconds after the choreography started."""
         t0 = time.monotonic()
 
         def at(t: float) -> None:
-            delay = t0 + t - time.monotonic()
-            if delay > 0:
-                time.sleep(delay)
+            dance_wait(max(0.0, t0 + t - time.monotonic()))
         return at
 
     def choreo_finish() -> None:
@@ -1137,7 +1191,7 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
         at(0.6 + 12 * 3 * beat)
         duo.both({r: (lambda r=r: (duo.move(r, duo.look_x[r], duo.look_y, 50), duo.gesture(r, "nod")))
                   for r in ("A", "B")})
-        time.sleep(1.2)
+        dance_wait(1.2)
 
     def choreo_disco() -> None:
         at = choreo_clock()
@@ -1181,7 +1235,7 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
         at(t + 3.0)
         duo.both({r: (lambda r=r: (duo.face(r, "happy"), duo.play_fx(r, FX["ta-da"]),
                                    duo.led_fx(r, "rainbow", None, 0, 1500))) for r in ("A", "B")})
-        time.sleep(3.0)
+        dance_wait(3.0)
 
     def choreo_canon() -> None:
         at = choreo_clock()
@@ -1211,7 +1265,7 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
                       for r in ("A", "B")})
         at(t)
         duo.both({r: (lambda r=r: (duo.gesture(r, "nod"), duo.play_fx(r, FX["ta-da"]))) for r in ("A", "B")})
-        time.sleep(1.2)
+        dance_wait(1.2)
 
     def choreo_duelo() -> None:
         at = choreo_clock()
@@ -1246,15 +1300,15 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
         at(t + 0.3)
         duo.both({r: (lambda r=r: (duo.face(r, "happy"), duo.led(r, parse_colour("green")), duo.gesture(r, "nod")))
                   for r in ("A", "B")})
-        time.sleep(0.8)
+        dance_wait(0.8)
         duo.both({r: (lambda r=r: duo.play_fx(r, FX["ta-da"])) for r in ("A", "B")})
-        time.sleep(1.2)
+        dance_wait(1.2)
 
     def choreo_marea() -> None:
         palette = [parse_colour(c) for c in RAINBOW]
         off = (0, 0, 0)
         duo.both({r: (lambda r=r: (duo.led(r, off), duo.face(r, "calm"), duo.move(r, 0, 25, 50))) for r in ("A", "B")})
-        time.sleep(1.0)
+        dance_wait(1.0)
         for pass_no in range(5):
             colour = palette[(pass_no * 3) % 8]
             forward = pass_no % 2 == 0
@@ -1272,10 +1326,10 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
                     prev = idx
                     if k == 6:
                         duo.move(r, sweep[1], 60, 80)
-                    time.sleep(0.1)
+                    dance_wait(0.1)
                 duo.both({r: lambda r=r, c=colour: (duo.move(r, 0, 25, 60), duo.led(r, dim(c)), duo.face(r, "calm"))})
         duo.both({r: (lambda r=r: (duo.led(r, parse_colour("cyan")), duo.gesture(r, "nod"))) for r in ("A", "B")})
-        time.sleep(1.0)
+        dance_wait(1.0)
 
     CHOREO_RUNNERS: dict[str, Callable[[], None]] = {
         "vals": choreo_vals,
@@ -1295,6 +1349,27 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
             choreo_finish()
         return f"🕺 Coreografía '{name}' terminada ({time.monotonic() - t0:.0f} s)"
 
+    def run_random_dance(style: str, sound: bool) -> str:
+        """Caller holds duo.lock. A new dance each time (dances.py); ends like the choreographies."""
+        duo.client("B")
+        figure = parse_figure(style)
+        dance = one_figure(*figure) if figure else make_dance(style)
+
+        def beep(robot: str, number: int) -> None:
+            if robot == ("A" if number % 2 == 0 else "B"):  # they take turns
+                duo.play_fx(robot, FX["ping" if robot == "A" else "pong"])
+
+        t0 = time.monotonic()
+        try:
+            DancePlayer(duo, parse_colour, beep if sound else None, dance_wait).play(dance)
+            duo.both({r: (lambda r=r: (duo.face(r, "happy"), sound and duo.play_fx(r, FX["ta-da"])))
+                      for r in ("A", "B")})
+            dance_wait(0.8)
+        finally:
+            choreo_finish()
+        steps = ", ".join(f"{s.figure} ({s.mode})" for s in dance)
+        return f"💃 Baile '{style}' terminado ({time.monotonic() - t0:.0f} s): {steps}"
+
     @mcp.tool()
     def stackchan_duo_dance(style: str = "espejo", beats: int = 8, tempo_ms: int = 700, speed: int = 70,
                             sound: bool = True) -> str:
@@ -1303,51 +1378,71 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
         ola (B repite lo de A con un tiempo de retraso), turnos (uno se mueve y el otro espera).
         beats 2-32, tempo_ms 400-2000. sound=True pone un pitido al empezar y al acabar.
         Coreografías largas (20-40 s, ignoran beats/tempo/speed): vals, disco,
-        canon, duelo y marea. Acaban en casa, cara tranquila y luces normales."""
+        canon, duelo y marea. Acaban en casa, cara tranquila y luces normales.
+        Bailes aleatorios (unos 20-40 s, distintos cada vez, siempre suaves; también ignoran
+        beats/tempo/speed): aleatorio (mezcla figuras a la vez y al revés), gemelos (los dos
+        lo mismo a la vez), reflejo (izquierda/derecha al revés), contrarios (movimiento
+        inverso completo).
+        Una sola figura: "figura-modo", por ejemplo circulo-espejo. Figuras: balanceo, cabeceo,
+        diagonal, zigzag, cuadro, reverencia, miradita, circulo, ocho, serpiente, espiral.
+        Modos: igual, espejo, inverso."""
         def run() -> str:
+            try:
+                return dance()
+            except DanceStopped:
+                return "⏹ Baile parado desde /status"
+
+        def dance() -> str:
             if style in CHOREOGRAPHIES:
-                with duo.lock:
+                with dancing(style):
                     return run_choreography(style)
+            if style in RANDOM_DANCES or parse_figure(style):
+                with dancing(style):
+                    return run_random_dance(style, sound)
             if style not in {"espejo", "igual", "ola", "turnos"}:
-                return "❌ style: espejo, igual, ola, turnos, " + ", ".join(CHOREOGRAPHIES)
+                return "❌ style: espejo, igual, ola, turnos, " + ", ".join([*CHOREOGRAPHIES, *RANDOM_DANCES])
             n = int(clamp(beats, 2, 32))
             tempo = clamp(tempo_ms, 400, 2000) / 1000
             duo.client("B")
             steps = [(-30 if i % 2 == 0 else 30, 20 if i % 4 < 2 else 40) for i in range(n)]
             palette = [parse_colour(c) for c in ("red", "orange", "yellow", "green", "cyan", "blue", "purple", "pink")]
-            with duo.lock:
-                if sound:
-                    duo.both({r: (lambda r=r: duo.play_fx(r, FX["subida"])) for r in ("A", "B")})
-                    time.sleep(0.6)
-                if style == "ola":  # a light wave runs along the LEDs, one tempo per pass
-                    duo.both({r: (lambda r=r: duo.led_fx(r, "wave", None, n * tempo + 1.5, int(tempo * 1000)))
-                              for r in ("A", "B")})
-                for i, (x, y) in enumerate(steps):
-                    t0 = time.monotonic()
-                    jobs: dict[str, Callable[[], Any]] = {}
-                    col = palette[i % len(palette)]
-                    if style == "igual":
-                        jobs = {r: (lambda r=r: (duo.move(r, x, y, speed), duo.led(r, col))) for r in ("A", "B")}
-                    elif style == "espejo":
-                        jobs = {
-                            "A": lambda: (duo.move("A", x, y, speed), duo.led("A", col)),
-                            "B": lambda: (duo.move("B", -x, y, speed), duo.led("B", col)),
-                        }
-                    elif style == "ola":
-                        jobs["A"] = lambda: duo.move("A", x, y, speed)
-                        if i > 0:
-                            px, py = steps[i - 1]
-                            jobs["B"] = lambda: duo.move("B", px, py, speed)
-                    else:  # turnos
-                        r = "A" if i % 2 == 0 else "B"
-                        jobs[r] = lambda r=r: (duo.move(r, x, y, speed), duo.led(r, col))
-                        jobs[duo.other(r)] = lambda r=duo.other(r): duo.led(r, dim(col))
-                    duo.both(jobs)
-                    time.sleep(max(0.0, tempo - (time.monotonic() - t0)))
-                duo.both({r: (lambda r=r: (duo.move(r, 0, Y_MIN, 50), duo.face(r, "happy"),
-                                           duo.led(r, duo.colour[r]))) for r in ("A", "B")})
-                if sound:
-                    duo.both({r: (lambda r=r: duo.play_fx(r, FX["ta-da"])) for r in ("A", "B")})
+            with dancing(style):
+                try:
+                    if sound:
+                        duo.both({r: (lambda r=r: duo.play_fx(r, FX["subida"])) for r in ("A", "B")})
+                        dance_wait(0.6)
+                    if style == "ola":  # a light wave runs along the LEDs, one tempo per pass
+                        duo.both({r: (lambda r=r: duo.led_fx(r, "wave", None, n * tempo + 1.5, int(tempo * 1000)))
+                                  for r in ("A", "B")})
+                    for i, (x, y) in enumerate(steps):
+                        t0 = time.monotonic()
+                        jobs: dict[str, Callable[[], Any]] = {}
+                        col = palette[i % len(palette)]
+                        if style == "igual":
+                            jobs = {r: (lambda r=r: (duo.move(r, x, y, speed), duo.led(r, col))) for r in ("A", "B")}
+                        elif style == "espejo":
+                            jobs = {
+                                "A": lambda: (duo.move("A", x, y, speed), duo.led("A", col)),
+                                "B": lambda: (duo.move("B", -x, y, speed), duo.led("B", col)),
+                            }
+                        elif style == "ola":
+                            jobs["A"] = lambda: duo.move("A", x, y, speed)
+                            if i > 0:
+                                px, py = steps[i - 1]
+                                jobs["B"] = lambda: duo.move("B", px, py, speed)
+                        else:  # turnos
+                            r = "A" if i % 2 == 0 else "B"
+                            jobs[r] = lambda r=r: (duo.move(r, x, y, speed), duo.led(r, col))
+                            jobs[duo.other(r)] = lambda r=duo.other(r): duo.led(r, dim(col))
+                        duo.both(jobs)
+                        dance_wait(max(0.0, tempo - (time.monotonic() - t0)))
+                    duo.both({r: (lambda r=r: (duo.move(r, 0, Y_MIN, 50), duo.face(r, "happy"),
+                                               duo.led(r, duo.colour[r]))) for r in ("A", "B")})
+                    if sound:
+                        duo.both({r: (lambda r=r: duo.play_fx(r, FX["ta-da"])) for r in ("A", "B")})
+                except DanceStopped:
+                    choreo_finish()
+                    raise
             return f"💃 Baile '{style}' de {n} tiempos terminado"
         return safe(run)
 
@@ -1965,6 +2060,31 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
     cats = CatWatch(duo, stackchan_duo_dialogue, ROBOT_NAMES)
     register_cats(mcp, cats, safe, image_cls)
 
+    def run_button(order: str) -> str:
+        """One button of the "Bailes y movimientos" section in /status."""
+        with tool_in_use():  # a dialogue of the autopilot ends at its next line
+            # A scene of the other server does not see our duo.lock: let it finish
+            # (its dance has been told to stop) before moving the heads.
+            deadline = time.monotonic() + BUTTON_WAIT_S
+            while AutopilotLock().in_scene():
+                if time.monotonic() > deadline:
+                    return "❌ están ocupados, prueba en un momento"
+                wait_or_stop(0.3, order_time())
+            if order in ("asentir", "negar"):
+                with heads(order_time()):
+                    result = stackchan_duo_gesture("nod" if order == "asentir" else "shake")
+                    time.sleep(1.3)  # until the gesture ends
+                return result
+            if order in ("mirarse", "frente"):
+                with heads(order_time()):
+                    res = duo.both({r: (lambda r=r: duo.glide(r, duo.look_x[r] if order == "mirarse" else 0,
+                                                              duo.look_y)) for r in ("A", "B")})
+                bad = [ROBOT_NAMES[r] for r, v in res.items() if not v.get("success")]
+                return f"❌ no responde: {', '.join(bad)}" if bad else f"👀 {order}"
+            return stackchan_duo_dance(order)
+
+    set_dance_buttons(DanceButtons(run_button))
+
     auto = Autopilot(duo, {
         "trivial": games.trivial,
         "rps": games.rps,
@@ -1983,6 +2103,7 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
         "sound": stackchan_duo_sound,
     })
     auto.cats = cats
+    register_notices(mcp, Notices(duo, stackchan_duo_say, auto.in_quiet_hours, ROBOT_NAMES), safe)
 
     @mcp.tool()
     def stackchan_duo_mood() -> str:
@@ -2586,6 +2707,16 @@ class AutopilotLock:
         """The current lease as stored (pid, beat, phase), or {}."""
         return self._read()
 
+    def in_scene(self) -> bool:
+        """True while a live server is playing a scene."""
+        data = self._read()
+        try:
+            return (str(data.get("phase") or "").startswith("escena")
+                    and time.time() - float(data.get("beat") or 0) < AUTOPILOT_HEARTBEAT_STALE_S
+                    and _pid_alive(int(data.get("pid") or 0)))
+        except (TypeError, ValueError):
+            return False
+
     def _free_for_me(self, data: dict[str, Any]) -> bool:
         pid = int(data.get("pid") or 0)
         if pid == self.pid or not pid:
@@ -3042,7 +3173,8 @@ class Autopilot:
             tools["dialogue"](lines=lines)
             return f"diálogo «{script[0][1]}»"
         if kind == "dance":
-            style = random.choice(["espejo", "igual", "ola", "turnos"])
+            # Half of the time a new random dance, half a short one.
+            style = random.choice([*RANDOM_DANCES, "espejo", "igual", "ola", "turnos"])
             tools["dance"](style=style, beats=random.choice([4, 6, 8]), tempo_ms=random.choice([600, 700, 900]))
             return f"baile {style}"
         if kind == "chain":
@@ -3464,7 +3596,7 @@ class Autopilot:
             return "mírame"
         if cmd == "baila":
             self.last_choreo = time.monotonic()
-            name = random.choice(list(CHOREOGRAPHIES))
+            name = random.choice([*CHOREOGRAPHIES, *RANDOM_DANCES])
             self.tools["dance"](style=name)
             return f"baila ({name})"
         if cmd == "saludo" and "buenos dias" in order.text and time.localtime().tm_hour < 14:

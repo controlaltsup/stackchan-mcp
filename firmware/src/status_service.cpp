@@ -196,6 +196,14 @@ void buildStatusJson(JsonDocument& doc) {
     led["on"] = isLedOutputOn();         // false: dark (idle or sleep), colour kept
     led["battery_low"] = isBatteryLow();
     if (*getLedAnimationName()) led["anim"] = getLedAnimationName();
+    {
+        uint8_t own[3];
+        if (getLedOwnColour(own)) {
+            char ohex[8];
+            hexColor(ohex, own);
+            led["own"] = ohex;
+        }
+    }
     if (fxActive) {
         hexColor(hex, fx);
         led["effect"] = hex;
@@ -387,7 +395,7 @@ section.new{animation:hl 1.8s ease-out}@keyframes hl{from{box-shadow:0 0 0 3px v
 </div>
 <div class="ac"><h3>Luces y pantalla</h3>
 <div class="ab"><b>Luces</b><button data-p="/led" data-b='{"r":255,"g":0,"b":0}' style="background:#c0392b">Rojo</button><button data-p="/led" data-b='{"r":0,"g":200,"b":0}' style="background:#1f8a4c">Verde</button><button data-p="/led" data-b='{"r":0,"g":80,"b":255}' style="background:#2f6fdf">Azul</button><button data-p="/led" data-b='{"r":255,"g":120,"b":0}' style="background:#d97a00">Naranja</button><button data-p="/led" data-b='{"r":200,"g":0,"b":255}' style="background:#8e44ad">Morado</button><button data-p="/led" data-b='{"r":255,"g":255,"b":255}' style="background:#888">Blanco</button><button data-p="/led" data-b='{"rainbow":true}' style="background:linear-gradient(90deg,#e74c3c,#f39c12,#f1c40f,#2ecc71,#3498db,#9b59b6)">Arcoíris</button><button data-p="/led" data-b='{"r":0,"g":0,"b":0}' style="background:#333">Apagar</button></div>
-<div class="ab"><b>Efectos</b><button data-p="/led" data-b='{"effect":"breathe"}' style="background:radial-gradient(circle,#7fb2ff,#1c3f8a)">Respirar</button><button data-p="/led" data-b='{"effect":"wave"}' style="background:linear-gradient(90deg,#111,#2f6fdf,#9fd0ff)">Ola</button><button data-p="/led" data-b='{"effect":"rainbow"}' style="background:conic-gradient(#e74c3c,#f1c40f,#2ecc71,#3498db,#9b59b6,#e74c3c)">Arcoíris girando</button><button data-p="/led" data-b='{"effect":"random"}' style="background:linear-gradient(135deg,#e84393,#f39c12,#00b894,#0984e3)">Aleatorio</button><button data-p="/led" data-b='{"effect":"none"}' style="background:#555">Parar efecto</button><small>Respirar y Ola usan el color puesto (con las luces apagadas, van cambiando de color).</small></div>
+<div class="ab"><b>Efectos</b><button data-p="/led" data-b='{"effect":"breathe"}' style="background:radial-gradient(circle,#7fb2ff,#1c3f8a)">Respirar</button><button data-p="/led" data-b='{"effect":"wave"}' style="background:linear-gradient(90deg,#111,#2f6fdf,#9fd0ff)">Ola</button><button data-p="/led" data-b='{"effect":"rainbow"}' style="background:conic-gradient(#e74c3c,#f1c40f,#2ecc71,#3498db,#9b59b6,#e74c3c)">Arcoíris girando</button><button data-p="/led" data-b='{"effect":"random"}' style="background:linear-gradient(135deg,#e84393,#f39c12,#00b894,#0984e3)">Aleatorio</button><button data-p="/led" data-b='{"effect":"none"}' style="background:#555">Parar efecto</button><small>Respirar y Ola usan el color puesto (con las luces apagadas, el de cada robot: Claude azul, Claudia rosa).</small></div>
 <div class="ab"><b>Brillo auto</b><label class="tg"><input type="checkbox" id="tab"><span></span></label><input id="abr" type="range" min="10" max="255" value="65" style="width:120px"><button id="abrb">Fijar brillo</button></div>
 <div class="ab"><b>Subtítulos</b><label class="tg"><input type="checkbox" id="tsu"><span></span></label><small>Letra</small><input id="asz" class="sl" type="range" min="80" max="150" step="5" value="105" title="Tamaño de letra"><span id="aszv" class="slv">105 %</span></div>
 <div class="ab"><b>Mensaje</b><input id="amsg" maxlength="90" placeholder="Texto para la pantalla"><button id="amsgb">Mostrar 10 s</button></div>
@@ -441,10 +449,11 @@ const yn=v=>v?'<span class="ok">sí</span>':'<span class="bad">no</span>';
 const dur=s=>s==null?'—':s<60?s+' s':s<3600?Math.floor(s/60)+' min '+s%60+' s':Math.floor(s/3600)+' h '+Math.floor(s%3600/60)+' min';
 const sw=c=>c?`<span class="sw" style="background:${esc(c)}"></span>${esc(c)}`:'—';
 function card(t,rows){return `<section><h2>${t}</h2><table>${rows.filter(Boolean).map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</table></section>`}
-const SER=[['t','Temperatura','°C','#e67e22'],['h','Humedad','%','#2f80ed'],['p','Presión','hPa','#8e44ad']];
+const SER=[['t','Temperatura','°C','#e67e22'],['h','Humedad','%','#2f80ed'],['p','Presión','hPa','#8e44ad'],['g','Gases','kΩ','#16a085']];
 function spark(k,name,u,col){
  const H=hist,W=300,T=6,B=52,pts=[];
- H[k].forEach((v,i)=>pts.push(v==null||H.age[i]>86400?null:[W*(1-H.age[i]/86400),v]));
+ // A jump of more than 3 samples (robot off) breaks the line instead of joining it.
+ (H[k]||[]).forEach((v,i)=>{if(i>0&&H.age[i-1]-H.age[i]>3*(H.interval||240))pts.push(null);pts.push(v==null||H.age[i]>86400?null:[W*(1-H.age[i]/86400),v]);});
  const vs=pts.filter(Boolean).map(q=>q[1]);
  if(!vs.length)return '';
  const lo=Math.min(...vs),hi=Math.max(...vs),cur=vs[vs.length-1];

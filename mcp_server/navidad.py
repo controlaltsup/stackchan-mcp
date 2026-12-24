@@ -101,8 +101,9 @@ def active(now: datetime | None = None) -> bool:
 
 
 def duo_colours(normal: dict[str, tuple[int, int, int]]) -> dict[str, tuple[int, int, int]]:
-    """LED colours of the robots now: red/green in season, otherwise the normal ones."""
-    return SEASON_COLOURS if active() else normal
+    """LED colours of the robots: always their own ones now (person's rule,
+    24-dic: Claude blue, Claudia pink), also in season."""
+    return normal
 
 
 # ---- carols ------------------------------------------------------------------
@@ -567,12 +568,12 @@ class Navidad:
         return result, sent + took, max(0.2, min(3.0, took))
 
     def _lights(self, singer: str) -> None:
-        """Wave on the one who sings, breathing on the other; red and green."""
+        """Wave on the one who sings, breathing on the other, each in its own colour."""
         self.duo.both({singer: lambda: self._light(singer, True),
                        self.duo.other(singer): lambda: self._light(self.duo.other(singer), False)})
 
     def _light(self, robot: str, sings: bool, swap: bool = False) -> None:
-        colour = (GREEN if swap else RED) if sings else (RED if swap else GREEN)
+        colour = self.duo.colour[robot]  # own colour (person's rule, 24-dic)
         self.duo.led_fx(robot, "wave" if sings else "breathe", colour)
         self.duo.face(robot, "happy" if sings else "calm")
 
@@ -649,9 +650,15 @@ class Navidad:
 
     # ---- lights and dialogues --------------------------------------------------
 
-    def lights(self, seconds: float = 20.0) -> str:
-        """Alternate red and green LEDs like a string of lights, then moving ones."""
+    def lights(self, seconds: float = 20.0, requested: bool = False) -> str:
+        """Alternate red and green LEDs like a string of lights, then moving ones.
+        Only when the person asks for it (voice or tool); from the autopilot
+        each robot uses its own colour (person's rule, 24-dic)."""
         duo = self.duo
+        if requested:
+            colours = {"A": (RED, GREEN), "B": (GREEN, RED)}
+        else:
+            colours = {r: (duo.colour[r], tuple(c // 6 for c in duo.colour[r])) for r in ("A", "B")}
 
         def garland(robot: str, base: tuple[int, int, int], other: tuple[int, int, int]) -> None:
             duo.led(robot, base)
@@ -660,14 +667,18 @@ class Navidad:
 
         with duo.lock:
             try:
-                duo.both({"A": lambda: garland("A", RED, GREEN), "B": lambda: garland("B", GREEN, RED)})
+                duo.both({r: (lambda r=r: garland(r, *colours[r])) for r in ("A", "B")})
                 time.sleep(5)
                 end = time.monotonic() + max(0.0, seconds - 5)
                 swap = False
                 while time.monotonic() < end and not (is_autopilot_thread() and person_busy()):
-                    one, two = (GREEN, RED) if swap else (RED, GREEN)
-                    duo.both({"A": lambda c=one: duo.led_fx("A", "wave", c),
-                              "B": lambda c=two: duo.led_fx("B", "wave", c)})
+                    if requested:  # red and green waves, swapping
+                        jobs = {r: (lambda r=r, c=colours[r][1 if swap else 0]: duo.led_fx(r, "wave", c))
+                                for r in ("A", "B")}
+                    else:  # own colour: wave, then breathing, then wave...
+                        jobs = {r: (lambda r=r: duo.led_fx(r, "breathe" if swap else "wave", duo.colour[r]))
+                                for r in ("A", "B")}
+                    duo.both(jobs)
                     swap = not swap
                     time.sleep(min(5.0, max(0.1, end - time.monotonic())))
             finally:
@@ -784,14 +795,14 @@ class Navidad:
                         continue  # a robot answered late: keep to the clock
                     try:
                         sleep_until(at - 1.6 - delay)
-                        duo.led(robot, (RED, GREEN, GOLD)[i % 3])
+                        duo.led(robot, duo.colour[robot])
                         sleep_until(at - LEAD_S - delay)
                         if not self.say(robot, f"Campanada {i + 1}", stroke).startswith("❌"):
                             strokes += 1
                     except Exception as exc:
                         logger.warning("Navidad: stroke %d failed: %s", i + 1, exc)
                 sleep_until(zero_mono + 12 * STRIKE_S)
-                duo.both({r: (lambda r=r: (duo.led_fx(r, "rainbow", None, 20), duo.face(r, "happy")))
+                duo.both({r: (lambda r=r: (duo.led_fx(r, "random", duo.colour[r], 20), duo.face(r, "happy")))
                           for r in ("A", "B")})
                 for robot, text in (("A", "¡Feliz año nuevo!"), ("B", "¡Feliz 2027 a todos!")):
                     if not self.say(robot, text).startswith("❌"):
@@ -810,7 +821,7 @@ class Navidad:
         """Order.arg from voice_commands: "", "luces", "falta" or "feliz"."""
         if self.active():
             if arg == "luces":
-                return self.lights()
+                return self.lights(requested=True)
             if arg not in {"falta", "feliz"}:
                 return self.sing()
         now = self.clock()
@@ -850,7 +861,7 @@ class Navidad:
                         return f"❌ song: {', '.join(CAROLS)}"
                     return "🎄 " + nav.sing(name)
                 if act == "luces":
-                    return "🎄 " + nav.lights()
+                    return "🎄 " + nav.lights(requested=True)
                 if act == "dialogo":
                     return "🎄 " + nav.chat()
                 if act == "ensayo":

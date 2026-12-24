@@ -14,6 +14,7 @@
 #include "dance_service.h"
 #include "face_service.h"
 #include "idle_face.h"
+#include "led_service.h"
 #include "mic_service.h"
 #include "music_player.h"
 #include "playback_service.h"
@@ -121,6 +122,7 @@ static void abandon(const char* error) {
     s_error = error;
     setState(OtaState::IDLE);
     dismissOverlay();
+    setLedHeartbeat(false);
 }
 
 // ── Trial of a freshly installed firmware ──────────────────────────────────
@@ -238,6 +240,9 @@ int otaBegin(const String& request, String& body) {
     if (isSleepMode()) exitSleepMode("update");
     noteActivity(0);
     showRetroOverlay("Actualizando", "No me apagues", 180000);
+    // The robots run the same firmware: the PC says whose colour it is.
+    const JsonVariantConst led = doc["led"];
+    setLedHeartbeat(true, led[0] | 0, led[1] | 0, led[2] | 255);
     Serial.printf("[OTA] Ready for %u bytes in %s\n", (unsigned)size, next->label);
     body = "{\"success\":true}";
     return 200;
@@ -264,6 +269,7 @@ void otaRaw(OtaRawStatus status, long offset, uint8_t* data, size_t size) {
             }
             s_received += size;
             s_stateMs = millis();
+            updateLedEffect();  // loop() waits while a piece arrives
             return;
         case OTA_RAW_END:
             return;  // otaPieceDone() follows
@@ -307,6 +313,7 @@ bool isOtaActive() { return s_state != OtaState::IDLE; }
 void serviceOta() {
     const uint32_t elapsed = millis() - s_stateMs;
     if (s_state == OtaState::RESTARTING && elapsed >= OTA_RESTART_MS) {
+        setLedHeartbeat(false);  // the LEDs keep their last colour across a restart
         ESP.restart();
     }
     if (s_state == OtaState::RECEIVING && elapsed >= OTA_SILENCE_MS) abandon("the firmware stopped arriving");

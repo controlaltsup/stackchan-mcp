@@ -6,6 +6,7 @@
 //
 //   GET  /ota/status  versions, slot, and a fresh nonce
 //   POST /ota/begin   {"size":n,"sha256":"hex","nonce":"hex","auth":"hex"}
+//                     and optionally "led":[r,g,b], the colour of the heartbeat
 //                     auth = HMAC-SHA256(key, "stackchan-ota:<nonce>:<size>:<sha256>")
 //   POST /ota/data    a raw piece of firmware.bin that starts at the byte in the
 //                     X-Stackchan-Ota-Offset header. If the Wi-Fi drops half way,

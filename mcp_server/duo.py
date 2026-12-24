@@ -12,8 +12,7 @@ Optional settings in .env:
   STACKCHAN_DUO_LOOK_X_B="-40"           yaw that makes B look at A
   STACKCHAN_DUO_LOOK_Y="25"              tilt used while they look at each other
   STACKCHAN_IR_FACE_OFFSET="180"         degrees between the IR window (back of the head) and the face
-  STACKCHAN_DUO_LED_A="cyan"             "speaking" LED colour for A
-  STACKCHAN_DUO_LED_B="pink"             "speaking" LED colour for B
+  (LED colours are fixed since 24-dic: Claude blue, Claudia pink; STACKCHAN_DUO_LED_A/B are ignored)
   STACKCHAN_DUO_AUTO="1"                 autopilot on at start (0 = off)
   STACKCHAN_DUO_AUTO_MIN_SEC="60"        autopilot waits a random time between
   STACKCHAN_DUO_AUTO_MAX_SEC="180"       these two values of no activity
@@ -120,6 +119,16 @@ def wants_top_headlines(text: str) -> bool:
     return bool(re.search(r"\b(?:titulares|noticias|principales|cinco|5)\b", text))
 
 
+MORE_HEADLINES_S = 30 * 60  # "dame cinco titulares más" goes on from the last batch
+
+
+def wants_more_headlines(text: str) -> bool:
+    """"dame cinco titulares más", "más noticias", "otros cinco titulares"."""
+    text = normalize(text or "")
+    news = re.search(r"\b(?:titular\w*|noticia\w*)\b", text)
+    return bool(news and re.search(r"\b(?:mas|otros|otras|siguientes)\b", text))
+
+
 # Hint for Whisper while it waits for "sí, sí" / "no, no" (23-dic).
 TITULAR_ANSWER_HINT = "Sí, sí. No, no."
 
@@ -150,6 +159,10 @@ def parse_titular_answer(transcript: str) -> str | None:
     if re.search(r"\b(?:si|vale|venga|claro|dale|dame|cuentame|cuentamelo|dime|titular\w*|noticia\w*|por favor)\b", text):
         return "yes"
     return None
+
+# Each robot's own LED colour (person's rule, 24-dic): Claude blue, Claudia pink.
+OWN_COLOURS = {"A": (0, 0, 255), "B": (255, 60, 150)}
+OWN_RESEND_S = 600.0  # send it again now and then (robot restarted, new firmware)
 
 NAMED_COLOURS = {
     "off": (0, 0, 0), "red": (255, 0, 0), "green": (0, 255, 0),
@@ -302,10 +315,11 @@ class Duo:
             "B": _env_float("STACKCHAN_DUO_LOOK_X_B", -40.0),
         }
         self.look_y = clamp(_env_float("STACKCHAN_DUO_LOOK_Y", 25.0), Y_MIN, Y_MAX)
-        self.normal_colour = {
-            "A": parse_colour(os.environ.get("STACKCHAN_DUO_LED_A", "cyan")),
-            "B": parse_colour(os.environ.get("STACKCHAN_DUO_LED_B", "pink")),
-        }
+        # Person's rule (24-dic): Claude's LEDs are blue and Claudia's pink,
+        # except in dances and choreographies, the green "your turn" and a
+        # colour asked for by hand or by voice. Fixed on purpose (no .env).
+        self.normal_colour = dict(OWN_COLOURS)
+        self._own_sent: dict[str, float] = {}  # robot -> when the own colour was sent
         self.pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="duo")
         # TTS of upcoming dialogue lines, apart from self.pool so several lines
         # generating at once never hold up LEDs/faces/heads.
@@ -452,8 +466,27 @@ class Duo:
                 time.sleep(delay)
         return result
 
+    def send_own_colour(self, robot: str) -> None:
+        """Tell the firmware its own colour (it uses it for touch/card glows,
+        alarms, boot and effects without a colour). Called before a colour
+        is set, because older firmware takes the message as "LEDs off"."""
+        robot = self.name(robot)
+        now = time.monotonic()
+        if now - self._own_sent.get(robot, -math.inf) < OWN_RESEND_S:
+            return
+        self._own_sent[robot] = now
+        try:
+            res = self.client(robot).set_led_own(*OWN_COLOURS[robot])
+            if res.get("success") and "own" not in res:
+                # Older firmware (it took it as "LEDs off"): ask again in an hour.
+                self._own_sent[robot] = now + 3000.0
+        except Exception as exc:  # decoration only: never stop a scene for it
+            self._own_sent[robot] = now - OWN_RESEND_S + 30.0  # try again in 30 s
+            logger.debug("own colour for %s not sent: %s", robot, exc)
+
     def led(self, robot: str, rgb: tuple[int, int, int], index: int = -1) -> dict:
         self.mark(f"luces {robot}")
+        self.send_own_colour(robot)
         return self.client(robot).set_led(*rgb, index)
 
     def led_fx(self, robot: str, effect: str, rgb: tuple[int, int, int] | None = None,
@@ -461,6 +494,7 @@ class Duo:
         """Firmware LED animation. A robot on older firmware (no "effect" in
         the answer, LEDs set to black) gets a plain colour instead."""
         self.mark(f"luces {robot}")
+        self.send_own_colour(robot)
         client = self.client(robot)
         res = client.set_led_effect(effect, rgb, period_ms, int(max(0.0, seconds) * 1000))
         if res.get("success") and "effect" not in res:
@@ -904,9 +938,9 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
             return key
         if key not in MOODS:
             raise ValueError(f"ánimo desconocido '{mood}'. Opciones: {', '.join(MOODS)} o una cara: {', '.join(VALID_FACES)}")
-        face, gesture, colour = MOODS[key]
+        face, gesture, _colour = MOODS[key]
         duo.face(robot, face)
-        duo.led(robot, parse_colour(colour))
+        duo.led(robot, duo.colour[robot])  # own colour whatever the mood (person's rule)
         if gesture:
             duo.gesture(robot, gesture, limited=True)
         return key
@@ -1134,17 +1168,20 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
         """Efectos de luz animados en los 12 LEDs: respirar (sube y baja la luz), ola (se
         encienden los siguientes mientras se apagan los anteriores), arcoiris (arcoíris que gira),
         aleatorio (va cambiando entre los tres y de color) o parar. robot: both, A (Claude) o
-        B (Claudia). colour opcional (nombre o hex) para respirar/ola; vacío = el color que
-        tienen puesto, o colores cambiantes si están apagados. seconds 0 = hasta otro color
+        B (Claudia). colour opcional (nombre o hex) para respirar/ola; "propio" = el de cada
+        robot (Claude azul, Claudia rosa; aleatorio entonces cambia de efecto, no de color);
+        vacío = el color que tienen puesto, o el propio si están apagados. seconds 0 = hasta otro color
         (se apagan solos si nadie interactúa); si no, vuelve al color de antes. speed_ms =
         duración de un ciclo (vacío = velocidad normal)."""
         def run() -> str:
             fx = LED_EFFECTS.get((effect or "").strip().lower())
             if not fx:
                 return "❌ effect: respirar, ola, arcoiris, aleatorio o parar"
-            rgb = parse_colour(colour) if colour else None
+            own = (colour or "").strip().lower() in ("propio", "own", "suyo")
+            rgb = parse_colour(colour) if colour and not own else None
             secs = clamp(seconds, 0, 600)
-            res = duo.both({r: (lambda r=r: duo.led_fx(r, fx, rgb, secs, int(clamp(speed_ms, 0, 20000))))
+            res = duo.both({r: (lambda r=r: duo.led_fx(r, fx, duo.colour[r] if own else rgb, secs,
+                                                       int(clamp(speed_ms, 0, 20000))))
                             for r in duo.targets(robot)})
             return f"✨ Luces {LED_EFFECT_LABELS[fx]}: " + ", ".join(
                 f"{r}={'ok' if v.get('success') else v}" for r, v in res.items())
@@ -1500,10 +1537,10 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
                 if announce.strip():
                     if not say(p, announce).startswith("❌"):
                         duo.wait_playback_end(p, len(announce))
-                duo.led(p, (255, 255, 255))
+                duo.led(p, duo.colour[p])
                 jpeg, size = duo.client(p).snapshot()
                 duo.led(p, duo.colour[p])
-                duo.led(o, parse_colour("yellow"))
+                duo.led(o, duo.colour[o])
             if jpeg is None:
                 return "❌ La cámara no devolvió imagen"
             path = AUDIO_DIR / f"duo_cam_{p}_{int(time.time() * 1000)}.jpg"
@@ -1562,8 +1599,7 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
                     duo.both({r: (lambda r=r: duo.led(r, (0, 0, 0))) for r in ("A", "B")})
                     for i in range(n):
                         for r in (first, second):
-                            col = parse_colour(RAINBOW[(i * 2 + (r == second)) % len(RAINBOW)])
-                            duo.led_fx(r, "wave", col, 2.6, 800)
+                            duo.led_fx(r, "wave", duo.colour[r], 2.6, 800)
                             time.sleep(2.4)
                     duo.both({r: (lambda r=r: duo.led(r, duo.colour[r])) for r in ("A", "B")})
                 elif effect == "respirar":
@@ -1575,30 +1611,30 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
                     duo.both({r: (lambda r=r: duo.led(r, duo.colour[r])) for r in ("A", "B")})
                 elif effect == "fiesta":
                     secs = 6.0 * n
-                    duo.both({r: (lambda r=r: (duo.face(r, "happy"), duo.led_fx(r, "random", None, secs)))
+                    duo.both({r: (lambda r=r: (duo.face(r, "happy"), duo.led_fx(r, "random", duo.colour[r], secs)))
                               for r in ("A", "B")})
                     time.sleep(secs)
                     duo.both({r: (lambda r=r: (duo.face(r, "calm"), duo.led(r, duo.colour[r]))) for r in ("A", "B")})
                 elif effect == "contagio":
-                    emotions = [("happy", "yellow"), ("smug", "purple"), ("shy", "pink"), ("sleepy", "warm")]
+                    emotions = [("happy", 1.0), ("smug", 0.6), ("shy", 0.8), ("sleepy", 0.25)]
                     for i in range(n):
-                        face, colour = emotions[i % len(emotions)]
+                        face, level = emotions[i % len(emotions)]
                         for r in (first, second):
                             duo.face(r, face)
-                            duo.led(r, parse_colour(colour))
+                            duo.led(r, dim(duo.colour[r], level))
                             duo.play_fx(r, FX["subida"] if face != "sleepy" else FX["bajada"])
                             time.sleep(1.2)
                     duo.both({r: (lambda r=r: duo.face(r, "calm")) for r in ("A", "B")})
                 elif effect == "susto":
                     for _ in range(n):
                         duo.face(first, "shy")
-                        duo.led(first, parse_colour("white"))
+                        duo.led_fx(first, "breathe", duo.colour[first], 2.0, 400)  # quick pulses
                         duo.play_fx(first, FX["susto"])
                         duo.gesture(first, "shake")
                         time.sleep(0.6)
                         duo.move(second, duo.look_x[second], duo.look_y, 90)
                         duo.face(second, "thinking")
-                        duo.led(second, parse_colour("yellow"))
+                        duo.led(second, duo.colour[second])
                         time.sleep(1.2)
                         duo.both({r: (lambda r=r: (duo.face(r, "happy"), duo.led(r, duo.colour[r]))) for r in ("A", "B")})
                         time.sleep(0.8)
@@ -1951,7 +1987,7 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
             offset = _env_float("STACKCHAN_IR_FACE_OFFSET", 180.0)
             log: list[str] = []
             with duo.lock:
-                duo.both({r: (lambda r=r: (duo.face(r, "thinking"), duo.led(r, parse_colour("blue"))))
+                duo.both({r: (lambda r=r: (duo.face(r, "thinking"), duo.led(r, duo.colour[r])))
                           for r in ("A", "B")})
                 if announce:
                     duo.both({r: (lambda r=r: duo.play_fx(r, FX["subida"])) for r in ("A", "B")})
@@ -1968,7 +2004,7 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
                         yaw_a = float(candidate)
                         break
                 if yaw_b is None or yaw_a is None:
-                    duo.both({r: (lambda r=r: (duo.face(r, "sad" if "sad" in VALID_FACES else "pouty"), duo.led(r, parse_colour("red"))))
+                    duo.both({r: (lambda r=r: (duo.face(r, "sad" if "sad" in VALID_FACES else "pouty"), duo.led(r, dim(duo.colour[r], 0.3))))
                               for r in ("A", "B")})
                     return ("😢 No se han encontrado: B no recibió ninguna señal de A en ningún giro. "
                             "Ponlos uno al lado del otro mirando hacia ti, a menos de 1-2 m y sin nada entre ellos, "
@@ -3112,6 +3148,8 @@ class Autopilot:
                     continue
             except Exception:
                 continue  # a robot is off or unreachable: try again later
+            for r in ("A", "B"):  # touch/card glows and alarms in their own colour
+                self.duo.send_own_colour(r)
             if not self.duo.lock.acquire(blocking=False):
                 continue
             self.duo.lock.release()
@@ -3252,23 +3290,24 @@ class Autopilot:
             tools["gesture"](gesture=gesture, delay_ms=random.choice([0, 600]), limited=True)
             return f"gesto {gesture}"
         if kind == "luces":
-            fx = random.choice(["respirar", "ola", "arcoiris", "aleatorio"])
+            # Each robot in its own colour (person's rule): no rainbow here.
+            effects = ["respirar", "ola", "aleatorio"]
+            fx = random.choice(effects)
             same = random.random() < 0.5
             secs = random.choice([15, 20, 25])
             if same:
-                tools["lights"](effect=fx, robot="both", seconds=secs)
+                tools["lights"](effect=fx, robot="both", colour="propio", seconds=secs)
             else:
-                tools["lights"](effect=fx, robot="A", seconds=secs)
-                tools["lights"](effect=random.choice(["respirar", "ola", "arcoiris", "aleatorio"]),
-                                robot="B", seconds=secs)
+                tools["lights"](effect=fx, robot="A", colour="propio", seconds=secs)
+                tools["lights"](effect=random.choice(effects), robot="B", colour="propio", seconds=secs)
             return f"luces {fx}" + ("" if same else " (distintas)")
         faces = ["happy", "smug", "shy", "thinking", "calm"]
-        colours = ["cyan", "pink", "yellow", "purple", "green", "orange"]
-        def led_pick() -> str:
-            col = random.choice(colours)
+
+        def led_pick(robot: str) -> str:
+            col = "#%02x%02x%02x" % self.duo.colour[robot]  # own colour (person's rule)
             return f"{random.choice(['respirar', 'ola'])} {col}" if random.random() < 0.35 else col
         tools["pose"](face_a=random.choice(faces), face_b=random.choice(faces),
-                      led_a=led_pick(), led_b=led_pick())
+                      led_a=led_pick("A"), led_b=led_pick("B"))
         return "caras y luces"
 
     # ---- mood and memories (23-dic) ------------------------------------------
@@ -3605,24 +3644,36 @@ class Autopilot:
         lines = [{"robot": ({"A": "B", "B": "A"}[r] if swap else r), "text": t, "mood": m} for r, t, m in script]
         self.tools["dialogue"](lines=lines)
 
-    def tell_top_headlines(self, speaker: str) -> str:
+    def tell_top_headlines(self, speaker: str, more: bool = False) -> str:
         """The main stories of the front page, 5 at a time, one line each
         (24-dic). After each batch, if the page has more, it asks "¿Quieres
-        cinco más?" (person asked 24-dic); never the same story twice."""
-        url = os.environ.get("STACKCHAN_NEWS_RSS", "").strip() or DEFAULT_NEWS_RSS
-        try:
-            titles = fetch_all_headlines(url)
-        except Exception as exc:
-            logger.warning("Voice order titulares: %s", exc)
-            titles = []
+        cinco más?" (person asked 24-dic); never the same story twice.
+        more=True ("dame cinco titulares más" as an order): go on where the
+        last batch stopped, if it was less than MORE_HEADLINES_S ago."""
+        state = getattr(self, "headline_state", None)
+        if more and state and time.monotonic() - state["at"] < MORE_HEADLINES_S \
+                and state["told"] < len(state["titles"]):
+            titles, told = state["titles"], state["told"]
+        else:
+            url = os.environ.get("STACKCHAN_NEWS_RSS", "").strip() or DEFAULT_NEWS_RSS
+            try:
+                titles = fetch_all_headlines(url)
+            except Exception as exc:
+                logger.warning("Voice order titulares: %s", exc)
+                titles = []
+            told = 0
+            if more and titles and state:  # a new page: skip what was already told
+                seen = set(state["titles"][:state["told"]])
+                titles = [t for t in titles if t not in seen] or titles
         if not titles:
             self._speak(speaker, "Uy, ahora no consigo leer las noticias.", "triste")
             return "titulares (sin noticias)"
-        told = 0
+        start = told
+        name = "Claudia" if speaker == "B" else "Claude"
         for batch in range(TOP_HEADLINES_MAX_BATCHES):
             chunk = titles[told:told + TOP_HEADLINES]
             count = SPANISH_COUNT.get(len(chunk), str(len(chunk)))
-            if batch == 0:
+            if told == 0:
                 self._speak(speaker, f"Estos son los {count} titulares principales de hoy.", "tranquilo")
             elif len(chunk) == 1:
                 self._speak(speaker, "Ahí va la última.", "tranquilo")
@@ -3632,13 +3683,14 @@ class Autopilot:
                 self._speak(speaker, f"{SPANISH_ORDINAL.get(i, str(i))}: {title.rstrip(' .')}.", "tranquilo")
                 remember_told(title)  # "dame un titular" will pick another one
             told += len(chunk)
-            if told >= len(titles) or batch == TOP_HEADLINES_MAX_BATCHES - 1:
+            self.headline_state = {"titles": titles, "told": told, "at": time.monotonic()}
+            if told >= len(titles) or told - start >= TOP_HEADLINES * TOP_HEADLINES_MAX_BATCHES:
                 self._speak(speaker, "Y esos son todos los de la portada.", "tranquilo")
                 break
-            more = min(TOP_HEADLINES, len(titles) - told)
-            word = SPANISH_COUNT.get(more, str(more))
+            left = min(TOP_HEADLINES, len(titles) - told)
+            word = SPANISH_COUNT.get(left, str(left))
+            ask = "¿Quieres uno más?" if left == 1 else f"¿Quieres {word} titulares más?"
             transcript, answer = "", None
-            ask = "¿Quieres uno más?" if more == 1 else f"¿Quieres {word} titulares más?"
             for question in (f"{ask} Dime: sí, sí. O: no, no.",
                              "Perdona, no te he entendido. Dime: sí, sí. O: no, no."):
                 self.ask_quietly(speaker, question)
@@ -3650,10 +3702,16 @@ class Autopilot:
                 self.duo.led(speaker, (0, 0, 0))
             except Exception:
                 pass
-            if answer != "yes":
-                self._speak(speaker, "Vale, pues ya está por hoy.", "tranquilo")
-                break
-        return f"titulares del día ({told})"
+            if answer == "yes":
+                continue
+            if answer is None:  # 24-dic 16:00: no answer reached the robot
+                self._speak(speaker, f"No te he oído. Si quieres más, dime: {name}, dame cinco titulares más.",
+                            "tranquilo")
+            else:
+                self._speak(speaker, f"Vale. Si luego quieres más, dime: {name}, dame cinco titulares más.",
+                            "tranquilo")
+            break
+        return f"titulares del día ({start + 1}-{told})" if start else f"titulares del día ({told})"
 
     def run_order(self, order: Order, mic: str) -> str:
         duo = self.duo
@@ -3760,6 +3818,8 @@ class Autopilot:
         if cmd == "charla":
             self._play_lines(next_dialogue(), speaker)
             return "charla"
+        if cmd == "noticia" and wants_more_headlines(order.text):
+            return self.tell_top_headlines(speaker, more=True)
         if cmd == "noticia" and wants_top_headlines(order.text):
             return self.tell_top_headlines(speaker)
         if cmd == "noticia":

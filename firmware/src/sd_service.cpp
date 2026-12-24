@@ -216,6 +216,29 @@ uint8_t* sdReadFile(const String& path, size_t* outLen, size_t maxLen) {
     return buf;
 }
 
+bool sdAppendFile(const String& path, const uint8_t* data, size_t len) {
+    if (!sdAvailable()) return false;
+    BusLock lock;
+    if (!lock.ok) return false;
+    File f = SD.open(path, FILE_APPEND);
+    if (!f) {
+        checkLostLocked();
+        return false;
+    }
+    const bool ok = f.write(data, len) == len;
+    f.close();
+    s_spaceValid = false;  // free space changed
+    return ok;
+}
+
+bool sdRemoveFile(const String& path) {
+    if (!sdAvailable()) return false;
+    BusLock lock;
+    if (!lock.ok) return false;
+    if (!SD.exists(path)) return true;
+    return SD.remove(path);
+}
+
 bool sdExists(const String& path) {
     if (!sdAvailable()) return false;
     BusLock lock;

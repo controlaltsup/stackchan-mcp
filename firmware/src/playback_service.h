@@ -46,3 +46,6 @@ void clearQueuedPcmPlayback();
 void clearQueuedPcmSession(const String& sessionId, PcmOrigin origin, uint32_t generation = 0);
 void clearStaleOutboundPcm();
 PlaybackStatus getPlaybackStatus();
+// Main-loop only. Last 40 plays (newest last) with volumes and amp registers, as JSON.
+// Returns false if there is no memory for the text.
+bool writeAudioLogJson(String& out);

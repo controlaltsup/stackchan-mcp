@@ -40,6 +40,7 @@ BUILD_LOG = FIRMWARE_DIR / ".pio" / "firmware_update.log"
 KEY_FILE = FIRMWARE_DIR / "src" / "ota_key.inc"
 STATE_FILE = Path(tempfile.gettempdir()) / "stackchan_firmware.json"
 NAMES = {"A": "Claude", "B": "Claudia"}
+COLOURS = {"A": (0, 0, 255), "B": (255, 60, 150)}  # Claude blue, Claudia pink (heartbeat)
 
 BUILD_TIMEOUT_S = 1800.0
 BUSY_WAIT_S = 180.0     # a robot that is talking, dancing or playing the radio
@@ -130,6 +131,7 @@ class RobotLink:
 
     name: str
     base_url: str
+    colour: tuple[int, int, int] = COLOURS["A"]
     sleep: Callable[[float], None] = time.sleep
     clock: Callable[[], float] = time.monotonic
     say: Callable[[str], None] = field(default=lambda _text: None)
@@ -169,7 +171,7 @@ class RobotLink:
                     response = requests.post(
                         f"{self.base_url}/ota/begin", timeout=10,
                         json={"size": len(image.data), "sha256": image.sha256, "nonce": nonce,
-                              "auth": sign(key, nonce, image)},
+                              "auth": sign(key, nonce, image), "led": self.colour},
                     )
                     if response.status_code == 200:
                         return True
@@ -376,7 +378,7 @@ def run(robots: list[str], do_build: bool, progress: Progress) -> bool:
         key = load_key(KEY_FILE)
         for robot in robots:
             with tool_in_use():  # the autopilot leaves the robots alone meanwhile
-                progress.say(RobotLink(NAMES[robot], urls[robot], say=progress.say).install(image, key))
+                progress.say(RobotLink(NAMES[robot], urls[robot], COLOURS[robot], say=progress.say).install(image, key))
         return True
     except UpdateError as exc:
         progress.say(f"Error: {exc}")

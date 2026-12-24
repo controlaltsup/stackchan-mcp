@@ -460,6 +460,16 @@ class StackchanClient:
             timeout=self.config.http_command_timeout,
         ).json()
 
+    def set_led_own(self, r: int, g: int, b: int) -> dict:
+        """This robot's own colour (firmware 24-dic): stored, nothing shown.
+        Older firmware takes it as "LEDs off", so set a colour right after."""
+        return self.request(
+            "post",
+            f"{self.base_url}/led",
+            json_body={"own": {"r": int(r), "g": int(g), "b": int(b)}},
+            timeout=self.config.http_probe_timeout,
+        ).json()
+
     def set_led_effect(self, effect: str, rgb: tuple[int, int, int] | None = None,
                        period_ms: int = 0, duration_ms: int = 0) -> dict:
         """Animated LEDs (firmware 19-dic): breathe, wave, rainbow, random or none.

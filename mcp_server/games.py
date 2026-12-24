@@ -209,7 +209,7 @@ class Games:
     def celebrate(self) -> None:
         with suppress(Exception):
             self._sound(robot="both", sound="ta-da")
-            self._lights(effect="arcoiris", robot="both", seconds=6)
+            self._lights(effect="aleatorio", robot="both", colour="propio", seconds=6)
             time.sleep(5.0)
 
     def _play(self, name: str, game: Callable[..., str], mics_off: tuple[str, ...], *args: Any) -> str:

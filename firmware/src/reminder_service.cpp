@@ -173,10 +173,14 @@ static void ringAlarm(uint32_t now) {
     }
     if (s_lastBeepMs == 0 || now - s_lastBeepMs >= ALARM_BEEP_EVERY_MS) {
         s_lastBeepMs = now;
+        // The robot's own colour (blue Claude, pink Claudia); orange until
+        // the PC has sent it.
+        uint8_t c[3] = {255, 110, 0};
+        getLedOwnColour(c);
         if (quiet) {
-            s_alarmLedId = startLedFlash(40, 16, 0, 600, 600);       // dim orange, no sound
+            s_alarmLedId = startLedFlash(c[0] / 6, c[1] / 6, c[2] / 6, 600, 600);  // dim, no sound
         } else {
-            s_alarmLedId = startLedFlash(255, 110, 0, 1200, 800);    // orange
+            s_alarmLedId = startLedFlash(c[0], c[1], c[2], 1200, 800);
             // Not while the mic records: the beep would cut the recording.
             const char* mic = getMicStateName();
             if (strcmp(mic, "recording") != 0 && strcmp(mic, "sending") != 0) playAlarmBeep();

@@ -70,10 +70,11 @@ def test_season_ends_after_reyes():
     assert not nav.active() and "terminó" in nav.status() and nav.due() is None
 
 
-def test_colours_back_to_normal_after_reyes(monkeypatch):
+def test_colours_always_own_ones(monkeypatch):
+    # Person's rule (24-dic): Claude blue and Claudia pink, also at Christmas.
     normal = {"A": (1, 2, 3), "B": (4, 5, 6)}
     monkeypatch.setattr(nav_mod, "in_season", lambda now=None: True)
-    assert nav_mod.duo_colours(normal) == {"A": nav_mod.RED, "B": nav_mod.GREEN}
+    assert nav_mod.duo_colours(normal) == normal
     nav_mod.save_state(enabled=False)
     assert nav_mod.duo_colours(normal) == normal
     nav_mod.save_state(enabled=True)

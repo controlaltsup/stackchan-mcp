@@ -41,6 +41,7 @@ void updateEnvOverlay() {
 
     char body[160] = "";
     float t = NAN, h = NAN, p = NAN;
+    float gasForHistory = NAN;  // ENV Pro gas, for the 24 h chart
     if (isEnvAvailable() && readEnv(t, h, p)) {
         size_t len = 0;
         if (!isnan(t) && !isnan(h)) len = snprintf(body, sizeof(body), "%.1f\xC2\xB0" "C  %.0f%%", t, h);
@@ -51,6 +52,8 @@ void updateEnvOverlay() {
         // ENV Pro gas resistance (last value, refreshed once a minute).
         float gas = NAN;
         uint32_t gasAge = 0;
+        // Only a fresh value (under 3 min) goes into the 24 h history.
+        if (envGasResistance(gas, gasAge) && !isnan(gas) && gasAge < 180000) gasForHistory = gas;
         if (envGasResistance(gas, gasAge) && !isnan(gas) && len < sizeof(body)) {
             len += snprintf(body + len, sizeof(body) - len, "%sGas %.1f k\xCE\xA9", len ? "\n" : "", gas / 1000.0f);
         }
@@ -63,7 +66,7 @@ void updateEnvOverlay() {
         snprintf(body + len, sizeof(body) - len, "%s%.1f\xC2\xB0" "C %.0f%%", len ? "\nAM2302 " : "", at, ah);
     }
     // 24 h chart on /status: the ENV unit first, the AM2302 if it is the only one.
-    if (!isnan(t)) envHistoryOffer(t, h, p);
+    if (!isnan(t)) envHistoryOffer(t, h, p, gasForHistory);
     else if (!isEnvAvailable() && !isnan(at)) envHistoryOffer(at, ah, NAN);
     if (!body[0]) return;  // no sensor or the read failed
 #if STACKCHAN_ENV_OVERLAY_SCREEN

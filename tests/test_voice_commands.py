@@ -328,7 +328,7 @@ def test_top_headlines_order_24dic(tmp_path, monkeypatch):
     assert asked[0] == "¿Quieres cinco titulares más? Dime: sí, sí. O: no, no."
     assert texts[6] == "Ahí van cinco más." and texts[7] == "Uno: Noticia 6."
     assert asked[1] == "¿Quieres dos titulares más? Dime: sí, sí. O: no, no."
-    assert texts[-1] == "Vale, pues ya está por hoy."
+    assert texts[-1] == "Vale. Si luego quieres más, dime: Claude, dame cinco titulares más."
     said.clear()
     auto.run_order(parse_order("Claude, dame un titular"), "A")
     assert said == [("A", "Ahí va: Una sola.")]
@@ -346,3 +346,22 @@ def test_top_headlines_end_of_page(tmp_path, monkeypatch):
     assert auto.run_order(parse_order("Claude, las noticias de hoy"), "A") == "titulares del día (6)"
     assert said[-3:] == ["Ahí va la última.", "Uno: N6.", "Y esos son todos los de la portada."]
 
+
+def test_more_headlines_as_answer_and_as_order_24dic(tmp_path, monkeypatch):
+    auto, calls = make_autopilot(tmp_path, monkeypatch)
+    said = []
+    monkeypatch.setattr(auto, "_speak", lambda robot, text, mood="": said.append(text))
+    monkeypatch.setattr(duo_mod, "fetch_all_headlines", lambda url: [f"N{i}" for i in range(1, 13)])
+    monkeypatch.setattr(duo_mod, "remember_told", lambda title: None)
+    monkeypatch.setattr(auto, "ask_quietly", lambda robot, text: None)
+    answers = ["Dame cinco titulares más.", ""]  # yes, then nothing heard
+    monkeypatch.setattr(auto, "wait_answer", lambda robot: answers.pop(0))
+    assert auto.run_order(parse_order("Claude, cuéntame los titulares del día"), "A") == "titulares del día (10)"
+    assert said[-1] == "No te he oído. Si quieres más, dime: Claude, dame cinco titulares más."
+    said.clear()
+    answers[:] = ["no, no"]
+    o = parse_order("Claude, dame cinco titulares más")
+    assert o.command == "noticia"
+    assert auto.run_order(o, "A") == "titulares del día (11-12)"
+    assert said[:2] == ["Ahí van dos más.", "Uno: N11."]
+    assert said[-1] == "Y esos son todos los de la portada."

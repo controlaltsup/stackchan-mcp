@@ -273,6 +273,112 @@ static void rearmSpeakerAmpIfStarted(const char* tag) {
                   (unsigned)before, (unsigned)after, (unsigned)lvlBefore);
 }
 
+// Audio diary (GET /audio/log): the last plays with the volumes and the amp
+// registers at their start and end, to catch the rare line that plays crackling
+// and at full level when no serial log is attached. Main loop only: it reads the
+// amp over I2C, and the HTTP handlers that print it run there too.
+// A register shown as 0xFFFF could not be read (or the board has no AW88298).
+static constexpr size_t kAudioLogSize = 40;
+static constexpr uint8_t kAudioLogStartRegs[] = {0x01, 0x04, 0x05, 0x06, 0x0C, 0x61};
+static constexpr uint8_t kAudioLogEndRegs[] = {0x01, 0x04, 0x06, 0x0C, 0x61};
+struct AudioLogEntry {
+    uint32_t startMs;
+    uint32_t endMs;
+    uint32_t bytes;
+    uint32_t offset;
+    uint32_t sampleRate;
+    uint16_t startRegs[sizeof(kAudioLogStartRegs)];
+    uint16_t endRegs[sizeof(kAudioLogEndRegs)];
+    char tag[8];
+    uint8_t channels;
+    uint8_t bits;
+    uint8_t align;  // data pointer & 3
+    bool speakerBegun;  // Speaker.begin() ran for this play
+    uint8_t startVolume;
+    uint8_t startChannelVolume;
+    uint8_t endVolume;
+    bool ended;
+};
+static AudioLogEntry s_audioLog[kAudioLogSize];
+static size_t s_audioLogNext = 0;
+static size_t s_audioLogCount = 0;
+static AudioLogEntry* s_audioLogOpen = nullptr;
+
+static void audioLogReadRegs(const uint8_t* regs, uint16_t* values, size_t count) {
+    const bool hasAmp = M5.Speaker.config().pin_bck == GPIO_NUM_34;  // as in the re-arm above
+    for (size_t i = 0; i < count; ++i) values[i] = hasAmp ? aw88298ReadReg(regs[i]) : 0xFFFF;
+}
+
+static void audioLogStart(const char* tag, uint16_t channels, uint16_t bits, bool speakerBegun) {
+    AudioLogEntry& e = s_audioLog[s_audioLogNext];
+    s_audioLogNext = (s_audioLogNext + 1) % kAudioLogSize;
+    if (s_audioLogCount < kAudioLogSize) ++s_audioLogCount;
+    e = {};
+    e.startMs = millis();
+    strlcpy(e.tag, tag, sizeof(e.tag));
+    e.bytes = s_playbackState.pcmSize;
+    e.offset = s_playbackState.pcmOffset;
+    e.sampleRate = s_playbackState.sampleRate;
+    e.channels = (uint8_t)channels;
+    e.bits = (uint8_t)bits;
+    e.align = (uint8_t)((uintptr_t)(s_currentAudioData + s_playbackState.pcmOffset) & 3);
+    e.speakerBegun = speakerBegun;
+    e.startVolume = M5.Speaker.getVolume();
+    e.startChannelVolume = M5.Speaker.getChannelVolume(SPEAKER_PLAYBACK_CHANNEL);
+    audioLogReadRegs(kAudioLogStartRegs, e.startRegs, sizeof(kAudioLogStartRegs));
+    s_audioLogOpen = &e;
+}
+
+// Call before Speaker.end(). Only the first call for each play counts: the end
+// is retried while the audio gate is busy.
+static void audioLogEnd() {
+    if (!s_audioLogOpen) return;
+    AudioLogEntry& e = *s_audioLogOpen;
+    s_audioLogOpen = nullptr;
+    e.endMs = millis();
+    e.endVolume = M5.Speaker.getVolume();
+    audioLogReadRegs(kAudioLogEndRegs, e.endRegs, sizeof(kAudioLogEndRegs));
+    e.ended = true;
+}
+
+bool writeAudioLogJson(String& out) {
+    static constexpr size_t kMaxEntryJson = 512;
+    out = "";
+    // One block (PSRAM once over 4 KB); the appends below never grow it.
+    if (!out.reserve(64 + s_audioLogCount * kMaxEntryJson)) return false;
+    char buf[kMaxEntryJson];
+    snprintf(buf, sizeof(buf), "{\"uptime_ms\":%lu,\"count\":%u,\"plays\":[",
+             (unsigned long)millis(), (unsigned)s_audioLogCount);
+    out += buf;
+    for (size_t i = 0; i < s_audioLogCount; ++i) {  // oldest first
+        const AudioLogEntry& e =
+            s_audioLog[(s_audioLogNext + kAudioLogSize - s_audioLogCount + i) % kAudioLogSize];
+        const uint16_t* r = e.startRegs;
+        snprintf(buf, sizeof(buf),
+                 "%s{\"start_ms\":%lu,\"type\":\"%s\",\"bytes\":%lu,\"offset\":%lu,\"rate\":%lu,"
+                 "\"channels\":%u,\"bits\":%u,\"align\":%u,\"begun\":%s,\"vol\":%u,\"ch_vol\":%u,"
+                 "\"r01\":\"0x%04X\",\"r04\":\"0x%04X\",\"r05\":\"0x%04X\","
+                 "\"r06\":\"0x%04X\",\"r0C\":\"0x%04X\",\"r61\":\"0x%04X\",\"end\":",
+                 i ? "," : "", (unsigned long)e.startMs, e.tag, (unsigned long)e.bytes,
+                 (unsigned long)e.offset, (unsigned long)e.sampleRate, e.channels, e.bits, e.align,
+                 e.speakerBegun ? "true" : "false", e.startVolume, e.startChannelVolume,
+                 r[0], r[1], r[2], r[3], r[4], r[5]);
+        out += buf;
+        if (!e.ended) {  // still playing
+            out += "null}";
+            continue;
+        }
+        r = e.endRegs;
+        snprintf(buf, sizeof(buf),
+                 "{\"ms\":%lu,\"vol\":%u,\"r01\":\"0x%04X\",\"r04\":\"0x%04X\","
+                 "\"r06\":\"0x%04X\",\"r0C\":\"0x%04X\",\"r61\":\"0x%04X\"}}",
+                 (unsigned long)e.endMs, e.endVolume, r[0], r[1], r[2], r[3], r[4]);
+        out += buf;
+    }
+    out += "]}";
+    return true;
+}
+
 static bool prepareSpeakerPlayback() {
     // Voice from Claude (and other PCM/WAV) always wins over SD music.
     musicYieldSpeaker();
@@ -477,7 +583,9 @@ static bool startDownloadedWavPlayback(uint8_t* wavData, size_t wavSize) {
         audioGateLeave("wav-play");
         return false;
     }
+    const bool speakerBegun = s_ampNeedsRearm;
     rearmSpeakerAmpIfStarted("wav");
+    audioLogStart("wav", wavInfo.channels, wavInfo.bitsPerSample, speakerBegun);
     setFaceExpression(FACE_PLAYING);
 
     s_playbackState.lipSyncOffset = s_playbackState.pcmOffset;
@@ -615,7 +723,9 @@ PcmPlaybackResult startPcmPlayback(uint8_t* pcmData, size_t pcmSize, const Strin
         audioGateLeave("pcm-play");
         return PCM_PLAYBACK_SPEAKER_FAILED;
     }
+    const bool speakerBegun = s_ampNeedsRearm;
     rearmSpeakerAmpIfStarted("pcm");
+    audioLogStart("pcm", 1, PCM_BYTES_PER_SAMPLE * 8, speakerBegun);
 
     setFaceExpression(FACE_PLAYING);
     s_playbackState.lipSyncOffset = 0;
@@ -852,6 +962,7 @@ bool enqueueAudioTask(const AudioTask& task) {
 }
 
 static bool notifyPlaybackFinished() {
+    audioLogEnd();
     if (!endSpeakerPlayback()) {
         return false;
     }

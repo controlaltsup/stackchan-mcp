@@ -25,6 +25,7 @@
 #include "motion_service.h"
 #include "camera_service.h"
 #include "env_overlay.h"
+#include "env_history.h"
 #include "status_service.h"
 #include <esp_system.h>
 #include "fw_version.h"
@@ -191,6 +192,7 @@ void loop() {
     updateBacklight();     // sleep, night mode and auto-dim (brightness_service)
     updateReminders();     // reminders, pomodoro and their alarm (reminder_service)
     updateEnvOverlay();
+    updateEnvHistory();    // 24 h chart: today's samples kept in a file (env_history)
     updateDhtService();
     updateStatusCache();
 

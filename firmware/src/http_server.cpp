@@ -690,6 +690,18 @@ static void handlePlaybackStatus() {
     server.send(200, "application/json", body);
 }
 
+// GET /audio/log
+// → Diary of the last plays (volumes and speaker amp registers), newest last.
+// HTTP only: a full diary (~13 KB) is over the outbound channel's 8 KB text limit.
+static void handleAudioLog() {
+    String body;
+    if (!writeAudioLogJson(body)) {
+        server.send(503, "application/json", "{\"success\":false,\"error\":\"out of memory\"}");
+        return;
+    }
+    server.send(200, "application/json", body);
+}
+
 static bool validateAudioSessionBody() {
     if (!server.hasArg("plain") || server.arg("plain").length() == 0) {
         return true;
@@ -1107,6 +1119,19 @@ static void handleLed() {
     if (!server.hasArg("plain") ||
         deserializeJson(doc, server.arg("plain")) != DeserializationError::Ok) {
         server.send(400, "application/json", "{\"success\":false,\"error\":\"json parse error\"}");
+        return;
+    }
+    // {"own":{"r":..,"g":..,"b":..}}: this robot's own colour (sent by the PC).
+    // Only stored: what the LEDs show now does not change.
+    if (doc["own"].is<JsonObject>()) {
+        JsonObject o = doc["own"].as<JsonObject>();
+        const int orr = constrain((int)(o["r"] | 0), 0, 255);
+        const int og = constrain((int)(o["g"] | 0), 0, 255);
+        const int ob = constrain((int)(o["b"] | 0), 0, 255);
+        setLedOwnColour((uint8_t)orr, (uint8_t)og, (uint8_t)ob);
+        char hex[8];
+        snprintf(hex, sizeof(hex), "#%02x%02x%02x", orr, og, ob);
+        server.send(200, "application/json", String("{\"success\":true,\"own\":\"") + hex + "\"}");
         return;
     }
     if (doc["effect"].is<const char*>()) {
@@ -1787,6 +1812,8 @@ static void handleEnvHistory() {
     for (size_t i = 0; i < n; i++) putX10(s[i].h_x10, s[i].h_x10 != ENV_HISTORY_NO_VALUE, i > 0);
     put("%s", "],\"p\":[");
     for (size_t i = 0; i < n; i++) putX10(s[i].p_x10, s[i].p_x10 != 0, i > 0);
+    put("%s", "],\"g\":[");  // gas kOhm (ENV Pro), 24-dic
+    for (size_t i = 0; i < n; i++) putX10(s[i].g_x10, s[i].g_x10 != 0, i > 0);
     put("%s", "],\"age\":[");
     for (size_t i = 0; i < n; i++) put("%s%lu", i ? "," : "", (unsigned long)(now - s[i].uptime_s));
     put("%s", "]}");
@@ -2006,6 +2033,7 @@ void initHttpServer() {
     httpServer.on("/servo/status", HTTP_GET,  handleServoStatus);
     httpServer.on("/touch/status", HTTP_GET,  handleTouchStatus);
     httpServer.on("/playback/status", HTTP_GET, handlePlaybackStatus);
+    httpServer.on("/audio/log",    HTTP_GET,  handleAudioLog);
     httpServer.on("/snapshot",     HTTP_GET,  handleSnapshot);
     httpServer.on("/camera/session", HTTP_POST, handleCameraSessionStart);
     httpServer.on("/camera/session", HTTP_DELETE, handleCameraSessionStop);

@@ -33,6 +33,7 @@ class FakeRobot:
         self.cut = 0               # pieces that will be cut half way
         self.gives_up = False      # ... and the robot tires of waiting
         self.size = 0
+        self.led: list[int] = []
         self.error = ""
         self.announced = None
         self.supported = True
@@ -83,6 +84,7 @@ class FakeRobot:
                         return self.reply(409, {"error": "busy"})
                     robot.announced = req["sha256"]
                     robot.size = req["size"]
+                    robot.led = req["led"]
                     robot.error = ""
                     robot.got = b""
                     return self.reply(200, {"success": True})
@@ -209,6 +211,7 @@ def test_second_robot_is_left_alone_if_the_first_fails(robot, tmp_path, monkeypa
         assert fu.run(["A", "B"], False, progress) is True
         progress.finish(True)
     assert "✅" in fu.describe(fu.read_state(state)) and second.app == robot.app != "old"
+    assert robot.led == [0, 0, 255] and second.led == [255, 60, 150]  # blue and pink
     second.server.shutdown()
     second.server.server_close()
 

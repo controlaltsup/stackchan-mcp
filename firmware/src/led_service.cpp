@@ -4,6 +4,7 @@
 #include <M5Unified.h>
 #include "idle_face.h"
 #include "time_service.h"
+#include <Preferences.h>
 
 static constexpr int LED_COUNT = 12;
 
@@ -23,6 +24,47 @@ static uint8_t s_ledPct = STACKCHAN_LED_BRIGHTNESS_PCT;
 #endif
 static bool s_outputOn = true;   // false: LEDs dark (idle or sleep), base kept
 static bool s_sleepLeds = false; // sleep mode: dark until wake
+
+// Own colour of this robot (sent by the PC, saved in NVS "ledown").
+static uint8_t s_own[3] = {};
+static bool s_hasOwn = false;
+static bool s_ownLoaded = false;
+
+static void loadOwnColour() {
+    if (s_ownLoaded) return;
+    s_ownLoaded = true;
+    Preferences prefs;
+    if (!prefs.begin("ledown", true)) return;
+    const uint32_t v = prefs.getUInt("rgb", 0xFFFFFFFFu);
+    prefs.end();
+    if (v == 0xFFFFFFFFu) return;
+    s_own[0] = (uint8_t)(v >> 16);
+    s_own[1] = (uint8_t)(v >> 8);
+    s_own[2] = (uint8_t)v;
+    s_hasOwn = s_own[0] || s_own[1] || s_own[2];
+}
+
+bool getLedOwnColour(uint8_t rgb[3]) {
+    loadOwnColour();
+    if (!s_hasOwn) return false;
+    memcpy(rgb, s_own, 3);
+    return true;
+}
+
+void setLedOwnColour(uint8_t r, uint8_t g, uint8_t b) {
+    loadOwnColour();
+    const bool same = s_hasOwn && s_own[0] == r && s_own[1] == g && s_own[2] == b;
+    s_own[0] = r;
+    s_own[1] = g;
+    s_own[2] = b;
+    s_hasOwn = r || g || b;
+    if (same) return;  // the PC sends it often: write the flash only on a change
+    Preferences prefs;
+    if (prefs.begin("ledown", false)) {
+        prefs.putUInt("rgb", ((uint32_t)r << 16) | ((uint32_t)g << 8) | b);
+        prefs.end();
+    }
+}
 
 static uint8_t dimmed(uint8_t v) {
     return (uint8_t)((uint16_t)v * s_ledPct / 100);
@@ -129,14 +171,19 @@ void endLedFlash(uint32_t id) {
 }
 
 // Touch and card glows are "notifications": not during quiet hours (23-8).
+// Both glow in the robot's own colour once the PC has sent it.
 void startLedPetEffect() {
     if (isQuietHours()) return;
-    startLedFlash(255, 64, 160, 2000, 1500);  // pink, 2 s + 1.5 s fade
+    uint8_t c[3] = {255, 64, 160};  // pink until the PC sends the own colour
+    getLedOwnColour(c);
+    startLedFlash(c[0], c[1], c[2], 2000, 1500);  // 2 s + 1.5 s fade
 }
 
 void startLedEventFlash() {
     if (isQuietHours()) return;
-    startLedFlash(0, 80, 255, 1000, 300);  // blue, 1 s + 0.3 s fade
+    uint8_t c[3] = {0, 80, 255};  // blue until the PC sends the own colour
+    getLedOwnColour(c);
+    startLedFlash(c[0], c[1], c[2], 1000, 300);  // 1 s + 0.3 s fade
 }
 
 static void showBase() {
@@ -206,6 +253,7 @@ static uint32_t s_animCycle = 0;         // cycle number the colour belongs to
 static LedAnim s_rndSub = ANIM_BREATHE;
 static uint32_t s_rndSubStartMs = 0;
 static uint32_t s_rndSubLenMs = 0;
+static bool s_rndFixed = false;  // "random" with a colour: effects change, colour stays
 
 static uint32_t animDefaultPeriod(LedAnim a) {
     switch (a) {
@@ -245,12 +293,13 @@ const char* getLedAnimationName() { return animName(s_anim); }
 
 static void pickRandomSub(uint32_t now) {
     static const LedAnim subs[] = {ANIM_BREATHE, ANIM_WAVE, ANIM_RAINBOW};
+    const uint32_t count = s_rndFixed ? 2 : 3;  // one colour: no rainbow
     LedAnim next = s_rndSub;
-    while (next == s_rndSub) next = subs[esp_random() % 3];
+    while (next == s_rndSub) next = subs[esp_random() % count];
     s_rndSub = next;
     s_rndSubStartMs = now;
     s_rndSubLenMs = 5000 + esp_random() % 3000;  // 5-8 s each
-    randomColour(s_animRgb);
+    if (!s_rndFixed) randomColour(s_animRgb);
     s_animCycle = 0;
 }
 
@@ -292,11 +341,16 @@ bool setLedAnimation(const char* name, bool hasColour, uint8_t r, uint8_t g, uin
         s_animRgb[2] = b;
     } else if (!hasColour && (s_base[0][0] || s_base[0][1] || s_base[0][2]) && s_baseUniform) {
         memcpy(s_animRgb, s_base[0], 3);  // the colour already showing
+    } else if (!(a == ANIM_RANDOM && !hasColour) && getLedOwnColour(s_animRgb)) {
+        // LEDs off: breathe/wave in the robot's own colour
     } else {
         s_animCycleColours = true;
         randomColour(s_animRgb);
     }
     if (a == ANIM_RANDOM) {
+        // A colour asked for (the PC sends the own colour): only the effect
+        // changes. No colour (the "Aleatorio" button): changing colours.
+        s_rndFixed = hasColour && (r || g || b);
         s_rndSub = ANIM_NONE;
         pickRandomSub(now);
     }
@@ -363,16 +417,73 @@ static void stepAnimation(uint32_t now) {
     s_animLastStepMs = now;
     if (s_anim == ANIM_RANDOM) {
         if (now - s_rndSubStartMs >= s_rndSubLenMs) pickRandomSub(now);
-        // Random mode changes the colour each cycle too ("cambiando colores").
-        s_animCycleColours = true;
+        // Random mode changes the colour each cycle too ("cambiando colores"),
+        // unless it was started with one colour.
+        s_animCycleColours = !s_rndFixed;
         drawAnimation(s_rndSub, now - s_rndSubStartMs, animDefaultPeriod(s_rndSub));
         return;
     }
     drawAnimation(s_anim, now - s_animStartMs, s_animPeriodMs);
 }
 
+// ---- heartbeat ----------------------------------------------------------------
+
+static constexpr uint32_t HEART_STEP_MS = 60;
+static constexpr uint32_t HEART_PERIOD_MS = 1100;
+static constexpr uint32_t HEART_SECOND_MS = 280;  // the second, weaker beat
+static bool s_heartOn = false;
+static uint32_t s_heartStartMs = 0;
+static uint32_t s_heartStepMs = 0;
+static int s_heartLevel = -1;  // last one drawn
+static uint8_t s_heartRgb[3] = {};
+static bool s_heartRestore = false;  // over, but the LEDs still show it
+
+// 0-255, t ms after a beat: quick rise, slower fall.
+static uint32_t beatLevel(uint32_t t) {
+    if (t < 80) return t * 255 / 80;
+    if (t < 330) return (330 - t) * 255 / 250;
+    return 0;
+}
+
+static void stepHeartbeat(uint32_t now) {
+    if (now - s_heartStepMs < HEART_STEP_MS) return;
+    s_heartStepMs = now;
+    const uint32_t t = (now - s_heartStartMs) % HEART_PERIOD_MS;
+    const uint32_t second = t < HEART_SECOND_MS ? 0 : beatLevel(t - HEART_SECOND_MS) * 7 / 10;
+    const int level = (int)max((uint32_t)12, max(beatLevel(t), second));
+    if (level == s_heartLevel) return;  // resting: no I2C traffic
+    s_heartLevel = level;
+    showAll(scale8(s_heartRgb[0], level), scale8(s_heartRgb[1], level), scale8(s_heartRgb[2], level));
+}
+
+static void restoreAfterHeartbeat() {
+    if (!s_heartRestore || isCameraSessionActive()) return;  // tried again from loop()
+    s_heartRestore = false;
+    if (s_outputOn) showBase();  // an animation goes on from its next step
+    else M5StackChan.showRgbColor(0, 0, 0);
+}
+
+void setLedHeartbeat(bool on, uint8_t r, uint8_t g, uint8_t b) {
+    if (on == s_heartOn || (on && isQuietHours())) return;
+    s_heartOn = on;
+    if (on) {
+        s_heartRgb[0] = r;
+        s_heartRgb[1] = g;
+        s_heartRgb[2] = b;
+        s_heartStartMs = millis();
+        s_heartStepMs = 0;
+        s_heartLevel = -1;
+        s_heartRestore = false;
+        return;
+    }
+    s_heartRestore = true;
+    restoreAfterHeartbeat();
+}
+
 void ledBootRainbow(uint32_t durationMs) {
     if (isCameraSessionActive() || durationMs < 3) return;
+    uint8_t own[3];
+    const bool hasOwn = getLedOwnColour(own);  // own colour known: a sweep in it
     const uint32_t start = millis();
     while (true) {
         const uint32_t t = millis() - start;
@@ -382,7 +493,20 @@ void ledBootRainbow(uint32_t durationMs) {
         const uint32_t level = t < fadeFrom ? 100 : 100 - (t - fadeFrom) * 100 / (durationMs - fadeFrom);
         for (int i = 0; i < LED_COUNT; ++i) {
             uint8_t r, g, b;
-            hueToRgb((int)(i * 30 + t * 360 / 1000), r, g, b);
+            if (hasOwn) {
+                // A light that runs along each side, the LEDs behind it fading.
+                const float head = (float)(t % 750) * 6.0f / 750.0f;
+                float d = head - (float)(i % 6);
+                if (d < 0) d += 6.0f;
+                float lv = 1.0f - d / 2.5f;
+                if (lv < 0) lv = 0;
+                const uint8_t k = (uint8_t)(lv * lv * 255);
+                r = scale8(own[0], k);
+                g = scale8(own[1], k);
+                b = scale8(own[2], k);
+            } else {
+                hueToRgb((int)(i * 30 + t * 360 / 1000), r, g, b);
+            }
             setOne(i, (uint8_t)(r * level / 100 / 3), (uint8_t)(g * level / 100 / 3), (uint8_t)(b * level / 100 / 3));
         }
         M5StackChan.refreshRgb();
@@ -477,6 +601,11 @@ void updateLedEffect() {
     // leaving the LEDs stuck on the glow colour.
     if (isCameraSessionActive()) return;
     const uint32_t now = millis();
+    if (s_heartOn) {
+        stepHeartbeat(now);
+        return;
+    }
+    restoreAfterHeartbeat();
     updateIdleGate(now);
     updateBatteryPulse(now);
     if (!s_outputOn) {  // dark (idle or sleep): never fade a glow back in

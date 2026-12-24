@@ -43,6 +43,18 @@ bool setLedAnimation(const char* name, bool hasColour, uint8_t r, uint8_t g, uin
                      uint32_t periodMs, uint32_t durationMs, const char** error);
 // "" when no animation runs, else breathe / wave / rainbow / random.
 const char* getLedAnimationName();
+// Heartbeat (24-dic, during a Wi-Fi update): all LEDs beat in one colour on top of
+// everything else, which is kept: false shows again what there was (colours,
+// animation or dark). Not drawn in quiet hours (23-8).
+void setLedHeartbeat(bool on, uint8_t r = 0, uint8_t g = 0, uint8_t b = 255);
+// Own colour of this robot (24-dic, person's rule: Claude blue, Claudia
+// pink). Both robots run the same firmware, so the PC sends it (POST /led
+// {"own":{"r":..,"g":..,"b":..}}); kept in NVS across restarts. Used by the
+// firmware's own lights: touch and card glows, reminder alarm, the boot
+// sweep and effects started without a colour while the LEDs are off.
+void setLedOwnColour(uint8_t r, uint8_t g, uint8_t b);
+// False (rgb untouched) until the PC has sent one.
+bool getLedOwnColour(uint8_t rgb[3]);
 // Battery at 15 % or less and not on USB power (read every 30 s).
 bool isBatteryLow();
 // False while the LEDs are dark because of idle time or sleep mode.

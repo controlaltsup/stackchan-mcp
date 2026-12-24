@@ -207,7 +207,7 @@ def test_orders_run_the_right_tools(tmp_path, monkeypatch):
     auto, calls = make_autopilot(tmp_path, monkeypatch)
     O = duo_mod.Order  # noqa: E741
     auto.run_order(O("A", "baila", "", "claude baila"), "A")
-    assert calls[-1][0] == "dance" and calls[-1][1]["style"] in duo_mod.CHOREOGRAPHIES
+    assert calls[-1][0] == "dance" and calls[-1][1]["style"] in {**duo_mod.CHOREOGRAPHIES, **duo_mod.RANDOM_DANCES}
     auto.run_order(O("B", "chiste", "", "claudia chiste"), "B")
     lines = calls[-1][1]["lines"]
     assert calls[-1][0] == "dialogue" and lines[0]["robot"] == "B"
@@ -299,4 +299,28 @@ def test_titular_answer_23dic():
     assert p("Sí, sí, cuéntamelo") == "yes" and p("sí") == "yes"
     # heard on 23-dic: the end of the robot's own question, not an answer
     assert p("para que la gente no entiturala ahí.") is None
+    # heard on 24-dic: the person asked for it in their own words
+    assert p("Cuéntame un titular de ahí. Se está atacando. Cuéntame un titular de ahí.") == "yes"
+    assert p("No estamos un titular de hoy. Sí.") == "yes"
+    assert p("No, ahora no me apetece nada") == "no"
+    assert p("dame un titular") == "yes"
+    assert p("Sí, sí, sí.") == "yes"
     assert p("") is None
+
+
+def test_top_headlines_order_24dic(tmp_path, monkeypatch):
+    auto, calls = make_autopilot(tmp_path, monkeypatch)
+    said = []
+    monkeypatch.setattr(auto, "_speak", lambda robot, text, mood="": said.append((robot, text)))
+    monkeypatch.setattr(duo_mod, "fetch_top_headlines", lambda url, n: [f"Noticia {i}" for i in range(1, n + 1)])
+    monkeypatch.setattr(duo_mod, "fetch_random_headline", lambda url: "Una sola")
+    o = parse_order("Claude, cuéntame los titulares del día")
+    assert o.command == "noticia"
+    assert auto.run_order(o, "A") == "titulares del día (5)"
+    assert said[0] == ("A", "Estos son los cinco titulares principales de hoy.")
+    assert said[1:] == [("A", f"{w}: Noticia {i}.") for i, w in
+                        enumerate(["Uno", "Dos", "Tres", "Cuatro", "Cinco"], 1)]
+    said.clear()
+    auto.run_order(parse_order("Claude, dame un titular"), "A")
+    assert said == [("A", "Ahí va: Una sola.")]
+    assert parse_order("Claude, los cinco principales").command == "noticia"

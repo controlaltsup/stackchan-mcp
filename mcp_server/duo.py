@@ -60,12 +60,13 @@ from .dances import (RANDOM_DANCES, DanceButtons, DancePlayer, DanceStopped, hea
                      order_time, parse_figure, show_state, wait_or_stop)
 from .humor import REMARK_MIN_INTERVAL, Humor
 from .games import Games, register_games
+from .joke_week import JokeCheck
 from .listening import capture_ready_recording
 from .memories import MemoryStore, is_delicate, listing, memory_dialogue, recall_text
 from .morning import Morning
 from .music_ear import MusicEar, register_music
 from .navidad import SCENE_WEIGHT as NAVIDAD_WEIGHT, Navidad, duo_colours
-from .news import DEFAULT_NEWS_RSS, fetch_random_headline, normalize, parse_answer
+from .news import DEFAULT_NEWS_RSS, fetch_random_headline, fetch_top_headlines, normalize, parse_answer
 from .notices import Notices, register_notices
 from .radio import set_dance_buttons
 from .stackchan_client import StackchanClient
@@ -101,6 +102,22 @@ TITULAR_ANSWER_START_S = 8.0   # time to start answering after the question
 # (the mic only starts recording after ~0.3 s of continuous voice, so a bare
 # "sí" can be too short: the question asks for "sí, por favor")
 TITULAR_ANSWER_MAX_S = 15.0    # hard limit until the answer recording is ready
+# "Los titulares del día" / "las noticias" / "los cinco principales": the
+# top stories in order instead of one at random (person asked 24-dic).
+TOP_HEADLINES = 5
+ECHO_DRAIN_MAX_S = 3.0  # after the question, wait at most this for the mic to be idle
+LISTEN_LED = (0, 160, 0)  # green while the robot waits for the answer
+SPANISH_COUNT = {1: "un", 2: "dos", 3: "tres", 4: "cuatro", 5: "cinco"}
+SPANISH_ORDINAL = {1: "Uno", 2: "Dos", 3: "Tres", 4: "Cuatro", 5: "Cinco"}
+
+
+def wants_top_headlines(text: str) -> bool:
+    """True for "cuéntame los titulares del día", "las noticias de hoy",
+    "los cinco principales"; False for "dame un titular", "alguna noticia"."""
+    text = normalize(text or "")
+    return bool(re.search(r"\b(?:titulares|noticias|principales|cinco|5)\b", text))
+
+
 # Hint for Whisper while it waits for "sí, sí" / "no, no" (23-dic).
 TITULAR_ANSWER_HINT = "Sí, sí. No, no."
 
@@ -121,8 +138,15 @@ def parse_titular_answer(transcript: str) -> str | None:
         return "no"
     if yes and no:
         return "yes" if yes.start() < no.start() else "no"
-    if len(text.split()) <= 3:
+    if len(text.split()) <= 3 and parse_answer(text) is not None:
         return parse_answer(text)
+    # Other phrases (24-dic: «Cuéntame un titular de ahí...», «No estamos un
+    # titular de hoy. Sí.»): a clear refusal says no; asking for it or a "sí"
+    # says yes; a lone "no" inside a garbled phrase still decides nothing.
+    if re.search(r"\b(?:no quiero|no gracias|ahora no|hoy no|dejalo|luego|otro rato|no me cuentes)\b", text):
+        return "no"
+    if re.search(r"\b(?:si|vale|venga|claro|dale|dame|cuentame|cuentamelo|dime|titular\w*|noticia\w*|por favor)\b", text):
+        return "yes"
     return None
 
 NAMED_COLOURS = {
@@ -2117,7 +2141,10 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
     music = MusicEar(duo, ROBOT_NAMES)
     auto.hear_music(music)
     register_music(mcp, music, safe)
-    register_notices(mcp, Notices(duo, stackchan_duo_say, auto.in_quiet_hours, ROBOT_NAMES), safe)
+    notices = Notices(duo, stackchan_duo_say, auto.in_quiet_hours, ROBOT_NAMES)
+    register_notices(mcp, notices, safe)
+    # At every start: are this week's jokes here? (24-dic)
+    auto.jokes = JokeCheck(notices.notify, auto.instance_lock.held, voice_log)
 
     @mcp.tool()
     def stackchan_duo_mood() -> str:
@@ -2162,6 +2189,7 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
     if (duo.clients["B"] is not None and not in_claude_code
             and os.environ.get("STACKCHAN_DUO_AUTO", "1").strip() not in {"0", "false", "no"}):
         auto.start()
+        auto.jokes.start()
 
     @mcp.tool()
     def stackchan_duo_morning(action: str = "status", robot: str = "A") -> str:
@@ -2374,7 +2402,7 @@ def load_weekly_dialogues(path: Path = WEEKLY_DIALOGUES_FILE) -> list[list[tuple
 
 def next_dialogue() -> list[tuple[str, str, str]]:
     """Shuffle bag: no dialogue repeats until all have played. Each round reloads
-    the weekly file; the week's and the absurd ones come first, then the rest."""
+    the weekly file; the week's and ABSURD_DIALOGUES come first, then the rest."""
     global _last_dialogue
     if not _dialogue_bag:
         weekly = load_weekly_dialogues() + ABSURD_DIALOGUES
@@ -2800,6 +2828,7 @@ class Autopilot:
     """Background thread that plays a random duo scene every 1-3 minutes of no activity."""
 
     navidad: Navidad | None = None  # Christmas mode (navidad.py), set by register_duo_tools
+    jokes: JokeCheck | None = None  # weekly jokes up to date?, set by register_duo_tools
     navidad_ready = False           # its carols were prepared (once per server)
 
     def __init__(self, duo: "Duo", tools: dict[str, Callable[..., str]]):
@@ -2916,7 +2945,8 @@ class Autopilot:
         self.stop_event.set()  # the loop releases the machine-wide lease on exit
 
     def describe(self) -> str:
-        return f"{self._describe()}\nRobots: {robot_label('A')} y {robot_label('B')}."
+        jokes = f"\n{self.jokes.describe()}" if self.jokes is not None else ""
+        return f"{self._describe()}{jokes}\nRobots: {robot_label('A')} y {robot_label('B')}."
 
     def _describe(self) -> str:
         if not self.running() or self.stop_event.is_set():
@@ -3359,17 +3389,31 @@ class Autopilot:
     def ask_quietly(self, robot: str, text: str) -> None:
         """Say the question with the robot's mic off, then throw away anything
         recorded meanwhile: on 23-dic Whisper heard the end of Claudia's own
-        question ("...titular...") mixed with the answer and took it as "no"."""
+        question ("...titular...") mixed with the answer and took it as "no".
+        24-dic it still heard «Un título de arde hoy» (the end of the question,
+        still being recorded when we looked): wait until the mic is idle again,
+        dropping what it recorded, then light the LEDs green = "speak now"."""
         with self.duo.mics_paused((robot,)):
             self.tools["say"](robot=robot, text=text, mood="happy", wait=True)
         client = self.duo.client(robot)
         timeout = self.duo.config.http_probe_timeout
         time.sleep(0.3)
+        deadline = time.monotonic() + ECHO_DRAIN_MAX_S
+        while time.monotonic() < deadline:
+            try:
+                if client.audio_status(timeout=timeout).get("ready"):
+                    client.get_audio()  # old recording: reading it clears it
+                    voice_log(f"{robot}: grabación de durante la pregunta descartada")
+                    continue
+                mic = str(client.playback_status(timeout=timeout).get("mic_state", "")).lower()
+            except requests.RequestException:
+                break
+            if mic not in {"triggering", "recording", "sending"}:
+                break
+            time.sleep(0.2)  # still recording the end of the question
         try:
-            if client.audio_status(timeout=timeout).get("ready"):
-                client.get_audio()  # old recording: reading it clears it
-                voice_log(f"{robot}: grabación de durante la pregunta descartada")
-        except requests.RequestException:
+            self.duo.led(robot, LISTEN_LED)
+        except Exception:
             pass
 
     def wait_answer(self, robot: str) -> str:
@@ -3411,6 +3455,15 @@ class Autopilot:
             if answer is not None or not transcript.strip():
                 break
             question = "Perdona, no te he entendido. Dime: sí, sí. O: no, no."
+        try:
+            self.duo.led(robot, (0, 0, 0))
+        except Exception:
+            pass
+        if answer is None:
+            name = "Claudia" if robot == "B" else "Claude"
+            say(robot=robot, text=f"No te he entendido. Cuando quieras, dime: {name}, dame un titular.",
+                mood="calm", wait=True)
+            return f"titular ({robot}): respuesta «{transcript}» → no entendida"
         if answer != "yes":
             say(robot=robot, text="Vale, otro rato.", mood="calm", wait=True)
             return f"titular ({robot}): respuesta «{transcript}» → no"
@@ -3537,7 +3590,7 @@ class Autopilot:
         old = GEEK_DIALOGUES + GEEK_DIALOGUES_2
         jokes = old + ABSURD_DIALOGUES
         if not self.joke_bag:
-            first = list(range(len(old), len(jokes)))  # the absurd ones are told first
+            first = list(range(len(old), len(jokes)))  # ABSURD_DIALOGUES are told first
             rest = list(range(len(old)))
             random.shuffle(first)
             random.shuffle(rest)
@@ -3549,6 +3602,23 @@ class Autopilot:
         swap = first in ("A", "B") and script[0][0] != first
         lines = [{"robot": ({"A": "B", "B": "A"}[r] if swap else r), "text": t, "mood": m} for r, t, m in script]
         self.tools["dialogue"](lines=lines)
+
+    def tell_top_headlines(self, speaker: str) -> str:
+        """The 5 main stories of the front page, one line each (24-dic)."""
+        url = os.environ.get("STACKCHAN_NEWS_RSS", "").strip() or DEFAULT_NEWS_RSS
+        try:
+            titles = fetch_top_headlines(url, TOP_HEADLINES)
+        except Exception as exc:
+            logger.warning("Voice order titulares: %s", exc)
+            titles = []
+        if not titles:
+            self._speak(speaker, "Uy, ahora no consigo leer las noticias.", "triste")
+            return "titulares (sin noticias)"
+        count = SPANISH_COUNT.get(len(titles), str(len(titles)))
+        self._speak(speaker, f"Estos son los {count} titulares principales de hoy.", "tranquilo")
+        for i, title in enumerate(titles, 1):
+            self._speak(speaker, f"{SPANISH_ORDINAL.get(i, str(i))}: {title.rstrip(' .')}.", "tranquilo")
+        return f"titulares del día ({len(titles)})"
 
     def run_order(self, order: Order, mic: str) -> str:
         duo = self.duo
@@ -3655,6 +3725,8 @@ class Autopilot:
         if cmd == "charla":
             self._play_lines(next_dialogue(), speaker)
             return "charla"
+        if cmd == "noticia" and wants_top_headlines(order.text):
+            return self.tell_top_headlines(speaker)
         if cmd == "noticia":
             try:
                 title = fetch_random_headline(os.environ.get("STACKCHAN_NEWS_RSS", "").strip() or DEFAULT_NEWS_RSS)

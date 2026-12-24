@@ -134,3 +134,16 @@ def fetch_random_headline(url: str, path: str = TOLD_FILE, timeout: float = NEWS
     if title:
         remember_told(title, path)
     return title
+
+
+def fetch_top_headlines(url: str, count: int = 5, path: str = TOLD_FILE,
+                        timeout: float = NEWS_TIMEOUT) -> list[str]:
+    """The first `count` headlines of the front page, in order ("los titulares
+    del día", person asked 24-dic). They count as told for the single-headline
+    pick, so "dame un titular" right after brings a different one."""
+    resp = requests.get(url, timeout=timeout, headers={"User-Agent": "stackchan-mcp/1.0"})
+    resp.raise_for_status()
+    titles = all_titles(resp.content)[:max(1, count)]
+    for title in titles:
+        remember_told(title, path)
+    return titles

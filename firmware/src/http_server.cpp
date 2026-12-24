@@ -35,6 +35,7 @@
 #include "sd_service.h"
 #include "music_player.h"
 #include "ir_service.h"
+#include "ota_service.h"
 #if STACKCHAN_SR_ENABLED
 #include "sr_service.h"
 #endif
@@ -109,6 +110,7 @@ static const char* PCM_HEADER_SESSION = "X-Stackchan-Pcm-Session";
 static const char* PCM_HEADER_SEQ = "X-Stackchan-Pcm-Seq";
 static const char* PCM_HEADER_FINAL = "X-Stackchan-Pcm-Final";
 static const char* PCM_HEADER_MODE = "X-Stackchan-Pcm-Mode";
+static const char* OTA_HEADER_OFFSET = "X-Stackchan-Ota-Offset";
 
 // ────────────────────────────────────────────
 // POST /play
@@ -1554,7 +1556,8 @@ static void handleSrStatus() {
 // POST /sd/play {"path"}     → .mp3 file, .wav file, or folder ending in "/"
 //                              (no path: every .mp3 of / and /music)
 // POST /sd/stop | /sd/next   → stop / next song
-// POST /sd/volume {"volume":0-255} or {"step":1|-1}
+// POST /sd/volume {"volume":0-255}, {"pct":5-100} or {"step":1|-1}
+//              → since 24-dic the ONE volume for voice, radio, music and sounds
 // ────────────────────────────────────────────
 static void sendJsonError(int code, const char* error) {
     JsonDocument doc;
@@ -1710,7 +1713,14 @@ static void handleSdVolume() {
         sendJsonError(400, "json parse error");
         return;
     }
-    if (req["volume"].is<int>()) {
+    if (req["pct"].is<int>()) {  // single volume slider in /status (24-dic)
+        const int pct = req["pct"].as<int>();
+        if (pct < 5 || pct > 100) {
+            sendJsonError(400, "pct must be 5-100");
+            return;
+        }
+        musicSetVolume((uint8_t)((pct * 255 + 50) / 100));
+    } else if (req["volume"].is<int>()) {
         const int v = req["volume"].as<int>();
         if (v < 0 || v > 255) {
             sendJsonError(400, "volume must be 0-255");
@@ -1928,6 +1938,43 @@ static void handleEnv() {
 }
 
 // ────────────────────────────────────────────
+// Firmware updates over Wi-Fi, see ota_service.h
+// ────────────────────────────────────────────
+static void handleOtaStatus() {
+    String body;
+    const int status = otaStatus(body);
+    httpServer.send(status, "application/json", body);
+}
+
+static void handleOtaBegin() {
+    String body;
+    const int status = otaBegin(httpServer.arg("plain"), body);
+    httpServer.send(status, "application/json", body);
+}
+
+static void handleOtaData() {
+    String body;
+    const int status = otaPieceDone(body);
+    httpServer.send(status, "application/json", body);
+}
+
+static void handleOtaRaw() {
+    // The server also calls this for multipart forms, and then raw() is null.
+    if (httpServer.header("Content-Type").startsWith("multipart/")) return;
+    HTTPRaw& raw = httpServer.raw();
+    switch (raw.status) {
+        case RAW_START: {
+            const String offset = httpServer.header(OTA_HEADER_OFFSET);
+            otaRaw(OTA_RAW_START, offset.length() ? offset.toInt() : -1, nullptr, 0);
+            break;
+        }
+        case RAW_WRITE:   otaRaw(OTA_RAW_WRITE, 0, raw.buf, raw.currentSize); break;
+        case RAW_END:     otaRaw(OTA_RAW_END, 0, nullptr, 0); break;
+        case RAW_ABORTED: otaRaw(OTA_RAW_ABORTED, 0, nullptr, 0); break;
+    }
+}
+
+// ────────────────────────────────────────────
 // 公開関数
 // ────────────────────────────────────────────
 
@@ -1937,6 +1984,8 @@ void initHttpServer() {
         PCM_HEADER_SEQ,
         PCM_HEADER_FINAL,
         PCM_HEADER_MODE,
+        OTA_HEADER_OFFSET,
+        "Content-Type",
     };
     httpServer.collectHeaders(headerKeys, sizeof(headerKeys) / sizeof(headerKeys[0]));
     httpServer.on("/play",         HTTP_POST, handlePlay);
@@ -2001,6 +2050,10 @@ void initHttpServer() {
 #if STACKCHAN_SR_ENABLED
     httpServer.on("/sr/status",    HTTP_GET,  handleSrStatus);
 #endif
+    // Wi-Fi updates (ota_service.h). Not in the outbound routes: local network only.
+    httpServer.on("/ota/status",   HTTP_GET,  handleOtaStatus);
+    httpServer.on("/ota/begin",    HTTP_POST, handleOtaBegin);
+    httpServer.on("/ota/data",     HTTP_POST, handleOtaData, handleOtaRaw);
     httpServer.on("/sd/list",      HTTP_GET,  handleSdList);
     httpServer.on("/sd/status",    HTTP_GET,  handleSdStatus);
     httpServer.on("/sd/diag",      HTTP_GET,  handleSdDiag);

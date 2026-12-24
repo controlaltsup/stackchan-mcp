@@ -16,6 +16,7 @@
 #include "dance_service.h"
 #include "touch_service.h"
 #include "audio_gate.h"
+#include "audio_volume.h"
 #include "env_service.h"
 #include "dht_service.h"
 #include "idle_face.h"
@@ -36,6 +37,7 @@
 #include "time_service.h"
 #include "sound_fx.h"
 #include "reminder_service.h"
+#include "ota_service.h"
 
 // IR beacon search (robots finding each other). Off by default since 12-dic:
 // the person does not want the robots to search any more, and the always-on
@@ -50,6 +52,7 @@
 #endif
 
 void setup() {
+    initOtaGuard();  // first: a new firmware that hangs in setup() goes back by itself
     Serial.begin(115200);
     delay(1000);
 
@@ -77,7 +80,8 @@ void setup() {
 
     auto spk_cfg = M5.Speaker.config();
     M5.Speaker.config(spk_cfg);
-    M5.Speaker.setVolume(SPEAKER_VOLUME);
+    initAudioVolume();
+    M5.Speaker.setVolume(getAudioVolume());
 
     if (!isBoothMode() && !initMicrophone()) {
         Serial.println("[ERROR] Microphone initialization failed!");
@@ -175,6 +179,7 @@ void loop() {
     }
     updateTouchService();
     handleHttpServer();
+    serviceOta();
     serviceOutboundCommands();
     serviceWiFi();
     updateServoGesture();

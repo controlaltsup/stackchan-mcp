@@ -228,3 +228,13 @@ def test_unknown_head_position_never_moves():
     with pytest.raises(RuntimeError, match="no responde"):
         DancePlayer(duo, parse_colour).play(short_dance("igual"))
     assert duo.moves == {"A": [], "B": []}
+
+
+def test_reflejo_is_five_percent_faster():
+    for step in make_dance("reflejo"):
+        plain = dances.Step(step.figure, step.mode, step.flip, step.colours, step.face)
+        assert step.seconds == pytest.approx(plain.seconds / 1.05)
+        assert step.targets(1.0) == plain.targets(1.05)
+        moves = [step.targets(i * 0.01)["A"] for i in range(int(step.seconds * 100) + 2)]
+        assert max(math.dist(a, b) for a, b in zip(moves, moves[1:])) / 0.01 <= 38.5
+    assert all(step.tempo == 1.0 for step in make_dance("gemelos"))

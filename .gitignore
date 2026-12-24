@@ -56,6 +56,7 @@ stackchan_otel.jsonl
 voice_inbox.jsonl
 relink.sh
 firmware/src/fw_version_gen.h
+firmware/src/ota_key.inc
 
 # Photos taken at home (never publish) and downloaded models
 fotos/

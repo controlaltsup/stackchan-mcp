@@ -91,7 +91,7 @@ COMMANDS = (
                      "cuanto frio")),
     ("foto", ("foto*", "sacame", "retrato", "selfi*", "patata")),
     ("chiste", ("chiste*", "gracioso", "graciosa", "hazme reir", "algo divertido")),
-    ("noticia", ("noticia*", "titular*", "periodico", "que pasa en el mundo")),
+    ("noticia", ("noticia*", "titular*", "periodico", "que pasa en el mundo", "principales")),
     ("charla", ("hablad", "charlad", "conversad", "dialogo", "charla*", "conversacion",
                 "hablar entre", "hablad entre", "habla con", "hablas entre", "habla entre",
                 "hablen entre", "entre vosotros", "entre ustedes", "entre los dos")),

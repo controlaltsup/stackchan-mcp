@@ -35,7 +35,7 @@ void musicStop();  // loop() task only
 // waitMs. True when the music is off.
 bool musicYieldSpeaker(uint32_t waitMs = 500);
 void musicVolumeStep(int dir);  // +1 louder, -1 quieter
-void musicSetVolume(uint8_t volume);  // 0..255 (clamped to 16..255)
+void musicSetVolume(uint8_t volume);  // 0..255: sets the single volume (audio_volume.h)
 bool isMusicPlaying();
 MusicStatus getMusicStatus();
 // Call from loop().

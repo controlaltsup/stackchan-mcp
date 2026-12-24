@@ -8,6 +8,7 @@
 #endif
 #include "audio_gate.h"
 #include "camera_service.h"
+#include "audio_volume.h"
 #include "config_loader.h"
 #include "face_service.h"
 #include "idle_face.h"
@@ -33,7 +34,6 @@ static bool s_singleFile = false;
 static String s_files[MAX_FILES];
 static size_t s_fileCount = 0;
 static int s_index = -1;
-static uint8_t s_volume = SPEAKER_VOLUME;
 
 static uint8_t* s_in = nullptr;      // MP3 input buffer (internal RAM, PSRAM if short)
 static size_t s_inLen = 0;           // valid bytes from s_in
@@ -250,7 +250,7 @@ static bool takeSpeaker() {
         vTaskDelay(pdMS_TO_TICKS(100));
     }
     if (!M5.Speaker.isRunning()) M5.Speaker.begin();
-    M5.Speaker.setVolume(s_volume);
+    M5.Speaker.setVolume(getAudioVolume());
     const bool ok = M5.Speaker.isRunning();
     audioGateLeave("music-start");
     return ok;
@@ -349,21 +349,15 @@ void musicStop() {
 }
 
 void musicVolumeStep(int dir) {
-    int v = (int)s_volume + dir * VOLUME_STEP;
-    if (v < 16) v = 16;
-    if (v > 255) v = 255;
-    s_volume = (uint8_t)v;
-    // Only while the music owns the speaker: otherwise this would change
-    // the volume Claude's voice plays at.
-    if (s_playing) M5.Speaker.setVolume(s_volume);
+    // One volume for everything since 24-dic (audio_volume.h).
+    setAudioVolume((int)getAudioVolume() + dir * VOLUME_STEP);
     char text[24];
-    snprintf(text, sizeof(text), "%d%%", (int)s_volume * 100 / 255);
+    snprintf(text, sizeof(text), "%d%%", getAudioVolumePct());
     showTextOverlay("Volume", text, 1200);
 }
 
 void musicSetVolume(uint8_t volume) {
-    s_volume = volume < 16 ? 16 : volume;
-    if (s_playing) M5.Speaker.setVolume(s_volume);
+    setAudioVolume(volume);  // the single volume (audio_volume.h)
 }
 
 bool isMusicPlaying() {
@@ -375,7 +369,7 @@ MusicStatus getMusicStatus() {
     st.playing = s_playing;
     st.index = s_index;
     st.count = (int)s_fileCount;
-    st.volume = s_volume;
+    st.volume = getAudioVolume();
     if (s_playing && s_index >= 0 && (size_t)s_index < s_fileCount) st.path = s_files[s_index];
     return st;
 }

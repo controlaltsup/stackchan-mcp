@@ -37,7 +37,7 @@ CENTRE: Point = (0.0, 40.0)  # figures move around here: pitch stays within 10-8
 PEAK_DPS = 36.0              # brisk but smooth; Duo.glide peaks at 30 deg/s
 TICK_S = 0.1
 MAX_LAG_S = 0.105            # a late tick advances the dance this much at most
-MAX_STEP_DEG = 3.8           # 38 deg/s, also while catching up
+MAX_STEP_DEG = 4.0           # 40 deg/s, also while catching up
 MIN_LINE_S = 0.5             # short stretches keep a soft start and stop
 STEP_SPEED = 40              # firmware speed of each small step (as Duo.glide)
 MAX_MISSES = 5               # failed steps in a row before giving up
@@ -53,6 +53,9 @@ RANDOM_DANCES: dict[str, tuple[tuple[str, ...], str]] = {
     "reflejo": (("espejo",), "uno va a la izquierda cuando el otro va a la derecha"),
     "contrarios": (("inverso",), "movimiento inverso completo: izquierda/derecha y arriba/abajo"),
 }
+
+# Styles danced a bit faster than the rest (asked by the owner, 24-dic).
+STYLE_TEMPO = {"reflejo": 1.05}
 
 
 def _smooth(u: float) -> float:
@@ -121,10 +124,15 @@ class Step:
     flip: Point            # the whole figure turned around, so it is not always the same
     colours: tuple[str, str]
     face: str
+    tempo: float = 1.0     # 1.05 = 5 % faster
+
+    @property
+    def seconds(self) -> float:
+        return FIGURES[self.figure].seconds / self.tempo
 
     def targets(self, t: float) -> dict[str, Point]:
         """Where both heads are t seconds into the figure."""
-        dx, dy = FIGURES[self.figure].at(t)
+        dx, dy = FIGURES[self.figure].at(t * self.tempo)
         dx, dy = dx * self.flip[0], dy * self.flip[1]
         sx, sy = MODES[self.mode]
         return {"A": (CENTRE[0] + dx, CENTRE[1] + dy), "B": (CENTRE[0] + sx * dx, CENTRE[1] + sy * dy)}
@@ -151,7 +159,7 @@ def make_dance(style: str, figures: int = 5, rng: Any = random) -> list[Step]:
     order = modes + [rng.choice(modes) for _ in range(figures - len(modes))]
     rng.shuffle(order)
     return [Step(name, mode, (rng.choice((1, -1)), rng.choice((1, -1))),
-                 rng.choice(COLOUR_PAIRS), rng.choice(FACES))
+                 rng.choice(COLOUR_PAIRS), rng.choice(FACES), STYLE_TEMPO.get(style, 1.0))
             for name, mode in zip(rng.sample(list(FIGURES), figures), order)]
 
 
@@ -241,7 +249,7 @@ class DancePlayer:
             self._figure(number, step)
 
     def _figure(self, number: int, step: Step) -> None:
-        seconds = FIGURES[step.figure].seconds
+        seconds = step.seconds
 
         def start(robot: str) -> None:
             self.duo.led(robot, self.colour(step.colour(robot, False)))

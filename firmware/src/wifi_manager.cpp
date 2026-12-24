@@ -16,6 +16,7 @@
 #include "dance_service.h"
 #include "face_service.h"
 #include "mic_service.h"
+#include "ota_service.h"
 #include "playback_service.h"
 
 #define WIFI_CONNECT_TIMEOUT_MS  15000   // 每个网络的超时（ms）
@@ -23,13 +24,19 @@
 // needs DHCP; asking again every 5 s would restart it before it finishes.
 #define WIFI_RECONNECT_INTERVAL_MS 15000
 
-// Mesh networks: look for a stronger access point after a minute of weak
-// signal, at most every 15 minutes (2 hours if the last try did not help) and
-// never while speaking, recording, dancing or using the camera.
+// Mesh networks: with a weak signal, scan every minute (every 5 minutes after
+// 10 scans without luck) and change only if the same network has a clearly
+// stronger access point. After a power cut the near node may come up minutes
+// later than the robot, so one attempt is not enough. A scan keeps the link.
 #define WIFI_WEAK_RSSI_DBM      -70
-#define WIFI_WEAK_HOLD_MS       60000UL
-#define WIFI_ROAM_INTERVAL_MS   (15UL * 60UL * 1000UL)
-#define WIFI_ROAM_BACKOFF_MS    (2UL * 60UL * 60UL * 1000UL)
+#define WIFI_WEAK_HOLD_MS       20000UL
+#define WIFI_BETTER_BY_DB       10
+#define WIFI_SCAN_INTERVAL_MS   60000UL
+#define WIFI_SCAN_SLOW_MS       (5UL * 60UL * 1000UL)
+#define WIFI_SCAN_FAST_COUNT    10
+#define WIFI_SCAN_MS_PER_CHAN   200
+#define WIFI_SCAN_DEADLINE_MS   12000UL  // the library gives up at 4 s, too tight
+#define WIFI_MOVE_WAIT_MS       60000UL  // wait for a quiet moment to change
 
 // 内部：尝试连接一个 SSID，超时 WIFI_CONNECT_TIMEOUT_MS。
 // 返回 true = 连上。
@@ -187,37 +194,92 @@ WifiLinkStats getWifiLinkStats() {
     return {s_drops, s_lastDropReason, s_lastDropMs, s_roams, s_connectedSinceMs};
 }
 
-// True when it asked for a reconnection to find a stronger access point.
+static bool s_scanRunning = false;   // main loop only
+static bool s_moveWanted = false;    // a stronger AP was found; main loop only
+
+// Reconnecting cuts the network for a few seconds: not in the middle of something.
+static bool robotBusy() {
+    return isPlaybackBusy() || isPlaybackActive() || isMicRecordingActive() ||
+           isCameraSessionActive() || isDancing() || isOtaActive();
+}
+
+// True when it asked for a reconnection to join a stronger access point.
 static bool roamIfWeak(unsigned long now) {
     static unsigned long weakSinceMs = 0;
-    static unsigned long lastRoamMs = 0;
+    static unsigned long lastScanMs = 0;
     static unsigned long lastCheckMs = 0;
-    static bool stillWeakAfterRoam = false;
-    if (now - lastCheckMs < 5000) return false;
+    static unsigned long moveWantedMs = 0;
+    static unsigned long lastMoveMs = 0;
+    static int fruitlessScans = 0;
+    if (now - lastCheckMs < 500) return false;
     lastCheckMs = now;
 
     const int rssi = WiFi.RSSI();
+    if (s_scanRunning) {
+        const int found = WiFi.scanComplete();
+        // "Failed" may only mean the library's own timeout: the result can still
+        // arrive, so keep asking until our deadline.
+        if (found < 0 && now - lastScanMs < WIFI_SCAN_DEADLINE_MS) return false;
+        s_scanRunning = false;
+        const String ssid = WiFi.SSID();
+        const String current = WiFi.BSSIDstr();
+        int best = -1;
+        for (int i = 0; i < found; i++) {   // found < 0 = scan failed
+            if (WiFi.SSID(i) == ssid && (best < 0 || WiFi.RSSI(i) > WiFi.RSSI(best))) best = i;
+        }
+        const int bestRssi = best >= 0 ? (int)WiFi.RSSI(best) : -127;
+        const String bestAp = best >= 0 ? WiFi.BSSIDstr(best) : String("none");
+        WiFi.scanDelete();
+        Serial.printf("[WIFI] Weak signal (%d dBm, AP %s); scan result %d, best: %s %d dBm\n",
+                      rssi, current.c_str(), found, bestAp.c_str(), bestRssi);
+        const bool better = rssi != 0 && best >= 0 && bestAp != current &&
+                            bestRssi >= rssi + WIFI_BETTER_BY_DB;
+        if (better) {
+            s_moveWanted = true;
+            moveWantedMs = now;
+        } else {
+            fruitlessScans++;
+        }
+    }
+
     if (rssi == 0 || rssi >= WIFI_WEAK_RSSI_DBM) {
         weakSinceMs = 0;
-        if (rssi != 0) stillWeakAfterRoam = false;
+        s_moveWanted = false;
+        if (rssi != 0) fruitlessScans = 0;
         return false;
+    }
+    if (s_moveWanted) {
+        if (now - moveWantedMs >= WIFI_MOVE_WAIT_MS) {
+            s_moveWanted = false;   // too old: scan again
+        } else {
+            if (robotBusy()) return false;
+            s_moveWanted = false;
+            lastMoveMs = now;
+            weakSinceMs = 0;
+            // If the signal is still weak afterwards, the change did not help:
+            // go to the slow interval. A good signal resets this above.
+            fruitlessScans = WIFI_SCAN_FAST_COUNT;
+            s_roams++;
+            Serial.println("[WIFI] Changing to the stronger access point");
+            s_roaming = true;
+            if (!WiFi.reconnect()) s_roaming = false;   // scans, joins the strongest
+            return true;
+        }
     }
     if (weakSinceMs == 0) weakSinceMs = now;
     if (now - weakSinceMs < WIFI_WEAK_HOLD_MS) return false;
-    const unsigned long wait = stillWeakAfterRoam ? WIFI_ROAM_BACKOFF_MS : WIFI_ROAM_INTERVAL_MS;
-    if (lastRoamMs != 0 && now - lastRoamMs < wait) return false;
-    if (isPlaybackBusy() || isPlaybackActive() || isMicRecordingActive() ||
-        isCameraSessionActive() || isDancing()) return false;
+    const unsigned long wait =
+        fruitlessScans >= WIFI_SCAN_FAST_COUNT ? WIFI_SCAN_SLOW_MS : WIFI_SCAN_INTERVAL_MS;
+    if (lastScanMs != 0 && now - lastScanMs < wait) return false;
+    // Never two moves in a row: the mesh may keep sending the robot back.
+    if (lastMoveMs != 0 && now - lastMoveMs < WIFI_SCAN_SLOW_MS) return false;
+    if (robotBusy()) return false;
 
-    lastRoamMs = now;
-    weakSinceMs = 0;
-    stillWeakAfterRoam = true;   // cleared as soon as the signal is good
-    s_roams++;
-    Serial.printf("[WIFI] Weak signal (%d dBm, AP %s): looking for a stronger one\n",
-                  rssi, WiFi.BSSIDstr().c_str());
-    s_roaming = true;
-    if (!WiFi.reconnect()) s_roaming = false;
-    return true;
+    lastScanMs = now;
+    s_scanRunning =
+        WiFi.scanNetworks(true, false, false, WIFI_SCAN_MS_PER_CHAN) == WIFI_SCAN_RUNNING;
+    if (!s_scanRunning) Serial.println("[WIFI] The scan could not start");
+    return false;
 }
 
 void serviceWiFi() {
@@ -241,6 +303,8 @@ void serviceWiFi() {
     if (wasConnected) {
         // Just dropped: the Wi-Fi library is already reconnecting by itself.
         wasConnected = false;
+        s_scanRunning = false;   // its result is dropped by the next scan
+        s_moveWanted = false;    // the reconnection already looks for the strongest
         lastReconnectMs = now;
         Serial.printf("[WIFI] Link lost (reason %d)\n", (int)s_lastDiscReason);
     }

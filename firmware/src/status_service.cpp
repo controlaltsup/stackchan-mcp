@@ -22,6 +22,7 @@
 #include "unit_service.h"
 #include "fw_version.h"
 #include "music_player.h"
+#include "audio_volume.h"
 #include "time_service.h"
 #include "brightness_service.h"
 #include "reminder_service.h"
@@ -245,7 +246,8 @@ void buildStatusJson(JsonDocument& doc) {
     {
         const MusicStatus m = getMusicStatus();
         audio["music"] = m.playing ? m.path : String("off");
-        audio["music_volume"] = m.volume;  // 16-255, for the /status slider
+        audio["music_volume"] = m.volume;  // the single volume, 13-255
+        audio["volume_pct"] = getAudioVolumePct();  // for the /status slider
     }
 
     JsonObject sensors = doc["sensors"].to<JsonObject>();
@@ -358,7 +360,7 @@ select,input{font:inherit;font-size:13px;padding:5px 8px;border:1px solid var(--
 .ab{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 0;border-top:1px solid var(--line)}.ac h3+.ab{border-top:0}
 .ab b{flex:0 0 92px;color:var(--mute);font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.05em}.ab b:empty{visibility:hidden}
 .tg{position:relative;display:inline-block;width:40px;height:22px;flex:0 0 auto}.tg input{opacity:0;width:0;height:0}.tg span{position:absolute;inset:0;background:var(--line);border-radius:22px;cursor:pointer;transition:.2s}.tg span:before{content:"";position:absolute;width:16px;height:16px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.2s;box-shadow:0 1px 2px rgba(0,0,0,.25)}.tg input:checked+span{background:var(--acc)}.tg input:checked+span:before{transform:translateX(18px)}.tg input:disabled+span{opacity:.4;cursor:default}
-.sl{accent-color:var(--acc);width:120px;flex:0 1 120px;min-width:80px}.slv{min-width:44px;font-variant-numeric:tabular-nums}
+.vg{margin-bottom:10px}.vg .sl{width:220px;flex:0 1 220px}.sl{accent-color:var(--acc);width:120px;flex:0 1 120px;min-width:80px}.slv{min-width:44px;font-variant-numeric:tabular-nums}
 #ares,#bres{font-family:var(--mono)}#bres{color:var(--mute);font-size:12px;margin-top:10px}
 section.new{animation:hl 1.8s ease-out}@keyframes hl{from{box-shadow:0 0 0 3px var(--acc)}to{box-shadow:var(--sh)}}
 /* Retro: 80s green phosphor terminal */
@@ -374,8 +376,9 @@ section.new{animation:hl 1.8s ease-out}@keyframes hl{from{box-shadow:0 0 0 3px v
 [data-theme=retro] .tg span{border:1px solid var(--fg);background:var(--bg)}[data-theme=retro] .tg span:before{background:var(--fg);box-shadow:none;top:2px}[data-theme=retro] .tg input:checked+span{background:var(--line)}[data-theme=retro] .sl{accent-color:var(--fg)}
 [data-theme=retro] img{filter:grayscale(1) sepia(1) hue-rotate(60deg) saturate(3) brightness(.9)}
 </style></head><body>
-<header><h1>Stack-chan</h1><span id="st">loading…</span><span class="hd"><a href="/ayuda">Guía</a><select id="thm" title="Estilo"><option value="">Estilo normal</option><option value="retro">Estilo retro 80s</option></select><button id="rs">Rescan Grove</button></span></header>
+<header><h1>Stack-chan</h1><span id="st">cargando…</span><span class="hd"><a href="/ayuda">Guía</a><select id="thm" title="Estilo"><option value="">Estilo normal</option><option value="retro">Estilo retro 80s</option></select><button id="rs" title="Volver a revisar los puertos Grove">Revisar Grove</button></span></header>
 <section id="acc"><h2>Acciones</h2>
+<div class="ab vg"><b>🔊 Volumen</b><input id="gvol" class="sl" type="range" min="5" max="100" step="1" value="78" title="Volumen de todo: voz, radio, música SD y sonidos"><span id="gvolv" class="slv">—</span><small>voz, radio, música SD y sonidos</small></div>
 <div class="ag">
 <div class="ac"><h3>Cara y reposo</h3>
 <div class="ab"><b>Cara</b><button data-p="/face" data-b='{"face":"happy"}'>Feliz</button><button data-p="/face" data-b='{"face":"calm"}'>Tranquila</button><button data-p="/face" data-b='{"face":"shy"}'>Tímida</button><button data-p="/face" data-b='{"face":"smug"}'>Pícara</button><button data-p="/face" data-b='{"face":"pouty"}'>Enfado</button><button data-p="/face" data-b='{"face":"sad"}'>Triste</button><button data-p="/face" data-b='{"face":"sleepy"}'>Sueño</button><button data-p="/face" data-b='{"face":"dizzy"}'>Mareo</button></div>
@@ -396,7 +399,6 @@ section.new{animation:hl 1.8s ease-out}@keyframes hl{from{box-shadow:0 0 0 3px v
 </div>
 <div class="ac"><h3>Radio <small id="rst">—</small></h3>
 <div class="ab"><b>Encendida</b><label class="tg"><input type="checkbox" id="tra"><span></span></label><button data-r="prev">⏮</button><button data-r="next">⏭</button></div>
-<div class="ab"><b>Volumen</b><input id="rvol" class="sl" type="range" min="5" max="100" step="5" value="40" title="Volumen de la radio"><span id="rvolv" class="slv">—</span></div>
 <div class="ab"><b>Emisora</b><select id="rsel"><option value="">Elegir…</option></select><button id="rrm" style="display:none">🗑 Quitar</button></div>
 <div class="ab"><b>A mano</b><input id="rname" maxlength="24" placeholder="Nombre" style="width:110px"><input id="rurl" maxlength="300" placeholder="Dirección (http…)" style="flex:1;min-width:160px"></div>
 <div class="ab"><b></b><button id="rplay">▶ Probar</button><button id="radd">➕ Guardar</button></div>
@@ -404,7 +406,6 @@ section.new{animation:hl 1.8s ease-out}@keyframes hl{from{box-shadow:0 0 0 3px v
 </div>
 <div class="ac"><h3>Música SD y cámara</h3>
 <div class="ab"><b>Música SD</b><button data-p="/sd/play" data-b='{"path":""}'>Poner</button><button data-p="/sd/next">Siguiente</button><button data-p="/sd/stop">Parar</button><button data-p="/sd/show">Ver la SD</button></div>
-<div class="ab"><b>Volumen SD</b><input id="svol" class="sl" type="range" min="16" max="255" step="1" value="128" title="Volumen de la música SD"><span id="svolv" class="slv">—</span></div>
 <div class="ab"><b>Fotos SD</b><button data-p="/sd/slideshow" data-b='{"dir":"/fotos","seconds":5}'>▶ Carrusel</button><button data-p="/sd/slideshow" data-b='{"stop":true}'>⏹ Parar</button></div>
 <div class="ab"><b>Cámara</b><button id="aph">Hacer foto</button></div>
 </div>
@@ -436,7 +437,7 @@ section.new{animation:hl 1.8s ease-out}@keyframes hl{from{box-shadow:0 0 0 3px v
 const $=s=>document.querySelector(s);
 {const th=document.querySelector('#thm');th.value=document.documentElement.dataset.theme||'';th.onchange=()=>{const v=th.value;if(v)document.documentElement.dataset.theme=v;else delete document.documentElement.dataset.theme;try{localStorage.setItem('scTheme',v)}catch(e){}};}
 const esc=v=>String(v??'—').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const yn=v=>v?'<span class="ok">yes</span>':'<span class="bad">no</span>';
+const yn=v=>v?'<span class="ok">sí</span>':'<span class="bad">no</span>';
 const dur=s=>s==null?'—':s<60?s+' s':s<3600?Math.floor(s/60)+' min '+s%60+' s':Math.floor(s/3600)+' h '+Math.floor(s%3600/60)+' min';
 const sw=c=>c?`<span class="sw" style="background:${esc(c)}"></span>${esc(c)}`:'—';
 function card(t,rows){return `<section><h2>${t}</h2><table>${rows.filter(Boolean).map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</table></section>`}
@@ -469,44 +470,47 @@ async function loadHist(){try{const r=await fetch('/env/history',{cache:'no-stor
 function render(d){
  lastD=d;
  const f=d.firmware,w=d.wifi,fa=d.face,s=d.servo,i=d.imu,p=d.power,l=d.led,a=d.audio,se=d.sensors,g=d.grove||{};
+ const ago=x=>x==null?'—':'hace '+dur(x);
  let h='';
+ // 1. Habitación: sensor ambiental y su gráfica de 24 h.
  {const e=se.env3,m=se.am2302,rows=[];
-  if(e.present){rows.push(['Temperatura',e.temperature!=null?'<b>'+esc(e.temperature)+' °C</b>':'—'],['Humedad',e.humidity!=null?'<b>'+esc(e.humidity)+' %</b>':'—'],['Presión',e.pressure!=null?esc(e.pressure)+' hPa':'—'],e.model==='ENV Pro'?['Gases',e.gas_ohm!=null?esc((e.gas_ohm/1000).toFixed(1))+' kΩ'+(e.gas_age_s!=null?' <small>(hace '+dur(e.gas_age_s)+')</small>':''):'— <small>('+esc(e.gas_state)+')</small>']:null,['Leído',e.age_s!=null?'hace '+dur(e.age_s):'—']);}
+  if(e.present){rows.push(['Temperatura',e.temperature!=null?'<b>'+esc(e.temperature)+' °C</b>':'—'],['Humedad',e.humidity!=null?'<b>'+esc(e.humidity)+' %</b>':'—'],['Presión',e.pressure!=null?esc(e.pressure)+' hPa':'—'],e.model==='ENV Pro'?['Gases',e.gas_ohm!=null?esc((e.gas_ohm/1000).toFixed(1))+' kΩ'+(e.gas_age_s!=null?' <small>(hace '+dur(e.gas_age_s)+')</small>':''):'— <small>('+esc(e.gas_state)+')</small>']:null,['Sensor',esc(e.model)+' · puerto '+esc(e.port)],['Leído',ago(e.age_s)]);}
   if(m.found)rows.push(['AM2302',m.temperature!=null?esc(m.temperature)+' °C · '+esc(m.humidity)+' %':'—']);
   if(!rows.length)rows.push(['Sensor','ninguno conectado']);
   h+=card('Ambiente',rows);
   if(e.present||m.found)h+=histCard();}
- {const GL={right:'Derecha',left:'Izquierda',up:'Arriba',down:'Abajo',forward:'Acercar',backward:'Alejar',clockwise:'Giro horario',counterclockwise:'Giro antihorario',wave:'Saludo'};
-  const ev=se.events||[];
-  const rows=ev.slice(0,6).map(x=>x.type==='gesture'?['✋ Gesto <small>hace '+dur(x.age_s)+'</small>',esc(GL[x.value]||x.value)]:['💳 Tarjeta <small>hace '+dur(x.age_s)+'</small>',(x.text?'“'+esc(x.text)+'” ':'')+'<code>'+esc(x.value)+'</code>']);
-  if(!rows.length)rows.push(['—','Sin gestos ni tarjetas desde el arranque']);
+ // 2. Tarjetas NFC: lector y últimas lecturas (el sensor de gestos no se muestra, 24-dic).
+ {const c=se.cards||{},ev=(se.events||[]).filter(x=>x.type!=='gesture');
+  const rows=[['Lector',c.nfc_present?'NFC integrado':c.rfid2_present?'RFID2 en el puerto '+esc(c.rfid2_port):'<span class="bad">no encontrado</span>']];
+  ev.slice(0,6).forEach(x=>rows.push(['💳 <small>hace '+dur(x.age_s)+'</small>',(x.text?'“'+esc(x.text)+'” ':'')+'<code>'+esc(x.value)+'</code>']));
+  if(!ev.length)rows.push(c.last_uid?['Última tarjeta','<code>'+esc(c.last_uid)+'</code>'+(c.last_text?' “'+esc(c.last_text)+'”':'')+' ('+ago(c.age_s)+')']:['Lecturas','ninguna desde el arranque']);
   const top=ev.length?ev[0].seq:0;
-  h+=`<section${top>lastSeq&&lastSeq>=0?' class="new"':''}><h2>Avisos (gestos y NFC)</h2><table>${rows.map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</table></section>`;
+  h+=`<section${top>lastSeq&&lastSeq>=0?' class="new"':''}><h2>Tarjetas NFC</h2><table>${rows.map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</table></section>`;
   lastSeq=top;}
- h+=card('Firmware',[['Variant',esc(f.variant)],['Version',esc(f.version)],['Built',esc(f.built)],['Uptime',dur(f.uptime_s)],['Último reinicio',esc(f.reset_reason)],['Heap free',(f.heap_free/1024).toFixed(0)+' KB'],['PSRAM free',(f.psram_free/1048576).toFixed(2)+' MB']]);
- h+=card('Wi-Fi',[['Connected',yn(w.connected)],['SSID',esc(w.ssid)],['RSSI',esc(w.rssi)+' dBm'],['IP',esc(w.ip)],['Punto Wi-Fi','<code>'+esc(w.bssid)+'</code> · canal '+esc(w.channel)],['Conectado desde hace',w.connected?dur(w.connected_s):'—'],['Cortes desde el arranque',esc(w.drops)+(w.last_drop_reason?' <small>(último hace '+dur(w.last_drop_age_s)+', motivo '+esc(w.last_drop_reason)+')</small>':'')],['Cambios por señal floja',esc(w.roams)]]);
- h+=card('Face',[['Face',esc(fa.name)],['State',esc(fa.state)],['Since activity',dur(fa.s_since_activity)],['Overlay',yn(fa.overlay)]]);
+ // 3. Qué está haciendo el robot.
  {const mo=d.modes||{},rm=(mo.reminders&&mo.reminders.reminders)||[],po=mo.pomodoro||{};
-  h+=card('Modos',[['Modo noche',yn(mo.night)],['Reposo',esc(mo.standby_level)+' · ritmo '+esc(mo.standby_pace)],['Pantalla',esc(mo.display_applied)+' / '+esc(mo.display_saved)+(mo.auto_dim?' (auto'+(mo.light_sensor?', luz '+esc(mo.ambient):', sin sensor')+')':'')],['LEDs',esc(mo.led_pct)+' %'],['Alarma',mo.alarm_ringing?'<b>sonando</b>':'no'],['Recordatorios',rm.length?rm.map(x=>'#'+esc(x.id)+' en '+dur(x.in_s)+': '+esc(x.text||'')).join('<br>'):'ninguno'],['Pomodoro',po.active?esc(po.phase==='work'?'trabajo':'descanso')+' '+esc(po.cycle)+'/'+esc(po.cycles)+' · quedan '+dur(po.left_s):'parado']]);}
- h+=card('Servos',[['Ready',yn(s.ready)],['Yaw',s.ready?esc(s.yaw_deg)+'°'+(s.yaw_moving?' (moving)':''):'—'],['Pitch',s.ready?esc(s.pitch_deg)+'°'+(s.pitch_moving?' (moving)':''):'—'],['Last target',esc(s.target_yaw_deg)+'° / '+esc(s.target_pitch_deg)+'°'],['Gesture',esc(s.gesture)],['Last command',dur(s.last_command_age_s)+' ago'],['Limits','yaw '+esc(s.yaw_limits)+'°, pitch '+esc(s.pitch_limits)+'°']]);
- h+=card('Power',p.valid?[['Battery',esc(p.battery_mv)+' mV ('+esc(p.battery_pct)+' %)'],['Charging',esc(p.charging)],['VBUS',esc(p.vbus_mv)+' mV']]:[['Status','not read yet']]);
- h+=card('IMU',i.valid?[['Accel (g)',[i.ax,i.ay,i.az].map(esc).join(' / ')],['Gyro (°/s)',[i.gx,i.gy,i.gz].map(esc).join(' / ')]]:[['Status','unavailable']]);
- h+=card('LEDs & audio',[['LED colour',sw(l.color)+(l.uniform?'':' (per-LED)')],['Glow',l.effect?sw(l.effect):'none'],['Efecto',l.anim?({breathe:'respirar',wave:'ola',rainbow:'arcoíris girando',random:'aleatorio'}[l.anim]||esc(l.anim)):'ninguno'],['Mic',esc(a.mic)],['Playing',yn(a.playing)],a.music!==undefined?['Music',esc(a.music)]:null]);
- if(d.voice){const v=d.voice;h+=card('Voice commands',[['Enabled',yn(v.enabled)],['Wake word',esc(v.wake_word)],['Listening',yn(v.listening_for_command)],['Last wake',v.last_wake_age_ms!=null?dur(Math.floor(v.last_wake_age_ms/1000))+' ago':'—'],['Last command',v.last_command?esc(v.last_command)+' ('+dur(Math.floor(v.last_command_age_ms/1000))+' ago)':'—'],['Wakes / commands',esc(v.wake_count)+' / '+esc(v.command_count)]]);}
- const e=se.env3,ge=se.gesture,c=se.cards;
- h+=card('ENV',[['Present',yn(e.present)],['Model',esc(e.model)],['Port',esc(e.port)],['Temperature',e.temperature!=null?esc(e.temperature)+' °C':'—'],['Humidity',e.humidity!=null?esc(e.humidity)+' %':'—'],['Pressure',e.pressure!=null?esc(e.pressure)+' hPa':'—'],['Gas',e.gas_ohm!=null?esc((e.gas_ohm/1000).toFixed(1))+' kΩ':'—'],['Gas state',esc(e.gas_state)],['Read',e.age_s!=null?dur(e.age_s)+' ago':'—']]);
- h+=card('Gesture & cards',[['Gesture unit',yn(ge.present)+(ge.present?' — port '+esc(ge.port):'')],['Last gesture',ge.last?esc(ge.last)+' ('+dur(ge.age_s)+' ago)':'—'],['Built-in NFC',yn(c.nfc_present)],['Unit RFID2',yn(c.rfid2_present)+(c.rfid2_present?' — port '+esc(c.rfid2_port):'')],['Last card',c.last_uid?'<code>'+esc(c.last_uid)+'</code>'+(c.last_text?' “'+esc(c.last_text)+'”':'')+' ('+dur(c.age_s)+' ago)':'—']]);
- const gr=[['5 V out',yn(g.ext_5v_output)],['VBUS / battery',esc(g.vbus_mv)+' / '+esc(g.battery_mv)+' mV'],['Scanned',g.age_ms!=null?dur(Math.floor(g.age_ms/1000))+' ago':'—']];
- (g.ports||[]).forEach(o=>{const ack=a=>a&&a.length?a.map(x=>'0x'+x.toString(16).padStart(2,'0')).join(' '):'none';
-  gr.push([esc(o.port),o.skipped?esc(o.skipped):`yellow G${o.yellow_sda_pin}=${o.idle_yellow} white G${o.white_scl_pin}=${o.idle_white}<br>I2C: ${ack(o.acks)}<br>swapped: ${ack(o.acks_swapped)}`]);});
- h+=card('Grove B / C',gr);
+  h+=card('Modos',[['Estado',mo.sleep?'dormido':'despierto'],['Modo noche',yn(mo.night)],['Reposo',esc(mo.standby_level)+' · ritmo '+esc(mo.standby_pace)],['Subtítulos',mo.subtitles?'sí · letra '+esc(mo.subtitle_size)+' %':'no'],['Alarma',mo.alarm_ringing?'<b>sonando</b>':'no'],['Recordatorios',rm.length?rm.map(x=>'#'+esc(x.id)+' en '+dur(x.in_s)+': '+esc(x.text||'')).join('<br>'):'ninguno'],['Pomodoro',po.active?esc(po.phase==='work'?'trabajo':'descanso')+' '+esc(po.cycle)+'/'+esc(po.cycles)+' · quedan '+dur(po.left_s):'parado']]);}
+ h+=card('Cara',[['Cara',esc(fa.name)],['Estado',esc(fa.state)],['Sin actividad desde hace',dur(fa.s_since_activity)],['Aviso en pantalla',yn(fa.overlay)]]);
+ h+=card('Cabeza (servos)',[['Listos',yn(s.ready)],['Giro (yaw)',s.ready?esc(s.yaw_deg)+'°'+(s.yaw_moving?' (moviéndose)':''):'—'],['Inclinación (pitch)',s.ready?esc(s.pitch_deg)+'°'+(s.pitch_moving?' (moviéndose)':''):'—'],['Último destino',esc(s.target_yaw_deg)+'° / '+esc(s.target_pitch_deg)+'°'],['Movimiento',esc(s.gesture)],['Última orden',ago(s.last_command_age_s)],['Límites','giro '+esc(s.yaw_limits)+'°, inclinación '+esc(s.pitch_limits)+'°']]);
+ {const mo=d.modes||{};
+  h+=card('Luces, pantalla y sonido',[['Color',sw(l.color)+(l.uniform?'':' (por LED)')],['Resplandor',l.effect?sw(l.effect):'ninguno'],['Efecto',l.anim?({breathe:'respirar',wave:'ola',rainbow:'arcoíris girando',random:'aleatorio'}[l.anim]||esc(l.anim)):'ninguno'],['LEDs',esc(mo.led_pct)+' %'],['Pantalla',esc(mo.display_applied)+' / '+esc(mo.display_saved)+(mo.auto_dim?' (auto'+(mo.light_sensor?', luz '+esc(mo.ambient):', sin sensor')+')':'')],['Volumen',a.volume_pct!=null?esc(a.volume_pct)+' %':'—'],['Micrófono',esc(a.mic)],['Sonando',yn(a.playing)],a.music!==undefined?['Música SD',a.music==='off'?'parada':esc(a.music)]:null]);}
+ if(d.voice){const v=d.voice;h+=card('Órdenes de voz',[['Activadas',yn(v.enabled)],['Palabra',esc(v.wake_word)],['Escuchando',yn(v.listening_for_command)],['Última llamada',v.last_wake_age_ms!=null?ago(Math.floor(v.last_wake_age_ms/1000)):'—'],['Última orden',v.last_command?esc(v.last_command)+' ('+ago(Math.floor(v.last_command_age_ms/1000))+')':'—'],['Llamadas / órdenes',esc(v.wake_count)+' / '+esc(v.command_count)]]);}
+ // 4. Técnico: energía, red, firmware, sensores internos.
+ h+=card('Batería',p.valid?[['Batería',esc(p.battery_mv)+' mV ('+esc(p.battery_pct)+' %)'],['Cargando',esc(p.charging)],['USB (VBUS)',esc(p.vbus_mv)+' mV']]:[['Estado','aún sin leer']]);
+ h+=card('Wi-Fi',[['Conectado',yn(w.connected)],['Red',esc(w.ssid)],['Señal',esc(w.rssi)+' dBm'],['IP',esc(w.ip)],['Punto Wi-Fi','<code>'+esc(w.bssid)+'</code> · canal '+esc(w.channel)],['Conectado desde hace',w.connected?dur(w.connected_s):'—'],['Cortes desde el arranque',esc(w.drops)+(w.last_drop_reason?' <small>(último hace '+dur(w.last_drop_age_s)+', motivo '+esc(w.last_drop_reason)+')</small>':'')],['Cambios por señal floja',esc(w.roams)]]);
+ h+=card('Firmware',[['Versión',esc(f.variant)+' '+esc(f.version)],['Compilado',esc(f.built)],['Encendido desde hace',dur(f.uptime_s)],['Último reinicio',esc(f.reset_reason)],['Memoria libre',(f.heap_free/1024).toFixed(0)+' KB'],['PSRAM libre',(f.psram_free/1048576).toFixed(2)+' MB']]);
+ h+=card('Movimiento (IMU)',i.valid?[['Aceleración (g)',[i.ax,i.ay,i.az].map(esc).join(' / ')],['Giro (°/s)',[i.gx,i.gy,i.gz].map(esc).join(' / ')]]:[['Estado','no disponible']]);
+ const gr=[['Salida 5 V',yn(g.ext_5v_output)],['VBUS / batería',esc(g.vbus_mv)+' / '+esc(g.battery_mv)+' mV'],['Revisado',g.age_ms!=null?ago(Math.floor(g.age_ms/1000)):'—']];
+ (g.ports||[]).forEach(o=>{const ack=a=>a&&a.length?a.map(x=>'0x'+x.toString(16).padStart(2,'0')).join(' '):'ninguno';
+  gr.push([esc(o.port),o.skipped?esc(o.skipped):`amarillo G${o.yellow_sda_pin}=${o.idle_yellow} blanco G${o.white_scl_pin}=${o.idle_white}<br>I2C: ${ack(o.acks)}<br>al revés: ${ack(o.acks_swapped)}`]);});
+ h+=card('Puertos Grove',gr);
  const ph=d.photo||{};
- h+=`<section><h2>Last photo</h2>${ph.available?`<img id="ph" alt="last photo" style="width:100%;border-radius:6px;display:block" src="/status/last-photo.jpg?seq=${esc(ph.seq)}"><div style="color:var(--mute);margin-top:6px">${dur(ph.age_s)} ago · taken ${new Date(Date.now()-ph.age_s*1000).toLocaleTimeString()} · ${(ph.bytes/1024).toFixed(0)} KB</div>`:'No photo since boot'}</section>`;
+ h+=`<section><h2>Última foto</h2>${ph.available?`<img id="ph" alt="última foto" style="width:100%;border-radius:6px;display:block" src="/status/last-photo.jpg?seq=${esc(ph.seq)}"><div style="color:var(--mute);margin-top:6px">hace ${dur(ph.age_s)} · a las ${new Date(Date.now()-ph.age_s*1000).toLocaleTimeString()} · ${(ph.bytes/1024).toFixed(0)} KB</div>`:'Ninguna desde el arranque'}</section>`;
  $('#m').innerHTML=h;
 }
 let busy=false,lastSeq=-1,hist=null,lastD=null;
-async function tick(){if(busy)return;busy=true;try{const r=await fetch('/status.json',{cache:'no-store'});{const d=await r.json();render(d);try{radioInfo(d)}catch(e){}try{danceInfo(d)}catch(e){}try{soloInfo(d)}catch(e){}try{tgSync(d)}catch(e){}try{szSync(d)}catch(e){}}$('#st').textContent='updated '+new Date().toLocaleTimeString();}catch(e){$('#st').textContent='offline: '+e.message}busy=false}
-$('#rs').onclick=async()=>{const b=$('#rs');b.disabled=true;try{const r=await fetch('/status/rescan-grove',{method:'POST'});if(!r.ok)$('#st').textContent='rescan refused ('+r.status+')';await tick();}finally{b.disabled=false}};
+async function tick(){if(busy)return;busy=true;try{const r=await fetch('/status.json',{cache:'no-store'});{const d=await r.json();render(d);try{radioInfo(d)}catch(e){}try{danceInfo(d)}catch(e){}try{soloInfo(d)}catch(e){}try{tgSync(d)}catch(e){}try{szSync(d)}catch(e){}}$('#st').textContent='actualizado '+new Date().toLocaleTimeString();}catch(e){$('#st').textContent='sin conexión: '+e.message}busy=false}
+$('#rs').onclick=async()=>{const b=$('#rs');b.disabled=true;try{const r=await fetch('/status/rescan-grove',{method:'POST'});if(!r.ok)$('#st').textContent='revisión rechazada ('+r.status+')';await tick();}finally{b.disabled=false}};
 tick();setInterval(tick,2000);loadHist();setInterval(loadHist,60000);
 // Action buttons (18-dic): POST to the robot's own endpoints.
 async function act(p,b,btn){const o=$(btn&&btn.closest('#bai')?'#bres':'#ares');if(btn)btn.disabled=true;try{const r=await fetch(p,{method:'POST',headers:{'Content-Type':'application/json'},body:b||'{}'});let t='';try{const j=await r.json();t=j.success===false?('error: '+(j.error||r.status)):j.ack===false?'ahora no puede moverse':'hecho';}catch(e){t=r.ok?'hecho':('error '+r.status);}o.textContent=(btn?btn.textContent+': ':'')+t+' · '+new Date().toLocaleTimeString();}catch(e){o.textContent='sin conexión: '+e.message}finally{if(btn)btn.disabled=false;setTimeout(tick,400);}}
@@ -522,8 +526,7 @@ $('#radd').onclick=()=>{const x=rIn();if(!x)return;if(!x.n){$('#ares').textConte
 // Switches: show the robot's state, unless clicked in the last 5 s.
 let tgT=0;const tgs=[['#tsl',d=>!(d.modes&&d.modes.sleep),v=>['/sleep',{sleep:!v}]],['#tab',d=>!!(d.modes&&d.modes.auto_dim),v=>['/brightness',{auto:v}]],['#tsu',d=>!!(d.modes&&d.modes.subtitles),v=>['/subtitles',{enabled:v}]],['#tra',d=>!!(d.radio&&d.radio.on),v=>['/radio/cmd',{action:v?'play':'stop'}]]];
 tgs.forEach(([id,,mk])=>{$(id).onchange=e=>{tgT=Date.now();const [p,b]=mk(e.target.checked);act(p,JSON.stringify(b),null);};});
-function szSync(d){szS.sync(d.modes&&d.modes.subtitle_size||null);svS.sync(d.audio&&d.audio.music_volume!=null?d.audio.music_volume:null);
- const r=d.radio,live=!!(r&&r.age_s<=15);$('#rvol').disabled=!live;rvS.sync(live&&r.volume!=null?r.volume:null);if(!live)$('#rvolv').textContent='—';}
+function szSync(d){szS.sync(d.modes&&d.modes.subtitle_size||null);gvS.sync(d.audio&&d.audio.volume_pct!=null?d.audio.volume_pct:null);}
 // Sliders (19-dic): the label follows while dragging; the order goes on release.
 // For 5 s after the last touch the robot's value doesn't move the slider.
 function slider(id,lab,fmt,send){const el=$(id);const o={t:0};
@@ -531,13 +534,13 @@ function slider(id,lab,fmt,send){const el=$(id);const o={t:0};
  el.onchange=()=>{o.t=Date.now();$(lab).textContent=fmt(+el.value);send(+el.value);};
  o.sync=v=>{if(v==null||isNaN(v)||Date.now()-o.t<5000)return;el.value=v;$(lab).textContent=fmt(+el.value);};return o;}
 const szS=slider('#asz','#aszv',v=>v+' %',v=>act('/subtitles',JSON.stringify({size_pct:v}),null));
-const svS=slider('#svol','#svolv',v=>Math.round(v*100/255)+' %',v=>act('/sd/volume',JSON.stringify({volume:v}),null));
-const rvS=slider('#rvol','#rvolv',v=>v+'',v=>act('/radio/cmd',JSON.stringify({action:'volume',volume:v}),null));
+// One volume for voice, radio, SD music and sounds (24-dic).
+const gvS=slider('#gvol','#gvolv',v=>v+' %',v=>act('/sd/volume',JSON.stringify({pct:v}),null));
 function tgSync(d){$('#tra').disabled=!(d.radio&&d.radio.age_s<=15);if(Date.now()-tgT<5000)return;tgs.forEach(([id,get])=>{$(id).checked=get(d)&&!$(id).disabled;});$('#tsll').textContent=(d.modes&&d.modes.sleep)?'dormido':'despierto';}
 let rsKeys='';
 function radioInfo(d){const r=d.radio,el=$('#rst');if(!r||r.age_s>15){rCur='';$('#rrm').style.display='none';$('#rmsg').textContent='';}if(!r){el.textContent='sin datos del PC';return;}
  if(r.age_s>15){el.textContent='PC desconectado (abre Claude Desktop)';return;}
- rCur=r.on&&r.key?String(r.key):'';{const cu=Array.isArray(r.custom)?r.custom:[];$('#rrm').style.display=rCur&&cu.includes(rCur)?'':'none';$('#rmsg').textContent=r.message||'';}el.textContent=r.on?('Radio: '+(r.station||r.key||'?')+' · volumen '+(r.volume!=null?r.volume:'?')):'Radio: apagada';
+ rCur=r.on&&r.key?String(r.key):'';{const cu=Array.isArray(r.custom)?r.custom:[];$('#rrm').style.display=rCur&&cu.includes(rCur)?'':'none';$('#rmsg').textContent=r.message||'';}el.textContent=r.on?('Radio: '+(r.station||r.key||'?')):'Radio: apagada';
  const st=Array.isArray(r.stations)?r.stations:[],k=JSON.stringify(st);
  if(k!==rsKeys){rsKeys=k;const s=$('#rsel');s.length=1;st.forEach(x=>{if(Array.isArray(x)&&x.length>=2){const o=document.createElement('option');o.value=x[0];o.textContent=x[1];s.appendChild(o);}});}
  {const s=$('#rsel');if(document.activeElement!==s&&Date.now()-rSelT>8000){const want=r.on&&r.key?String(r.key):'';s.value=[...s.options].some(o=>o.value===want)?want:'';}}}

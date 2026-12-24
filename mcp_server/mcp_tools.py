@@ -117,10 +117,54 @@ def _subtitle_limit(size_pct: int) -> int:
     return max(20, min(64, 2 * per_line - 6))
 
 
-def _start_subtitles(client: Any, text: str, delay: float = 1.0) -> None:
+# 24-dic: subtitles came out before the voice (both robots). The robot first
+# downloads the whole WAV, stops the mic (200 ms) and starts the speaker, so
+# a fixed delay after /play was too short. Now, for WAV speech, the subtitle
+# waits until the robot reports that playback started, then this much more
+# (the lines start with ~200 ms of silence).
+SUBTITLE_LEAD_S = max(0.0, env_float("STACKCHAN_SUBTITLE_LEAD_MS", 100.0) / 1000.0)
+SUBTITLE_START_WAIT_S = 10.0   # give up waiting for the start after this
+SUBTITLE_POLL_S = 0.1
+
+
+def _wav_seconds(wav_path: Any) -> float | None:
+    """Length of a WAV in seconds (None if it can't be read)."""
+    try:
+        import wave
+        with wave.open(str(wav_path), "rb") as w:
+            rate = w.getframerate()
+            return w.getnframes() / rate if rate else None
+    except Exception:
+        return None
+
+
+def _wait_robot_playback_start(client: Any, baseline_started_ms: Any) -> bool:
+    """Poll the robot until a NEW playback has started (started_ms differs
+    from the one read before /play; without a baseline, until it plays)."""
+    deadline = time.monotonic() + SUBTITLE_START_WAIT_S
+    while time.monotonic() < deadline:
+        try:
+            st = client.playback_status(timeout=1.5)
+            started = st.get("started_ms")
+            if baseline_started_ms is not None:
+                if started and started != baseline_started_ms:
+                    return True
+            elif st.get("playing"):
+                return True
+        except Exception:
+            pass
+        time.sleep(SUBTITLE_POLL_S)
+    return False
+
+
+def _start_subtitles(client: Any, text: str, delay: float = 1.0, *,
+                     wait_start: bool = False, baseline_started_ms: Any = None,
+                     audio_seconds: float | None = None) -> None:
     """Subtitles (tanda 2): show what the robot says, piece by piece, from a
     background thread so speech never waits for it. Only in direct transport
-    and only when the robot has them switched on (cached check)."""
+    and only when the robot has them switched on (cached check).
+    wait_start: first wait until the robot starts playing (WAV speech), then
+    `delay`. audio_seconds: the voice's length, to pace the pieces with it."""
     if getattr(getattr(client, "config", None), "transport", "direct") != "direct":
         return
 
@@ -128,10 +172,19 @@ def _start_subtitles(client: Any, text: str, delay: float = 1.0) -> None:
         try:
             if not client.subtitles_on_cached():
                 return
-            time.sleep(delay)  # roughly when the voice starts
+            if wait_start and not _wait_robot_playback_start(client, baseline_started_ms):
+                return  # never started (or already over): no subtitle
+            time.sleep(delay)  # roughly when the voice is heard
             size = client.subtitle_size_cached() if hasattr(client, "subtitle_size_cached") else 100
-            for piece in _subtitle_pieces(text, _subtitle_limit(size)):
-                ms = max(1500, 75 * len(piece))
+            pieces = _subtitle_pieces(text, _subtitle_limit(size))
+            chars = max(1, sum(len(p) for p in pieces))
+            per_char_ms = 75.0
+            if audio_seconds and audio_seconds > 0.3:
+                per_char_ms = max(40.0, min(120.0, audio_seconds * 1000.0 / chars))
+            for i, piece in enumerate(pieces):
+                ms = int(per_char_ms * len(piece))
+                if len(pieces) == 1 or i == len(pieces) - 1:
+                    ms = max(1500, ms)  # the last piece stays a bit longer
                 client.subtitle(piece, ms + 400)
                 time.sleep(ms / 1000)
         except Exception:
@@ -295,7 +348,7 @@ def register_tools(mcp, client: Any, config: StackchanConfig, image_cls):
             text_len=len(text),
         )
         radio_yield(client)  # web radio on this robot pauses while it speaks
-        _start_subtitles(client, text, delay=0.3 if wav_path is not None else 1.0)
+        # Subtitles: started below, once we know how this line is played.
         if config.transport == "direct" and track_face:
             signal_face_tracking(
                 "stackchan_say",
@@ -309,6 +362,7 @@ def register_tools(mcp, client: Any, config: StackchanConfig, image_cls):
                 pass  # prepared WAV: go straight to WAV playback
             elif can_stream_pcm(config):
                 pcm_started = time.perf_counter()
+                _start_subtitles(client, text, delay=1.0)  # streamed: plays as it arrives
                 try:
                     result = post_preferred_pcm_stream(client, text, lang, config)
                     if result.get("success"):
@@ -429,6 +483,10 @@ def register_tools(mcp, client: Any, config: StackchanConfig, image_cls):
 
             # Idempotent; also takes the port over if another process held it.
             start_audio_server(config.audio_serve_port)
+            # Subtitles wait for the robot to really start this line (24-dic).
+            _start_subtitles(client, text, delay=SUBTITLE_LEAD_S, wait_start=True,
+                             baseline_started_ms=baseline_started_ms,
+                             audio_seconds=_wav_seconds(wav_path))
             t0 = time.perf_counter()
             result = client.play(audio_url(config.mac_ip, config.audio_serve_port, wav_path.name))
             wav_timing["play_post"] = timing_ms(t0)

@@ -14,6 +14,7 @@
 #include <queue>
 
 #include "audio_gate.h"
+#include "audio_volume.h"
 #include "camera_service.h"
 #include "config_loader.h"
 #include "face_service.h"
@@ -337,8 +338,9 @@ static bool writeUdpI2sFrame(const uint8_t* frame) {
     }
     int16_t out[PCM_UDP_FRAME_SAMPLES * 2];
     const int16_t* in = (const int16_t*)frame;
+    const int32_t gain = audioStreamGainQ8();  // single volume (24-dic)
     for (size_t i = 0; i < PCM_UDP_FRAME_SAMPLES; ++i) {
-        int16_t sample = in[i];
+        const int16_t sample = gain >= 256 ? in[i] : (int16_t)(((int32_t)in[i] * gain) / 256);
         out[i * 2] = sample;
         out[i * 2 + 1] = sample;
     }

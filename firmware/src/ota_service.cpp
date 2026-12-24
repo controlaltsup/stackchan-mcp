@@ -12,6 +12,7 @@
 #include "camera_service.h"
 #include "config_loader.h"
 #include "dance_service.h"
+#include "env_history.h"
 #include "face_service.h"
 #include "idle_face.h"
 #include "led_service.h"
@@ -314,6 +315,7 @@ void serviceOta() {
     const uint32_t elapsed = millis() - s_stateMs;
     if (s_state == OtaState::RESTARTING && elapsed >= OTA_RESTART_MS) {
         setLedHeartbeat(false);  // the LEDs keep their last colour across a restart
+        envHistoryFlushNow();    // the last minutes of the 24 h history
         ESP.restart();
     }
     if (s_state == OtaState::RECEIVING && elapsed >= OTA_SILENCE_MS) abandon("the firmware stopped arriving");

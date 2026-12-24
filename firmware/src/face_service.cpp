@@ -14,6 +14,7 @@
 #include <AnimatedGIF.h>
 #else
 #include "avatar_face.h"
+#include "jpeg_progressive.h"
 #include "pcm_stream_service.h"
 #include "playback_service.h"
 #endif
@@ -724,8 +725,14 @@ bool extendOverlay(uint32_t id, uint32_t durationMs) {
     return true;
 }
 
-// Reads width and height from the JPEG frame header (SOF marker).
-static bool jpegSize(const uint8_t* d, size_t len, uint16_t* w, uint16_t* h) {
+size_t photoSparePsram() {
+    static constexpr size_t PSRAM_KEEP = 3 * 1024 * 1024;
+    const size_t freePsram = ESP.getFreePsram();
+    return freePsram > PSRAM_KEEP ? freePsram - PSRAM_KEEP : 0;
+}
+
+// Reads width, height and kind of JPEG from the frame header (SOF marker).
+static bool jpegSize(const uint8_t* d, size_t len, uint16_t* w, uint16_t* h, bool* progressive) {
     if (len < 4 || d[0] != 0xFF || d[1] != 0xD8) return false;
     size_t i = 2;
     while (i + 9 <= len) {
@@ -738,6 +745,7 @@ static bool jpegSize(const uint8_t* d, size_t len, uint16_t* w, uint16_t* h) {
         if (m >= 0xC0 && m <= 0xCF && m != 0xC4 && m != 0xC8 && m != 0xCC) {
             *h = (d[i + 5] << 8) | d[i + 6];
             *w = (d[i + 7] << 8) | d[i + 8];
+            *progressive = m == 0xC2;
             return *w > 0 && *h > 0;
         }
         i += 2 + ((d[i + 2] << 8) | d[i + 3]);
@@ -745,31 +753,63 @@ static bool jpegSize(const uint8_t* d, size_t len, uint16_t* w, uint16_t* h) {
     return false;
 }
 
+bool isProgressiveJpeg(const uint8_t* jpegData, size_t jpegLen) {
+    uint16_t w, h;
+    bool progressive = false;
+    return jpegSize(jpegData, jpegLen, &w, &h, &progressive) && progressive;
+}
+
 bool showJpegFullScreen(const uint8_t* jpegData, size_t jpegLen, uint32_t durationMs) {
     if (jpegData == nullptr || jpegLen == 0 || display_mutex == nullptr || bootSplashHolding()) {
         return false;
     }
+    const int32_t sw = M5.Display.width();
+    const int32_t sh = M5.Display.height();
+    uint16_t w = 0;
+    uint16_t h = 0;
+    bool progressive = false;
+    const bool sizeKnown = jpegSize(jpegData, jpegLen, &w, &h, &progressive);
+    // M5GFX cannot read progressive JPEGs: decode those here first, already at
+    // screen size, while the previous picture stays on the screen.
+    uint16_t* photo = nullptr;
+    if (progressive) {
+        photo = static_cast<uint16_t*>(ps_malloc(sw * sh * sizeof(uint16_t)));
+        if (!photo) return false;
+        const uint32_t start = millis();
+        const bool ok = decodeProgressiveJpeg(jpegData, jpegLen, photo, sw, sh, photoSparePsram(), ps_malloc);
+        Serial.printf("[FACE] progressive JPEG %ux%u %s in %u ms\n", w, h, ok ? "decoded" : "not readable or too large",
+                      (unsigned)(millis() - start));
+        if (!ok) {
+            free(photo);
+            return false;
+        }
+    }
     overlay_gen.fetch_add(1);
-    camera_preview_until_ms.store(millis() + durationMs);
+    // Long enough for a slow decode; the real time starts once it is drawn.
+    camera_preview_until_ms.store(millis() + durationMs + 30000);
     camera_preview_active.store(true);
     if (!takeDisplay(pdMS_TO_TICKS(2000))) {
         camera_preview_active.store(false);
         gif_changed = true;
+        free(photo);
         return false;
+    }
+    if (photo) {
+        M5.Display.pushImage(0, 0, sw, sh, reinterpret_cast<const lgfx::rgb565_t*>(photo));
+        camera_preview_until_ms.store(millis() + durationMs);
+        releaseDisplay();
+        free(photo);
+        return true;
     }
     M5.Display.fillScreen(TFT_BLACK);
     // Fill the whole screen without distorting the photo (owner, 23-dic): scale
     // so both axes cover it and crop what is left over. The crop is centred
     // sideways; on tall photos 1/3 comes off the top and 2/3 off the bottom,
     // because heads are usually in the upper half.
-    const int32_t sw = M5.Display.width();
-    const int32_t sh = M5.Display.height();
     float zoom = 0.0f;  // 0 = fit inside the screen (only if the size is unreadable)
     int32_t offX = 0;
     int32_t offY = 0;
-    uint16_t w = 0;
-    uint16_t h = 0;
-    if (jpegSize(jpegData, jpegLen, &w, &h)) {
+    if (sizeKnown) {
         zoom = std::max(static_cast<float>(sw) / w, static_cast<float>(sh) / h);
         // The decoder halves big photos first and drops the last odd pixels:
         // one pixel of margin keeps a black line off the edge.
@@ -779,6 +819,7 @@ bool showJpegFullScreen(const uint8_t* jpegData, size_t jpegLen, uint32_t durati
     }
     const bool drawn = M5.Display.drawJpg(jpegData, static_cast<uint32_t>(jpegLen), 0, 0,
                                           sw, sh, offX, offY, zoom, zoom);
+    camera_preview_until_ms.store(millis() + durationMs);
     releaseDisplay();
     if (!drawn) {
         camera_preview_active.store(false);

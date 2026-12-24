@@ -2147,10 +2147,23 @@ static void updateSlideshow() {
     }
     const String path = (s_slideDir.endsWith("/") ? s_slideDir : s_slideDir + "/") + s_slides[s_slideIndex++];
     size_t len = 0;
-    uint8_t* jpg = sdReadFile(path, &len, 400 * 1024);
+    // Up to 2 MB per photo (owner, 24-dic), as long as 3 MB of PSRAM stay free
+    // for voice, music and camera. While SD music plays or the mic records only
+    // the quick ones: up to 400 KB and not progressive (the rest hold up loop()).
+    static constexpr size_t PHOTO_SMALL = 400 * 1024;
+    static constexpr size_t PHOTO_MAX = 2 * 1024 * 1024;
+    size_t maxLen = PHOTO_SMALL;
+    const bool busy = isMusicPlaying() || isMicRecordingActive();
+    if (!busy) {
+        maxLen = constrain(photoSparePsram(), PHOTO_SMALL, PHOTO_MAX);
+    }
+    uint8_t* jpg = sdReadFile(path, &len, maxLen);
     bool shown = false;
     if (jpg) {
-        shown = showJpegFullScreen(jpg, len, s_slideMs + 3000);
+        // The margin covers reading and decoding the next photo.
+        if (!busy || !isProgressiveJpeg(jpg, len)) {
+            shown = showJpegFullScreen(jpg, len, s_slideMs + 15000);
+        }
         free(jpg);
     }
     static int s_slideFails = 0;
@@ -2158,6 +2171,11 @@ static void updateSlideshow() {
     if (!shown) Serial.printf("[SLIDES] skip %s\n", path.c_str());
     if (s_slideFails >= s_slideCount) {
         s_slideFails = 0;
+        if (busy) {  // they may only be waiting for the music or the mic
+            s_slideShown = false;
+            s_slideNextMs = millis() + 5000;
+            return;
+        }
         stopSlideshow("no photo could be shown");
         return;
     }

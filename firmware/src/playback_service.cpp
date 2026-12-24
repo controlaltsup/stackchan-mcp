@@ -229,6 +229,10 @@ static constexpr uint8_t kAw88298Addr = 0x36;
 static constexpr uint32_t kAmpI2cHz = 400000;
 static constexpr uint32_t kAmpRearmDelayMs = 40;
 static bool s_ampNeedsRearm = false;
+// 0x01 and 0x0C as the last re-arm found them, before rewriting the registers
+// (0xFFFF: no re-arm for this play). Only for the audio diary.
+static uint16_t s_ampPreSysst = 0xFFFF;
+static uint16_t s_ampPreLevel = 0xFFFF;
 
 static uint16_t aw88298ReadReg(uint8_t reg) {
     uint8_t buf[2] = {0xFF, 0xFF};
@@ -242,6 +246,8 @@ static void aw88298WriteReg(uint8_t reg, uint16_t value) {
 }
 
 static void rearmSpeakerAmpIfStarted(const char* tag) {
+    s_ampPreSysst = 0xFFFF;
+    s_ampPreLevel = 0xFFFF;
     if (!s_ampNeedsRearm) return;
     s_ampNeedsRearm = false;
     // Same test as M5Unified's CoreS3 amp callback: the board may be detected as
@@ -251,6 +257,8 @@ static void rearmSpeakerAmpIfStarted(const char* tag) {
     if (!M5.Speaker.isRunning()) return;
     const uint16_t before = aw88298ReadReg(0x01);  // SYSST, for the log
     const uint16_t lvlBefore = aw88298ReadReg(0x0C);  // should already be 0x0064
+    s_ampPreSysst = before;
+    s_ampPreLevel = lvlBefore;
     aw88298WriteReg(0x04, 0x4000);  // I2SEN=0 (as M5Unified does on end)
     vTaskDelay(pdMS_TO_TICKS(2));
     // Write again the whole set M5Unified writes on begin (_speaker_enabled_cb_cores3):
@@ -287,6 +295,8 @@ struct AudioLogEntry {
     uint32_t bytes;
     uint32_t offset;
     uint32_t sampleRate;
+    uint16_t preSysst;  // 0x01 before the re-arm
+    uint16_t preLevel;  // 0x0C before the re-arm
     uint16_t startRegs[sizeof(kAudioLogStartRegs)];
     uint16_t endRegs[sizeof(kAudioLogEndRegs)];
     char tag[8];
@@ -323,6 +333,8 @@ static void audioLogStart(const char* tag, uint16_t channels, uint16_t bits, boo
     e.bits = (uint8_t)bits;
     e.align = (uint8_t)((uintptr_t)(s_currentAudioData + s_playbackState.pcmOffset) & 3);
     e.speakerBegun = speakerBegun;
+    e.preSysst = s_ampPreSysst;
+    e.preLevel = s_ampPreLevel;
     e.startVolume = M5.Speaker.getVolume();
     e.startChannelVolume = M5.Speaker.getChannelVolume(SPEAKER_PLAYBACK_CHANNEL);
     audioLogReadRegs(kAudioLogStartRegs, e.startRegs, sizeof(kAudioLogStartRegs));
@@ -357,11 +369,13 @@ bool writeAudioLogJson(String& out) {
         snprintf(buf, sizeof(buf),
                  "%s{\"start_ms\":%lu,\"type\":\"%s\",\"bytes\":%lu,\"offset\":%lu,\"rate\":%lu,"
                  "\"channels\":%u,\"bits\":%u,\"align\":%u,\"begun\":%s,\"vol\":%u,\"ch_vol\":%u,"
+                 "\"pre_sysst\":\"0x%04X\",\"pre_lvl\":\"0x%04X\","
                  "\"r01\":\"0x%04X\",\"r04\":\"0x%04X\",\"r05\":\"0x%04X\","
                  "\"r06\":\"0x%04X\",\"r0C\":\"0x%04X\",\"r61\":\"0x%04X\",\"end\":",
                  i ? "," : "", (unsigned long)e.startMs, e.tag, (unsigned long)e.bytes,
                  (unsigned long)e.offset, (unsigned long)e.sampleRate, e.channels, e.bits, e.align,
                  e.speakerBegun ? "true" : "false", e.startVolume, e.startChannelVolume,
+                 e.preSysst, e.preLevel,
                  r[0], r[1], r[2], r[3], r[4], r[5]);
         out += buf;
         if (!e.ended) {  // still playing

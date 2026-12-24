@@ -53,7 +53,11 @@ bool extendOverlay(uint32_t id, uint32_t durationMs);
 // Whole screen in one colour for durationMs (robots finding each other by camera).
 // Like showCameraPreview, but a photo of any size fills the screen: scaled
 // without distortion, and what does not fit is cropped.
+// Baseline and progressive JPEG.
 bool showJpegFullScreen(const uint8_t* jpegData, size_t jpegLen, uint32_t durationMs);
+bool isProgressiveJpeg(const uint8_t* jpegData, size_t jpegLen);
+// PSRAM a photo may use: what is free now minus 3 MB kept for voice, music and camera.
+size_t photoSparePsram();
 bool showColourScreen(uint8_t r, uint8_t g, uint8_t b, uint32_t durationMs);
 // Boot only (before Wi-Fi): show title/body in the overlay style plus a
 // small footer line for durationMs, blocking. Stays on screen afterwards

@@ -245,11 +245,18 @@ class MusicEar:
 
     def own_music(self) -> bool:
         """Is a robot itself playing music from its SD card? The radio is seen by
-        Autopilot.robots_busy. Raises if a robot does not answer."""
+        Autopilot.robots_busy. Raises if neither robot answers."""
+        silent = 0
         for robot in ("A", "B"):
             client = self.duo.client(robot)
-            resp = client.request("get", f"{client.base_url}/sd/status",
-                                  timeout=min(3.0, self.duo.config.http_probe_timeout))
+            try:
+                resp = client.request("get", f"{client.base_url}/sd/status",
+                                      timeout=min(3.0, self.duo.config.http_probe_timeout))
+            except Exception:
+                silent += 1
+                if silent == 2:
+                    raise
+                continue
             if resp.status_code == 200 and resp.json().get("playing"):
                 return True
         return False

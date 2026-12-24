@@ -6,6 +6,7 @@
 #include "http_server.h"
 #include "types.h"
 #include "servo_service.h"
+#include "dance_service.h"
 #include "camera_service.h"
 #include "face_service.h"
 #include "playback_service.h"
@@ -496,6 +497,38 @@ static void handleShake() {
     bool ack = servoShake(limited);
     if (ack) noteActivity(3000);
     Serial.printf("[HTTP] POST /shake%s\n", limited ? " (limited)" : "");
+    server.send(200, "application/json", ack ? "{\"success\":true,\"ack\":true}" : "{\"success\":true,\"ack\":false}");
+}
+
+// ────────────────────────────────────────────
+// POST /dance
+// body: {"name": "mezcla"} (a dance or figure of dance_service.h, or "parar")
+// → This robot dances alone, without the PC
+// ────────────────────────────────────────────
+static void handleDance() {
+    JsonDocument doc;
+    if (deserializeJson(doc, server.arg("plain")) != DeserializationError::Ok) {
+        server.send(400, "application/json", "{\"success\":false,\"error\":\"json parse error\"}");
+        return;
+    }
+    const char* name = doc["name"] | "";
+    Serial.printf("[HTTP] POST /dance -> %s\n", name);
+    if (!strcmp(name, "parar")) {
+        stopDance();
+        server.send(200, "application/json", "{\"success\":true}");
+        return;
+    }
+    if (!isDanceName(name)) {
+        server.send(400, "application/json", "{\"success\":false,\"error\":\"unknown dance\"}");
+        return;
+    }
+    wakeForCommand();
+    noteActivity(0);
+    if (!isServoReady()) {
+        server.send(503, "application/json", "{\"success\":false,\"error\":\"servo not ready\"}");
+        return;
+    }
+    bool ack = startDance(name);
     server.send(200, "application/json", ack ? "{\"success\":true,\"ack\":true}" : "{\"success\":true,\"ack\":false}");
 }
 
@@ -1920,6 +1953,7 @@ void initHttpServer() {
     httpServer.on("/home",         HTTP_POST, handleHome);
     httpServer.on("/nod",          HTTP_POST, handleNod);
     httpServer.on("/shake",        HTTP_POST, handleShake);
+    httpServer.on("/dance",        HTTP_POST, handleDance);
     httpServer.on("/servo/status", HTTP_GET,  handleServoStatus);
     httpServer.on("/touch/status", HTTP_GET,  handleTouchStatus);
     httpServer.on("/playback/status", HTTP_GET, handlePlaybackStatus);
@@ -2173,6 +2207,7 @@ void executeFirmwareCommand(FirmwareCommand& command) {
         {"POST", "/home", handleHome},
         {"POST", "/nod", handleNod},
         {"POST", "/shake", handleShake},
+        {"POST", "/dance", handleDance},
         {"POST", "/play/pcm", handlePlayPcm},
     };
     server.outbound = &command;

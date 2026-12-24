@@ -231,11 +231,20 @@ def test_radio_on_a_robot_does_not_make_them_ask_all_the_time(s):
     assert s.tick(60) is False and s.robots["B"].asked <= 2
 
 
-def test_one_robot_off_does_not_slow_down_the_orders(s, monkeypatch):
-    def off(timeout=None):
-        raise OSError("off")
+def off(timeout=None):
+    raise OSError("off")
+
+
+def test_the_other_robot_dances_if_one_is_off(s, monkeypatch):
     s.robots["B"].ambient = 200
     monkeypatch.setattr(s.robots["A"], "playback_status", off)
+    assert s.tick(120) is True
+
+
+def test_no_robot_answering_does_not_slow_down_the_orders(s, monkeypatch):
+    s.robots["B"].ambient = 200
+    for robot in ("A", "B"):
+        monkeypatch.setattr(s.robots[robot], "playback_status", off)
     assert s.tick(120) is False and s.robots["B"].asked <= 3
 
 

@@ -8,7 +8,7 @@ import pytest
 
 from mcp_server import dances
 from mcp_server.dances import CENTRE, FIGURES, MODES, RANDOM_DANCES, DancePlayer, make_dance
-from mcp_server.duo import GLIDE_AVG_DPS, Y_MAX, Y_MIN, parse_colour
+from mcp_server.duo import Y_MAX, Y_MIN, parse_colour
 
 
 @pytest.mark.parametrize("name", FIGURES)
@@ -17,7 +17,7 @@ def test_figures_are_slow_closed_and_in_range(name):
     points = [path.at(i * dt) for i in range(int(path.seconds / dt) + 2)]
     assert math.dist(points[0], (0, 0)) < 1e-6 and math.dist(points[-1], (0, 0)) < 1e-6
     peak = max(math.dist(a, b) / dt for a, b in zip(points, points[1:]))
-    assert peak <= 1.5 * GLIDE_AVG_DPS  # never faster than a glide
+    assert peak <= 37  # a bit faster than a glide (30), as the owner asked on 23-dic; never brusque
     for _, dy in points:  # also when the figure or the partner is turned around
         assert Y_MIN <= CENTRE[1] - abs(dy) and CENTRE[1] + abs(dy) <= Y_MAX
     assert 1.5 <= path.seconds <= 10
@@ -109,6 +109,35 @@ def test_gives_up_when_a_robot_is_gone():
     with pytest.raises(RuntimeError, match="no responde"):
         DancePlayer(duo, parse_colour).play(short_dance("igual"))
     assert duo.tries["B"] == 3 + dances.MAX_MISSES
+
+
+def test_the_partner_dances_on_while_a_robot_is_gone(monkeypatch):
+    monkeypatch.setattr(dances, "REJOIN_S", 0.3)
+    duo = FakeDuo(fail=lambda r, n: r == "B" and 3 < n <= 3 + dances.MAX_MISSES)
+    # Meanwhile its head has moved by itself: it comes back from there, without a jump.
+    duo.position = lambda robot: duo.pos.update({robot: (20.0, 40.0)}) or duo.pos[robot]
+    player = DancePlayer(duo, parse_colour, carry_on=True)
+    player.play(short_dance("igual"))
+    assert player.dropped == {"B"} and not player.out
+    assert len(duo.moves["A"]) > len(duo.moves["B"]) > 5
+    assert max(steps_of(duo.moves["A"])) <= dances.MAX_STEP_DEG + 1e-6
+    assert max(steps_of([(0.0, 20.0, 40.0), *duo.moves["B"][3:]])) <= dances.MAX_STEP_DEG + 1e-6
+
+
+def test_one_robot_dances_alone_if_the_other_is_off():
+    duo = FakeDuo()
+    duo.pos["B"] = None
+    duo.position = lambda robot: None
+    player = DancePlayer(duo, parse_colour, carry_on=True, missing={"B"})
+    player.play(short_dance("igual"))
+    assert player.dropped == {"B"} and len(duo.moves["A"]) > 20 and duo.moves["B"] == []
+
+
+def test_carrying_on_needs_at_least_one_robot():
+    duo = FakeDuo(fail=lambda r, n: n > 3)
+    duo.position = lambda robot: None
+    with pytest.raises(RuntimeError, match="ningún robot"):
+        DancePlayer(duo, parse_colour, carry_on=True).play(short_dance("igual"))
 
 
 @pytest.fixture

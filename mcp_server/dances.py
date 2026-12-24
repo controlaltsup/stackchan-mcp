@@ -27,19 +27,22 @@ import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 logger = logging.getLogger(__name__)
 
 Point = tuple[float, float]
 
 CENTRE: Point = (0.0, 40.0)  # figures move around here: pitch stays within 10-80
-PEAK_DPS = 28.0              # Duo.glide peaks at 30 deg/s
+PEAK_DPS = 36.0              # brisk but smooth; Duo.glide peaks at 30 deg/s
 TICK_S = 0.1
 MAX_LAG_S = 0.105            # a late tick advances the dance this much at most
-MAX_STEP_DEG = 3.0           # 30 deg/s, also while catching up
+MAX_STEP_DEG = 3.8           # 38 deg/s, also while catching up
+MIN_LINE_S = 0.5             # short stretches keep a soft start and stop
 STEP_SPEED = 40              # firmware speed of each small step (as Duo.glide)
 MAX_MISSES = 5               # failed steps in a row before giving up
+SLOW_MISS_S = 1.0            # a failed step this slow also keeps the partner waiting: one is enough
+REJOIN_S = 3.0               # how often a robot that dropped out of the dance is looked for
 
 MODES: dict[str, Point] = {"igual": (1, 1), "espejo": (-1, 1), "inverso": (-1, -1)}
 
@@ -66,7 +69,7 @@ class Path:
 def _line(*points: Point) -> Path:
     """Straight stretches with a soft start and stop on each one."""
     stops: list[Point] = [(0.0, 0.0), *points, (0.0, 0.0)]
-    parts = [(a, b, max(0.4, 1.5 * math.dist(a, b) / PEAK_DPS)) for a, b in zip(stops, stops[1:])]
+    parts = [(a, b, max(MIN_LINE_S, 1.5 * math.dist(a, b) / PEAK_DPS)) for a, b in zip(stops, stops[1:])]
 
     def at(t: float) -> Point:
         for a, b, length in parts:
@@ -157,12 +160,41 @@ class DancePlayer:
 
     def __init__(self, duo: Any, colour: Callable[[str], tuple[int, int, int]],
                  beep: Callable[[str, int], Any] | None = None,
-                 wait: Callable[[float], None] = time.sleep):
+                 wait: Callable[[float], None] = time.sleep, carry_on: bool = False,
+                 missing: Iterable[str] = ()):
         self.duo = duo
         self.colour = colour
         self.beep = beep     # beep(robot, figure number), or None for a silent dance
         self.wait = wait     # wait(seconds) between steps; it may raise DanceStopped
         self.misses = {"A": 0, "B": 0}
+        # carry_on: a robot that stops answering (weak Wi-Fi) sits out while its partner
+        # keeps dancing, and joins in again when it answers. False = give up.
+        self.carry_on = carry_on
+        self.out: dict[str, float] = dict.fromkeys(missing, time.monotonic() + REJOIN_S)  # robot sitting out -> when to look for it next
+        self.looking: dict[str, Any] = {}    # robot -> Future reading where its head is
+        self.dropped: set[str] = set(self.out)  # robots that missed part of the dance
+
+    def _drop(self, robot: str, error: Any) -> None:
+        self.out[robot] = time.monotonic() + REJOIN_S
+        self.dropped.add(robot)
+        logger.warning("Dance goes on without %s: %s", robot, error)
+        if len(self.out) == 2:
+            raise RuntimeError(f"ningún robot responde: {error}")
+
+    def _look_for(self, robot: str) -> None:
+        """Without waiting: is the robot back? It joins in from where its head really is."""
+        looking = self.looking.get(robot)
+        if looking is None:
+            if time.monotonic() >= self.out[robot]:
+                self.duo.pos[robot] = None  # it may have moved by itself: read it, don't guess
+                self.looking[robot] = self.duo.pool.submit(self.duo.position, robot)
+        elif looking.done():
+            del self.looking[robot]
+            if looking.exception() is None and looking.result() is not None:
+                del self.out[robot]
+                self.misses[robot] = 0
+            else:
+                self.out[robot] = time.monotonic() + REJOIN_S
 
     def _step(self, robot: str, target: Point) -> None:
         # Bounded from the last position the robot confirmed: after a lost
@@ -176,8 +208,14 @@ class DancePlayer:
         self.duo._move(robot, x0 + (target[0] - x0) * k, y0 + (target[1] - y0) * k, STEP_SPEED)
 
     def _tick(self, targets: dict[str, Point], extra: Callable[[str], None] | None) -> None:
+        took = {}
+
         def job(robot: str) -> dict:
-            self._step(robot, targets[robot])
+            began = time.monotonic()
+            try:
+                self._step(robot, targets[robot])
+            finally:
+                took[robot] = time.monotonic() - began
             if extra is not None:
                 try:
                     extra(robot)
@@ -185,15 +223,20 @@ class DancePlayer:
                     pass  # lights, faces and beeps are only decoration
             return {"success": True}
 
-        results = self.duo.both({r: (lambda r=r: job(r)) for r in ("A", "B")})
+        for robot in list(self.out):
+            self._look_for(robot)
+        results = self.duo.both({r: (lambda r=r: job(r)) for r in ("A", "B") if r not in self.out})
         for robot, result in results.items():
             self.misses[robot] = 0 if result.get("success") else self.misses[robot] + 1
-            if self.misses[robot] >= MAX_MISSES:
+            if self.carry_on and self.misses[robot] and (
+                    self.misses[robot] >= MAX_MISSES or took.get(robot, 0.0) >= SLOW_MISS_S):
+                self._drop(robot, result.get("error"))
+            elif self.misses[robot] >= MAX_MISSES:
                 raise RuntimeError(f"el robot {robot} no responde: {result.get('error')}")
 
     def play(self, dance: list[Step]) -> None:
         # The caller has just read where the heads really are (Duo.locate).
-        self.duo.both({r: (lambda r=r: self.duo.glide(r, *CENTRE)) for r in ("A", "B")})
+        self.duo.both({r: (lambda r=r: self.duo.glide(r, *CENTRE)) for r in ("A", "B") if r not in self.out})
         for number, step in enumerate(dance):
             self._figure(number, step)
 

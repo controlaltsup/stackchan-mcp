@@ -366,17 +366,22 @@ class Duo:
         self.pos_at[robot] = time.monotonic()
         return known
 
-    def locate(self) -> None:
-        """Read where both heads really are, or raise: never move from a guess."""
+    def locate(self, one_is_enough: bool = False) -> set[str]:
+        """Read where both heads really are, or raise: never move from a guess.
+        one_is_enough: only raise if neither can be read. Returns the ones that could not."""
+        missing: set[str] = set()
         for robot in ("A", "B"):
             self.client(robot)
             self.pos[robot] = None
-            for _ in range(4):
+            for _ in range(2 if one_is_enough else 4):
                 if self.position(robot) is not None:
                     break
                 time.sleep(0.25)
             else:
-                raise RuntimeError(f"no puedo leer la posición de la cabeza de {ROBOT_NAMES[robot]}")
+                missing.add(robot)
+                if not one_is_enough or len(missing) == 2:
+                    raise RuntimeError(f"no puedo leer la posición de la cabeza de {ROBOT_NAMES[robot]}")
+        return missing
 
     def _move(self, robot: str, x: float, y: float, speed: int) -> dict:
         self.mark(f"mover {robot}")
@@ -1129,26 +1134,26 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
         wait_or_stop(seconds, dance_since)
 
     @contextlib.contextmanager
-    def heads(since: float):
-        """Both heads for us alone, in this server and the other, at a known pose."""
+    def heads(since: float, one_is_enough: bool = False):
+        """Both heads for us alone, in this server and the other, at a known pose.
+        Gives the robots that do not answer (only with one_is_enough)."""
         with duo.lock, heads_lock(BUTTON_WAIT_S, since):
             wait_or_stop(0, since)  # stop pressed while waiting
-            duo.locate()
-            yield
+            yield duo.locate(one_is_enough)
 
     @contextlib.contextmanager
-    def dancing(name: str):
+    def dancing(name: str, one_is_enough: bool = False):
         """Holds the heads for one dance and shows its name in /status."""
         nonlocal dance_since
         since = order_time()
-        with heads(since):
+        with heads(since, one_is_enough) as missing:
             dance_since = since
             show_state(f"bailando: {name}")
             try:
                 # The first step of a dance expects the heads near the front.
-                duo.both({r: (lambda r=r: duo.glide(r, 0, duo.look_y)) for r in ("A", "B")
-                          if math.dist(duo.pos[r] or (0, duo.look_y), (0, duo.look_y)) > 20})
-                yield
+                duo.both({r: (lambda r=r: duo.glide(r, 0, duo.look_y)) for r in ("A", "B") if r not in missing
+                          and math.dist(duo.pos[r] or (0, duo.look_y), (0, duo.look_y)) > 20})
+                yield missing
             finally:
                 show_state("")
 
@@ -1351,8 +1356,9 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
             choreo_finish()
         return f"🕺 Coreografía '{name}' terminada ({time.monotonic() - t0:.0f} s)"
 
-    def run_random_dance(style: str, sound: bool) -> str:
-        """Caller holds duo.lock. A new dance each time (dances.py); ends like the choreographies."""
+    def run_random_dance(style: str, sound: bool, missing: set[str]) -> str:
+        """Caller holds duo.lock. A new dance each time (dances.py); ends like the choreographies.
+        missing: robots that do not answer now; the other one dances until they do."""
         duo.client("B")
         figure = parse_figure(style)
         dance = one_figure(*figure) if figure else make_dance(style)
@@ -1363,14 +1369,17 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
 
         t0 = time.monotonic()
         try:
-            DancePlayer(duo, parse_colour, beep if sound else None, dance_wait).play(dance)
+            player = DancePlayer(duo, parse_colour, beep if sound else None, dance_wait, carry_on=True,
+                                 missing=missing)
+            player.play(dance)
             duo.both({r: (lambda r=r: (duo.face(r, "happy"), sound and duo.play_fx(r, FX["ta-da"])))
                       for r in ("A", "B")})
             dance_wait(0.8)
         finally:
             choreo_finish()
         steps = ", ".join(f"{s.figure} ({s.mode})" for s in dance)
-        return f"💃 Baile '{style}' terminado ({time.monotonic() - t0:.0f} s): {steps}"
+        missed = "".join(f"; {ROBOT_NAMES[r]} se perdió un trozo (no respondía)" for r in sorted(player.dropped))
+        return f"💃 Baile '{style}' terminado ({time.monotonic() - t0:.0f} s{missed}): {steps}"
 
     @mcp.tool()
     def stackchan_duo_dance(style: str = "espejo", beats: int = 8, tempo_ms: int = 700, speed: int = 70,
@@ -1399,8 +1408,8 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
                 with dancing(style):
                     return run_choreography(style)
             if style in RANDOM_DANCES or parse_figure(style):
-                with dancing(style):
-                    return run_random_dance(style, sound)
+                with dancing(style, one_is_enough=True) as missing:
+                    return run_random_dance(style, sound, missing)
             if style not in {"espejo", "igual", "ola", "turnos"}:
                 return "❌ style: espejo, igual, ola, turnos, " + ", ".join([*CHOREOGRAPHIES, *RANDOM_DANCES])
             n = int(clamp(beats, 2, 32))
@@ -2932,9 +2941,17 @@ class Autopilot:
         return (f"🤖 Modo automático ENCENDIDO y ACTIVO en este servidor (cada {self.min_s:.0f}-{self.max_s:.0f} s "
                 f"sin uso{quiet}).{pause} Próximo intento en ~{wait} s. Última escena: {self.last}{voice}")
 
-    def robots_busy(self, ignore_mic: bool = False) -> bool:
+    def robots_busy(self, ignore_mic: bool = False, one_is_enough: bool = False) -> bool:
+        """Raises if a robot does not answer (one_is_enough: only if neither does)."""
+        silent = 0
         for robot in ("A", "B"):
-            status = self.duo.client(robot).playback_status(timeout=self.duo.config.http_probe_timeout)
+            try:
+                status = self.duo.client(robot).playback_status(timeout=self.duo.config.http_probe_timeout)
+            except Exception:
+                silent += 1
+                if not one_is_enough or silent == 2:
+                    raise
+                continue
             if status.get("sleep_mode"):
                 # Asleep (stackchan_duo_sleep): no scenes until it wakes. The
                 # firmware glided the head home, so forget the cached pose.
@@ -3475,19 +3492,21 @@ class Autopilot:
         return self.dance_to_music(robot, score)
 
     def dance_to_music(self, robot: str, score: float) -> bool:
-        """There is music in the room: both robots dance, without beeps. True = they danced."""
+        """There is music in the room: both robots dance, without beeps (or only the one
+        that answers). True = they danced."""
         ear = self.music
         # Asked first: it also keeps track of how long the music has been on.
         if (ear is None or not ear.wants_dance(score) or self.in_quiet_hours()
                 or time.monotonic() < self.paused_until):
             return False
         try:
-            if self.robots_busy(ignore_mic=True) or ear.own_music():  # the mics keep recording the music
+            if self.robots_busy(ignore_mic=True, one_is_enough=True) or ear.own_music():  # the mics keep recording the music
                 voice_log(f"{robot}: oye música, pero algún robot está sonando o dormido; no bailan")
                 ear.wait(60.0)
                 return False
         except Exception:
-            ear.wait(60.0)  # a robot is off or unreachable
+            voice_log(f"{robot}: oye música, pero ningún robot responde; no bailan")
+            ear.wait(60.0)
             return False
         if person_busy() or not self.instance_lock.try_acquire(f"escena: música desde {time.strftime('%H:%M:%S')}"):
             ear.wait(60.0)

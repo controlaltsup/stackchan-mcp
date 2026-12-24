@@ -13,6 +13,7 @@
 #include "pcm_stream_service.h"
 #include "face_service.h"
 #include "servo_service.h"
+#include "dance_service.h"
 #include "touch_service.h"
 #include "audio_gate.h"
 #include "env_service.h"
@@ -177,6 +178,7 @@ void loop() {
     serviceOutboundCommands();
     serviceWiFi();
     updateServoGesture();
+    updateDance();
     updateIdleFace();
     updateUnitService();
     updateMotionService();

@@ -47,6 +47,9 @@ static constexpr int GESTURE_FAR_PITCH_BSP = 300;  // 30 deg above home
 static SemaphoreHandle_t s_glideLock = nullptr;
 static volatile bool s_bootGlideActive = false;
 static volatile bool s_bootGlideCancel = false;
+// Path to follow after the glide (servoFollowPath), nullptr for a plain glide.
+static volatile ServoPathFn s_pathFn = nullptr;
+static constexpr uint32_t PATH_MAX_STEP_MS = 60;  // a late step advances the path this much at most
 static bool servoReady = false;
 static bool lastCommandOk = false;
 static int lastYawAngle = 0;
@@ -132,7 +135,8 @@ static bool startGesture(GestureKind gesture, bool limited) {
     // Gestures are quick and end at home. From a pose far from it (buttons in
     // /status, a dance) glide home first, so they never start with a big swing.
     // Before the first command the pose is unknown: glide too.
-    const bool far = lastCommandMs == 0 || abs(lastYawAngle - HOME_YAW_BSP) > GESTURE_FAR_YAW_BSP ||
+    // During a dance the pose is always changing: glide as well.
+    const bool far = isServoPathActive() || lastCommandMs == 0 || abs(lastYawAngle - HOME_YAW_BSP) > GESTURE_FAR_YAW_BSP ||
                      abs(lastPitchAngle - HOME_PITCH_BSP) > GESTURE_FAR_PITCH_BSP;
     if (far) {
         if (!servoGlideHome()) return false;
@@ -155,7 +159,7 @@ static void cancelGesture() {
     nextGestureStepMs = 0;
 }
 
-static bool startGlide(int yaw0, int pitch0, int yaw1, int pitch1);
+static bool startGlide(int yaw0, int pitch0, int yaw1, int pitch1, ServoPathFn pathFn = nullptr);
 
 struct BootGlide {
     int yaw0, pitch0;  // start, BSP 0.1 degree units
@@ -169,8 +173,13 @@ static void bootGlideTask(void* arg) {
     const uint32_t start = millis();
     const float dy = (float)(s_glide.yaw1 - s_glide.yaw0);
     const float dp = (float)(s_glide.pitch1 - s_glide.pitch0);
+    const ServoPathFn pathFn = s_pathFn;
+    bool onPath = false;  // the glide is over, following pathFn
+    uint32_t pathMs = 0;
+    uint32_t lastStepMs = start;
     while (true) {
-        const uint32_t elapsed = millis() - start;
+        const uint32_t stepMs = millis();
+        const uint32_t elapsed = stepMs - start;
         float t = (float)elapsed / (float)s_glide.durationMs;
         if (t > 1.0f) t = 1.0f;
         const float e = t * t * (3.0f - 2.0f * t);  // smoothstep: soft start and stop
@@ -184,13 +193,24 @@ static void bootGlideTask(void* arg) {
             yaw = s_glide.yaw1;
             pitch = s_glide.pitch1;
         }
+        bool last = t >= 1.0f;
+        if (last && pathFn) {
+            if (onPath) pathMs += min(stepMs - lastStepMs, PATH_MAX_STEP_MS);
+            onPath = true;
+            float yawDeg = 0.0f;
+            float pitchDeg = PITCH_MIN_DEG;
+            last = !pathFn(pathMs, yawDeg, pitchDeg);
+            yaw = degToBspAngle(clampf(yawDeg, YAW_MIN_DEG, YAW_MAX_DEG));
+            pitch = degToBspAngle(clampf(pitchDeg, PITCH_MIN_DEG, PITCH_MAX_DEG));
+        }
+        lastStepMs = stepMs;
         xSemaphoreTake(s_glideLock, portMAX_DELAY);
         const bool cancelled = s_bootGlideCancel;
         if (!cancelled) {
             M5StackChan.Motion.move(yaw, pitch, BOOT_TRACK_SPEED_BSP);
             noteCommand(yaw, pitch, BOOT_TRACK_SPEED_BSP);
         }
-        if (cancelled || t >= 1.0f) {
+        if (cancelled || last) {
             // Back to normal: torque off again once the head is at rest.
             M5StackChan.Motion.setAutoTorqueReleaseEnabled(true);
             s_bootGlideActive = false;
@@ -252,7 +272,7 @@ bool initServo() {
 
 // Shared by the boot glide and servoGlideTo(): start the eased glide from
 // (yaw0, pitch0) to (yaw1, pitch1), BSP 0.1 degree units. False if no task started.
-static bool startGlide(int yaw0, int pitch0, int yaw1, int pitch1) {
+static bool startGlide(int yaw0, int pitch0, int yaw1, int pitch1, ServoPathFn pathFn) {
     // The glide starts exactly where the head is: this first move resyncs the
     // BSP animation with the measured angle (no jump). Torque stays on for the
     // whole glide (no sag at the slow ends of the path).
@@ -278,6 +298,7 @@ static bool startGlide(int yaw0, int pitch0, int yaw1, int pitch1) {
 
     if (s_glideLock == nullptr) s_glideLock = xSemaphoreCreateMutex();
     s_bootGlideCancel = false;
+    s_pathFn = pathFn;
     s_bootGlideActive = s_glideLock != nullptr &&
                         xTaskCreatePinnedToCore(bootGlideTask, "servo_glide", 3072, nullptr, 2, nullptr, 1) == pdPASS;
     return s_bootGlideActive;
@@ -287,11 +308,32 @@ bool servoGlideHome() {
     return servoGlideTo(HOME_YAW_BSP / 10.0f, HOME_PITCH_BSP / 10.0f);
 }
 
+bool isServoPathActive() { return s_bootGlideActive && !s_bootGlideCancel && s_pathFn != nullptr; }
+
+bool servoStop() {
+    cancelGesture();
+    // A cancelled glide sends no more steps; wait (<= ~60 ms) for its task to end.
+    for (int i = 0; i < 6 && s_bootGlideActive; ++i) delay(10);
+    return !s_bootGlideActive;
+}
+
+static bool glideThenFollow(float yawDeg, float pitchDeg, ServoPathFn pathFn);
+
 bool servoGlideTo(float yawDeg, float pitchDeg) {
+    return glideThenFollow(yawDeg, pitchDeg, nullptr);
+}
+
+bool servoFollowPath(float startYawDeg, float startPitchDeg, ServoPathFn fn, uint32_t* glideMs) {
+    if (fn == nullptr || !glideThenFollow(startYawDeg, startPitchDeg, fn)) return false;
+    if (glideMs) *glideMs = s_glide.durationMs;
+    return true;
+}
+
+static bool glideThenFollow(float yawDeg, float pitchDeg, ServoPathFn pathFn) {
     if (!servoReady || !isfinite(yawDeg) || !isfinite(pitchDeg)) return false;
     const int yaw1 = degToBspAngle(clampf(yawDeg, YAW_MIN_DEG, YAW_MAX_DEG));
     const int pitch1 = degToBspAngle(clampf(pitchDeg, PITCH_MIN_DEG, PITCH_MAX_DEG));
-    if (s_bootGlideActive && !s_bootGlideCancel && s_glide.yaw1 == yaw1 && s_glide.pitch1 == pitch1) {
+    if (pathFn == nullptr && s_pathFn == nullptr && s_bootGlideActive && !s_bootGlideCancel && s_glide.yaw1 == yaw1 && s_glide.pitch1 == pitch1) {
         // Already on its way there; a gesture waiting for this glide is off.
         gestureAfterGlide = false;
         activeGesture = GESTURE_NONE;
@@ -299,10 +341,7 @@ bool servoGlideTo(float yawDeg, float pitchDeg) {
         nextGestureStepMs = 0;
         return true;
     }
-    cancelGesture();
-    // A cancelled glide sends no more steps; wait (<= ~60 ms) for its task to end.
-    for (int i = 0; i < 6 && s_bootGlideActive; ++i) delay(10);
-    if (s_bootGlideActive) {
+    if (!servoStop()) {
         Serial.println("[SERVO] Glide skipped: previous glide still ending");
         return false;
     }
@@ -321,7 +360,7 @@ bool servoGlideTo(float yawDeg, float pitchDeg) {
         Serial.printf("[SERVO] Glide skipped: position read failed (yaw=%d pitch=%d)\n", yaw0, pitch0);
         return false;
     }
-    if (!startGlide(yaw0, pitch0, yaw1, pitch1)) {
+    if (!startGlide(yaw0, pitch0, yaw1, pitch1, pathFn)) {
         // No task: stay where we are rather than a fast spring move.
         M5StackChan.Motion.setAutoTorqueReleaseEnabled(true);
         Serial.println("[SERVO] Glide skipped: no glide task");

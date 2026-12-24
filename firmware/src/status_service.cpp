@@ -5,6 +5,7 @@
 #include <M5Unified.h>
 #include <M5StackChan.h>
 #include <WiFi.h>
+#include "wifi_manager.h"
 #include <math.h>
 #include <string.h>
 #include "camera_service.h"
@@ -17,6 +18,7 @@
 #include "mic_service.h"
 #include "playback_service.h"
 #include "servo_service.h"
+#include "dance_service.h"
 #include "unit_service.h"
 #include "fw_version.h"
 #include "music_player.h"
@@ -126,6 +128,16 @@ void buildStatusJson(JsonDocument& doc) {
     wifi["ssid"] = WiFi.SSID();
     wifi["rssi"] = WiFi.RSSI();
     wifi["ip"] = WiFi.localIP().toString();
+    wifi["bssid"] = WiFi.BSSIDstr();       // which mesh node it is joined to
+    wifi["channel"] = WiFi.channel();
+    const WifiLinkStats link = getWifiLinkStats();
+    wifi["drops"] = link.drops;
+    wifi["roams"] = link.roams;
+    wifi["connected_s"] = WiFi.isConnected() ? (millis() - link.connectedSinceMs) / 1000 : 0;
+    if (link.lastDropReason != 0) {
+        wifi["last_drop_reason"] = link.lastDropReason;
+        wifi["last_drop_age_s"] = (millis() - link.lastDropMs) / 1000;
+    }
 
     JsonObject face = doc["face"].to<JsonObject>();
     face["name"] = getCurrentFaceName();
@@ -196,6 +208,11 @@ void buildStatusJson(JsonDocument& doc) {
             doc["radio"] = radio;
         }
     }
+
+    JsonObject solo = doc["solo_dance"].to<JsonObject>();  // run by the robot, without the PC
+    solo["active"] = isDancing();
+    solo["name"] = getDanceName();
+    solo["left_s"] = getDanceSecondsLeft();
 
     JsonObject modes = doc["modes"].to<JsonObject>();
     modes["night"] = isNightMode();
@@ -396,7 +413,9 @@ section.new{animation:hl 1.8s ease-out}@keyframes hl{from{box-shadow:0 0 0 3px v
 </section>
 <section id="bai"><h2>Bailes y movimientos</h2>
 <div class="ag">
-<div class="ac"><h3>Este robot</h3>
+<div class="ac"><h3>Este robot <small id="sst">—</small></h3>
+<div class="ab"><b>Bailar solo</b><button data-p="/dance" data-b='{"name":"mezcla"}'>Mezcla</button><button data-p="/dance" data-b='{"name":"ola"}'>Ola</button><button data-p="/dance" data-b='{"name":"remolino"}'>Remolino</button><button data-p="/dance" data-b='{"name":"paseo"}'>Paseo</button><button data-p="/dance" data-b='{"name":"saludo"}'>Saludo</button><button data-p="/dance" data-b='{"name":"parar"}'>⏹ Parar</button></div>
+<div class="ab"><b>Figura</b><select id="sfig"><option value="balanceo">Balanceo</option><option value="cabeceo">Cabeceo</option><option value="diagonal">Diagonal</option><option value="zigzag">Zigzag</option><option value="cuadro">Cuadrado</option><option value="reverencia">Reverencia</option><option value="miradita">Miradita</option><option value="circulo">Círculo</option><option value="ocho">Ocho</option><option value="serpiente">Serpiente</option><option value="espiral">Espiral</option></select><button id="sgo">▶ Hacer</button></div>
 <div class="ab"><b>Mirar</b><button data-p="/move" data-b='{"x":35,"y":30,"glide":true}'>← Su izquierda</button><button data-p="/move" data-b='{"x":-35,"y":30,"glide":true}'>Su derecha →</button><button data-p="/move" data-b='{"x":0,"y":65,"glide":true}'>↑ Arriba</button><button data-p="/move" data-b='{"x":0,"y":10,"glide":true}'>↓ Abajo</button><button data-p="/home">Al frente</button></div>
 <div class="ab"><b>Gestos</b><button data-p="/nod">Asentir</button><button data-p="/shake">Negar</button></div>
 </div>
@@ -464,8 +483,8 @@ function render(d){
   const top=ev.length?ev[0].seq:0;
   h+=`<section${top>lastSeq&&lastSeq>=0?' class="new"':''}><h2>Avisos (gestos y NFC)</h2><table>${rows.map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</table></section>`;
   lastSeq=top;}
- h+=card('Firmware',[['Variant',esc(f.variant)],['Version',esc(f.version)],['Built',esc(f.built)],['Uptime',dur(f.uptime_s)],['Heap free',(f.heap_free/1024).toFixed(0)+' KB'],['PSRAM free',(f.psram_free/1048576).toFixed(2)+' MB']]);
- h+=card('Wi-Fi',[['Connected',yn(w.connected)],['SSID',esc(w.ssid)],['RSSI',esc(w.rssi)+' dBm'],['IP',esc(w.ip)]]);
+ h+=card('Firmware',[['Variant',esc(f.variant)],['Version',esc(f.version)],['Built',esc(f.built)],['Uptime',dur(f.uptime_s)],['Último reinicio',esc(f.reset_reason)],['Heap free',(f.heap_free/1024).toFixed(0)+' KB'],['PSRAM free',(f.psram_free/1048576).toFixed(2)+' MB']]);
+ h+=card('Wi-Fi',[['Connected',yn(w.connected)],['SSID',esc(w.ssid)],['RSSI',esc(w.rssi)+' dBm'],['IP',esc(w.ip)],['Punto Wi-Fi','<code>'+esc(w.bssid)+'</code> · canal '+esc(w.channel)],['Conectado desde hace',w.connected?dur(w.connected_s):'—'],['Cortes desde el arranque',esc(w.drops)+(w.last_drop_reason?' <small>(último hace '+dur(w.last_drop_age_s)+', motivo '+esc(w.last_drop_reason)+')</small>':'')],['Cambios por señal floja',esc(w.roams)]]);
  h+=card('Face',[['Face',esc(fa.name)],['State',esc(fa.state)],['Since activity',dur(fa.s_since_activity)],['Overlay',yn(fa.overlay)]]);
  {const mo=d.modes||{},rm=(mo.reminders&&mo.reminders.reminders)||[],po=mo.pomodoro||{};
   h+=card('Modos',[['Modo noche',yn(mo.night)],['Reposo',esc(mo.standby_level)+' · ritmo '+esc(mo.standby_pace)],['Pantalla',esc(mo.display_applied)+' / '+esc(mo.display_saved)+(mo.auto_dim?' (auto'+(mo.light_sensor?', luz '+esc(mo.ambient):', sin sensor')+')':'')],['LEDs',esc(mo.led_pct)+' %'],['Alarma',mo.alarm_ringing?'<b>sonando</b>':'no'],['Recordatorios',rm.length?rm.map(x=>'#'+esc(x.id)+' en '+dur(x.in_s)+': '+esc(x.text||'')).join('<br>'):'ninguno'],['Pomodoro',po.active?esc(po.phase==='work'?'trabajo':'descanso')+' '+esc(po.cycle)+'/'+esc(po.cycles)+' · quedan '+dur(po.left_s):'parado']]);}
@@ -486,7 +505,7 @@ function render(d){
  $('#m').innerHTML=h;
 }
 let busy=false,lastSeq=-1,hist=null,lastD=null;
-async function tick(){if(busy)return;busy=true;try{const r=await fetch('/status.json',{cache:'no-store'});{const d=await r.json();render(d);try{radioInfo(d)}catch(e){}try{danceInfo(d)}catch(e){}try{tgSync(d)}catch(e){}try{szSync(d)}catch(e){}}$('#st').textContent='updated '+new Date().toLocaleTimeString();}catch(e){$('#st').textContent='offline: '+e.message}busy=false}
+async function tick(){if(busy)return;busy=true;try{const r=await fetch('/status.json',{cache:'no-store'});{const d=await r.json();render(d);try{radioInfo(d)}catch(e){}try{danceInfo(d)}catch(e){}try{soloInfo(d)}catch(e){}try{tgSync(d)}catch(e){}try{szSync(d)}catch(e){}}$('#st').textContent='updated '+new Date().toLocaleTimeString();}catch(e){$('#st').textContent='offline: '+e.message}busy=false}
 $('#rs').onclick=async()=>{const b=$('#rs');b.disabled=true;try{const r=await fetch('/status/rescan-grove',{method:'POST'});if(!r.ok)$('#st').textContent='rescan refused ('+r.status+')';await tick();}finally{b.disabled=false}};
 tick();setInterval(tick,2000);loadHist();setInterval(loadHist,60000);
 // Action buttons (18-dic): POST to the robot's own endpoints.
@@ -530,7 +549,10 @@ $('#bgo').onclick=()=>dance($('#bfig').value+'-'+$('#bmod').value,$('#bgo'));
 function danceInfo(d){const r=d.radio,live=!!(r&&r.age_s<=15),ok=live&&r.dance!=null,on=ok&&r.dance.startsWith('bailando');
  $('#bst').textContent=!live?'PC desconectado (abre Claude Desktop)':!ok?'reinicia Claude Desktop para usarlos':(r.dance||'parados');
  document.querySelectorAll('#bai button[data-d],#bgo').forEach(b=>{b.disabled=!ok;});
- document.querySelectorAll('#bai button[data-p]').forEach(b=>{b.disabled=on;});}
+ document.querySelectorAll('#bai button[data-p],#sgo').forEach(b=>{b.disabled=on;});}
+// Dances of this robot alone: the robot runs them, no PC needed.
+$('#sgo').onclick=()=>act('/dance',JSON.stringify({name:$('#sfig').value}),$('#sgo'));
+function soloInfo(d){const s=d.solo_dance;$('#sst').textContent=s&&s.active?'bailando: '+s.name+' ('+s.left_s+' s)':'no necesita el PC';}
 $('#abrb').onclick=()=>act('/brightness',JSON.stringify({display:parseInt($('#abr').value,10),auto:false}),$('#abrb'));
 $('#aph').onclick=async()=>{const b=$('#aph'),o=$('#ares');b.disabled=true;o.textContent='haciendo la foto…';try{const r=await fetch('/snapshot?preview=1',{cache:'no-store'});o.textContent=r.ok?'foto hecha (abajo, «Last photo»)':'la cámara no respondió ('+r.status+')';}catch(e){o.textContent='sin conexión: '+e.message}b.disabled=false;setTimeout(tick,400);};
 </script></body></html>)HTML";

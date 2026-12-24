@@ -57,6 +57,19 @@ bool servoGlideTo(float yawDeg, float pitchDeg);
 // The same glide to the home pose. Used by sleep mode and POST /home.
 bool servoGlideHome();
 
+// A longer slow path (dances of this robot alone, dance_service): glide from the
+// measured pose to the start of the path, then follow fn every 40 ms. fn gives
+// the pose `ms` into the path and returns false on its last pose; it runs in the
+// servo task and has to keep the path slow. If a step is late the path waits, it
+// never catches up. Any other servo command ends it. glideMs (optional): how
+// long the first glide takes.
+typedef bool (*ServoPathFn)(uint32_t ms, float& yawDeg, float& pitchDeg);
+bool servoFollowPath(float startYawDeg, float startPitchDeg, ServoPathFn fn, uint32_t* glideMs = nullptr);
+// True from servoFollowPath() until the path ends or is interrupted.
+bool isServoPathActive();
+// End any glide, path or gesture where the head is now. False if it did not end in time.
+bool servoStop();
+
 // Nod "yes" gesture. limited=true: skipped (returns false) if any gesture
 // started less than STACKCHAN_GESTURE_MIN_GAP_MS (20 s) ago ("calm head").
 bool servoNod(bool limited = false);

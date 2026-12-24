@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mcp_server.notices import MAX_CHARS, REPEAT_S, Notices, compose
+from mcp_server.notices import MAX_CHARS, REPEAT_S, SAME_ROBOT_S, Notices, compose
 
 
 class FakeClient:
@@ -37,11 +37,38 @@ def rig(tmp_path):
     return r
 
 
-def test_one_robot_speaks_and_they_take_turns_across_servers(rig):
-    rig.notices.notify("Uno")
-    rig.make().notify("Dos")  # the other server shares the turn
-    rig.notices.notify("Tres")
-    assert [r for r, _ in rig.spoken] == ["A", "B", "A"]
+def test_notices_close_together_stay_on_one_robot(rig):
+    # 24-dic: two threads, one second apart, sounded like one notice on both robots
+    rig.notices.notify("Listo para probar la wifi")
+    rig.now += 1
+    rig.make().notify("Los robots tienen buena wifi")  # the other server shares the turn
+    assert [r for r, _ in rig.spoken] == ["A", "A"]
+    rig.now += SAME_ROBOT_S + 1
+    rig.notices.notify("Otra cosa")
+    assert [r for r, _ in rig.spoken] == ["A", "A", "B"]
+
+
+def test_failed_try_is_not_repeated_on_the_other_robot(rig):
+    rig.fail = {"A"}
+    assert "no lo repitas" in rig.notices.notify("Hecho")
+    assert rig.spoken == []
+    rig.fail = set()
+    assert "ya se dio" in rig.notices.notify("Hecho")
+
+
+def test_same_text_with_another_project_name_is_a_duplicate(rig):
+    rig.notices.notify("Ya está listo", "Stack-chan")
+    assert "ya se dio" in rig.notices.notify("ya está listo.", "stackchan")
+    assert len(rig.spoken) == 1
+
+
+def test_waits_while_the_other_server_is_speaking(rig):
+    import json
+    with open(rig.notices.path, "w") as f:
+        json.dump({"ultimo": "B", "dichos": {}, "hablando": rig.now}, f)
+    assert "siguen sonando" in rig.notices.notify("Hecho")
+    rig.now += 31  # a server that died does not hold the turn for ever
+    assert "📣" in rig.notices.notify("Hecho")
 
 
 def test_duplicate_is_dropped_until_it_expires(rig):
@@ -75,10 +102,7 @@ def test_gives_up_while_music_plays_and_may_retry(rig):
 def test_uses_the_robot_that_answers(rig):
     rig.clients["A"].states = [OSError()]
     rig.notices.notify("Uno")
-    rig.clients["A"].states = [{}]
-    rig.fail = {"A"}
-    rig.notices.notify("Dos")
-    assert [r for r, _ in rig.spoken] == ["B", "B"]
+    assert [r for r, _ in rig.spoken] == ["B"]
 
 
 def test_asleep_robots_are_left_alone(rig):

@@ -237,7 +237,7 @@ int otaBegin(const String& request, String& body) {
     setState(OtaState::RECEIVING);
     if (isSleepMode()) exitSleepMode("update");
     noteActivity(0);
-    showTextOverlay("Actualizando", "No me apagues, vuelvo en un minuto", 180000);
+    showRetroOverlay("Actualizando", "No me apagues", 180000);
     Serial.printf("[OTA] Ready for %u bytes in %s\n", (unsigned)size, next->label);
     body = "{\"success\":true}";
     return 200;

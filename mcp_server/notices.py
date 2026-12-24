@@ -1,7 +1,9 @@
 """Spoken notice when Claude finishes a task or a thread (asked for on 23-dic).
 
-One robot speaks, never both; they take turns. Silent in the quiet hours and
-while the robots sleep. The turn and the recent notices are kept in %TEMP%, so
+One robot speaks, never both. Notices close together all come from the same
+robot, and they take turns only after a pause: two threads that finished related
+work at the same time sounded like one notice on both robots (24-dic). Silent in
+the quiet hours and while the robots sleep. The turn and the recent notices are kept in %TEMP%, so
 the two stackchan servers on the PC share them and no task text reaches the repo.
 """
 
@@ -14,6 +16,8 @@ from typing import Any, Callable
 
 STATE_FILE = os.path.join(tempfile.gettempdir(), "stackchan_avisos.json")
 REPEAT_S = 600.0     # the same notice again within 10 min is a duplicate
+SAME_ROBOT_S = 600.0  # notices closer together than this stay on one robot
+CLAIM_S = 30.0       # a server speaking a notice holds the turn this long at most
 WAIT_FREE_S = 40.0   # how long to wait for a robot that is talking
 MAX_CHARS = 180
 
@@ -52,6 +56,11 @@ def compose(text: str, project: str = "") -> str:
     return f"Aviso de {where}. {body}" if where else f"Aviso. {body}"
 
 
+def _key(text: str) -> str:
+    """The notice without case, punctuation or project name, to spot repeats."""
+    return " ".join("".join(c if c.isalnum() else " " for c in text.casefold()).split())
+
+
 class Notices:
     def __init__(self, duo: Any, say: Callable[..., str], in_quiet_hours: Callable[[], bool],
                  names: dict[str, str], path: str = STATE_FILE,
@@ -84,45 +93,55 @@ class Notices:
             return "🔕 Horas de silencio: no se ha dicho nada"
         phrase = compose(text, project)
         with self.lock:
-            data = _load(self.path)
-            now = self.clock()
-            said = data.get("dichos") if isinstance(data.get("dichos"), dict) else {}
-            said = {k: t for k, t in said.items()
-                    if isinstance(t, (int, float)) and 0 <= now - t < REPEAT_S}
-            if phrase in said:
-                return "🔁 Ese aviso ya se dio hace un momento: no se repite"
-            first = "B" if data.get("ultimo") == "A" else "A"
-            order = [first, "B" if first == "A" else "A"]
-
-            # Neither may be talking, or two voices would overlap.
+            key = _key(text)
             waited = 0.0
             while True:
-                states = {r: self._state(r) for r in order}
-                if "playing" not in states.values():
+                # Read again on every turn: the other server may speak meanwhile.
+                data = _load(self.path)
+                now = self.clock()
+                said = data.get("dichos") if isinstance(data.get("dichos"), dict) else {}
+                said = {k: t for k, t in said.items()
+                        if isinstance(t, (int, float)) and 0 <= now - t < REPEAT_S}
+                if key in said:
+                    return "🔁 Ese aviso ya se dio hace un momento: no se repite"
+                claim = data.get("hablando", 0)
+                claimed = isinstance(claim, (int, float)) and 0 <= now - claim < CLAIM_S
+                states = {r: self._state(r) for r in ("A", "B")}
+                # Neither may be talking, or two voices would overlap.
+                if not claimed and "playing" not in states.values():
                     break
                 if waited >= WAIT_FREE_S:
                     return "⏳ Los robots siguen sonando: no se ha dicho nada"
                 self.sleep(1.0)
                 waited += 1.0
-            free = [r for r in order if states[r] == "free"]
-            if not free:
+
+            last = data.get("ultimo")
+            first = "B" if last == "A" else "A"
+            if last in states and said and now - max(said.values()) < SAME_ROBOT_S:
+                first = last
+            robot = next((r for r in (first, "B" if first == "A" else "A") if states[r] == "free"), None)
+            if robot is None:
                 return "😴 Los robots están dormidos o apagados: no se ha dicho nada"
-            result = ""
-            for robot in free:
+            # Written down BEFORE speaking, and only one try: after an error the
+            # robot may have spoken anyway, and the other one would repeat it.
+            said[key] = now
+            _save(self.path, {"ultimo": robot, "dichos": said, "hablando": now})
+            try:
                 result = self.say(robot, phrase, mood="contento")
-                if "❌" not in result:
-                    said[phrase] = now
-                    _save(self.path, {"ultimo": robot, "dichos": said})
-                    return f"📣 {self.names[robot]} ha avisado: {phrase}"
-            return result
+            finally:
+                _save(self.path, {"ultimo": robot, "dichos": said, "hablando": 0})
+            if "❌" in result:
+                return f"⚠️ {self.names[robot]} puede no haberlo dicho; no lo repitas. {result}"
+            return f"📣 {self.names[robot]} ha avisado: {phrase}"
 
 
 def register_notices(mcp: Any, notices: Notices, safe: Callable[[Callable[[], str]], str]) -> None:
     @mcp.tool()
     def stackchan_duo_notify(text: str, project: str = "") -> str:
-        """Avisa de viva voz de que Claude ha terminado una tarea o un hilo. Habla UN robot
-        (Claude y Claudia se turnan). Úsala UNA vez, al acabar un trabajo que la persona encargó,
+        """Avisa de viva voz de que Claude ha terminado una tarea o un hilo. Habla UN solo
+        robot. Úsala UNA vez, al acabar un trabajo que la persona encargó,
         de cualquier proyecto; no en respuestas cortas ni en pasos intermedios.
+        Si varios hilos trabajan en lo mismo, avisa solo el que hizo el trabajo.
         text: una frase corta y natural en castellano con lo terminado ("Ya está lista el acta de
         la reunión"). Se oye en la habitación: sin datos privados, claves ni rutas.
         project: nombre corto del proyecto (opcional). Calla de 23 a 8 y si duermen."""

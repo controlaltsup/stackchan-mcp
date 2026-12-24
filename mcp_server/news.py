@@ -147,3 +147,10 @@ def fetch_top_headlines(url: str, count: int = 5, path: str = TOLD_FILE,
     for title in titles:
         remember_told(title, path)
     return titles
+
+
+def fetch_all_headlines(url: str, timeout: float = NEWS_TIMEOUT) -> list[str]:
+    """Every headline of the front page, in order (not marked as told)."""
+    resp = requests.get(url, timeout=timeout, headers={"User-Agent": "stackchan-mcp/1.0"})
+    resp.raise_for_status()
+    return all_titles(resp.content)

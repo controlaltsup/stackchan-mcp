@@ -66,7 +66,8 @@ from .memories import MemoryStore, is_delicate, listing, memory_dialogue, recall
 from .morning import Morning
 from .music_ear import MusicEar, register_music
 from .navidad import SCENE_WEIGHT as NAVIDAD_WEIGHT, Navidad, duo_colours
-from .news import DEFAULT_NEWS_RSS, fetch_random_headline, fetch_top_headlines, normalize, parse_answer
+from .news import (DEFAULT_NEWS_RSS, fetch_all_headlines, fetch_random_headline, normalize,
+                   parse_answer, remember_told)
 from .notices import Notices, register_notices
 from .radio import set_dance_buttons
 from .stackchan_client import StackchanClient
@@ -105,6 +106,7 @@ TITULAR_ANSWER_MAX_S = 15.0    # hard limit until the answer recording is ready
 # "Los titulares del día" / "las noticias" / "los cinco principales": the
 # top stories in order instead of one at random (person asked 24-dic).
 TOP_HEADLINES = 5
+TOP_HEADLINES_MAX_BATCHES = 6  # at most 30 stories in a row
 ECHO_DRAIN_MAX_S = 3.0  # after the question, wait at most this for the mic to be idle
 LISTEN_LED = (0, 160, 0)  # green while the robot waits for the answer
 SPANISH_COUNT = {1: "un", 2: "dos", 3: "tres", 4: "cuatro", 5: "cinco"}
@@ -3604,21 +3606,54 @@ class Autopilot:
         self.tools["dialogue"](lines=lines)
 
     def tell_top_headlines(self, speaker: str) -> str:
-        """The 5 main stories of the front page, one line each (24-dic)."""
+        """The main stories of the front page, 5 at a time, one line each
+        (24-dic). After each batch, if the page has more, it asks "¿Quieres
+        cinco más?" (person asked 24-dic); never the same story twice."""
         url = os.environ.get("STACKCHAN_NEWS_RSS", "").strip() or DEFAULT_NEWS_RSS
         try:
-            titles = fetch_top_headlines(url, TOP_HEADLINES)
+            titles = fetch_all_headlines(url)
         except Exception as exc:
             logger.warning("Voice order titulares: %s", exc)
             titles = []
         if not titles:
             self._speak(speaker, "Uy, ahora no consigo leer las noticias.", "triste")
             return "titulares (sin noticias)"
-        count = SPANISH_COUNT.get(len(titles), str(len(titles)))
-        self._speak(speaker, f"Estos son los {count} titulares principales de hoy.", "tranquilo")
-        for i, title in enumerate(titles, 1):
-            self._speak(speaker, f"{SPANISH_ORDINAL.get(i, str(i))}: {title.rstrip(' .')}.", "tranquilo")
-        return f"titulares del día ({len(titles)})"
+        told = 0
+        for batch in range(TOP_HEADLINES_MAX_BATCHES):
+            chunk = titles[told:told + TOP_HEADLINES]
+            count = SPANISH_COUNT.get(len(chunk), str(len(chunk)))
+            if batch == 0:
+                self._speak(speaker, f"Estos son los {count} titulares principales de hoy.", "tranquilo")
+            elif len(chunk) == 1:
+                self._speak(speaker, "Ahí va la última.", "tranquilo")
+            else:
+                self._speak(speaker, f"Ahí van {count} más.", "tranquilo")
+            for i, title in enumerate(chunk, 1):
+                self._speak(speaker, f"{SPANISH_ORDINAL.get(i, str(i))}: {title.rstrip(' .')}.", "tranquilo")
+                remember_told(title)  # "dame un titular" will pick another one
+            told += len(chunk)
+            if told >= len(titles) or batch == TOP_HEADLINES_MAX_BATCHES - 1:
+                self._speak(speaker, "Y esos son todos los de la portada.", "tranquilo")
+                break
+            more = min(TOP_HEADLINES, len(titles) - told)
+            word = SPANISH_COUNT.get(more, str(more))
+            transcript, answer = "", None
+            ask = "¿Quieres uno más?" if more == 1 else f"¿Quieres {word} titulares más?"
+            for question in (f"{ask} Dime: sí, sí. O: no, no.",
+                             "Perdona, no te he entendido. Dime: sí, sí. O: no, no."):
+                self.ask_quietly(speaker, question)
+                transcript = self.wait_answer(speaker)
+                answer = parse_titular_answer(transcript)
+                if answer is not None or not transcript.strip():
+                    break
+            try:
+                self.duo.led(speaker, (0, 0, 0))
+            except Exception:
+                pass
+            if answer != "yes":
+                self._speak(speaker, "Vale, pues ya está por hoy.", "tranquilo")
+                break
+        return f"titulares del día ({told})"
 
     def run_order(self, order: Order, mic: str) -> str:
         duo = self.duo

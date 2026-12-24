@@ -312,15 +312,37 @@ def test_top_headlines_order_24dic(tmp_path, monkeypatch):
     auto, calls = make_autopilot(tmp_path, monkeypatch)
     said = []
     monkeypatch.setattr(auto, "_speak", lambda robot, text, mood="": said.append((robot, text)))
-    monkeypatch.setattr(duo_mod, "fetch_top_headlines", lambda url, n: [f"Noticia {i}" for i in range(1, n + 1)])
+    monkeypatch.setattr(duo_mod, "fetch_all_headlines", lambda url: [f"Noticia {i}" for i in range(1, 13)])
+    monkeypatch.setattr(duo_mod, "remember_told", lambda title: None)
     monkeypatch.setattr(duo_mod, "fetch_random_headline", lambda url: "Una sola")
+    asked = []
+    monkeypatch.setattr(auto, "ask_quietly", lambda robot, text: asked.append(text))
+    answers = ["Sí, sí.", "No, no."]
+    monkeypatch.setattr(auto, "wait_answer", lambda robot: answers.pop(0))
     o = parse_order("Claude, cuéntame los titulares del día")
     assert o.command == "noticia"
-    assert auto.run_order(o, "A") == "titulares del día (5)"
-    assert said[0] == ("A", "Estos son los cinco titulares principales de hoy.")
-    assert said[1:] == [("A", f"{w}: Noticia {i}.") for i, w in
-                        enumerate(["Uno", "Dos", "Tres", "Cuatro", "Cinco"], 1)]
+    assert auto.run_order(o, "A") == "titulares del día (10)"
+    texts = [t for _, t in said]
+    assert texts[0] == "Estos son los cinco titulares principales de hoy."
+    assert texts[1:6] == [f"{w}: Noticia {i}." for i, w in enumerate(["Uno", "Dos", "Tres", "Cuatro", "Cinco"], 1)]
+    assert asked[0] == "¿Quieres cinco titulares más? Dime: sí, sí. O: no, no."
+    assert texts[6] == "Ahí van cinco más." and texts[7] == "Uno: Noticia 6."
+    assert asked[1] == "¿Quieres dos titulares más? Dime: sí, sí. O: no, no."
+    assert texts[-1] == "Vale, pues ya está por hoy."
     said.clear()
     auto.run_order(parse_order("Claude, dame un titular"), "A")
     assert said == [("A", "Ahí va: Una sola.")]
     assert parse_order("Claude, los cinco principales").command == "noticia"
+
+
+def test_top_headlines_end_of_page(tmp_path, monkeypatch):
+    auto, calls = make_autopilot(tmp_path, monkeypatch)
+    said = []
+    monkeypatch.setattr(auto, "_speak", lambda robot, text, mood="": said.append(text))
+    monkeypatch.setattr(duo_mod, "fetch_all_headlines", lambda url: ["N1", "N2", "N3", "N4", "N5", "N6"])
+    monkeypatch.setattr(duo_mod, "remember_told", lambda title: None)
+    monkeypatch.setattr(auto, "ask_quietly", lambda robot, text: None)
+    monkeypatch.setattr(auto, "wait_answer", lambda robot: "dame más titulares")
+    assert auto.run_order(parse_order("Claude, las noticias de hoy"), "A") == "titulares del día (6)"
+    assert said[-3:] == ["Ahí va la última.", "Uno: N6.", "Y esos son todos los de la portada."]
+

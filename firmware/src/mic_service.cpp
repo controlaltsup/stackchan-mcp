@@ -59,6 +59,7 @@ static uint32_t touch_trigger_count = 0;
 static uint32_t stored_recording_count = 0;
 static uint32_t recording_started_ms = 0;
 static bool recording_has_voice = false;
+static bool recording_settles = false;  // by finger: skip the noise it makes
 static RecordingSource recording_source = RecordingSource::VOICE;
 static volatile uint32_t mic_stopped_ms = 0;  // 0: never; also written by the PCM stream task
 
@@ -194,6 +195,15 @@ static bool isValidAudio(int16_t* audio_data, size_t sample_count, RecordingSour
     return true;
 }
 
+// The frames just before a recording are the voice too when it had started
+// already: in a short answer ("sí, sí") there are hardly any loud ones left.
+static void addFramesBeforeRecording(uint32_t now) {
+    for (size_t i = min(ambient_count, (size_t)4); i > 0; --i) {
+        speech_end.addFrame(ambient_rms[(ambient_next + AMBIENT_FRAMES - i) % AMBIENT_FRAMES], now,
+                            MIC_SILENCE_RMS);
+    }
+}
+
 static void beginRecording(uint32_t now, RecordingSource source, bool includePreTrigger) {
     if (includePreTrigger) {
         if (pre_buf_full) {
@@ -218,17 +228,11 @@ static void beginRecording(uint32_t now, RecordingSource source, bool includePre
     pre_buf_write = 0;
     pre_buf_full = false;
     speech_end.begin(roomRms());
-    if (source == RecordingSource::VOICE) {
-        // The frames that started this are the voice too: in a short answer
-        // ("sí, sí") there are hardly any loud ones left after them.
-        for (size_t i = min(ambient_count, (size_t)4); i > 0; --i) {
-            speech_end.addFrame(ambient_rms[(ambient_next + AMBIENT_FRAMES - i) % AMBIENT_FRAMES], now,
-                                MIC_SILENCE_RMS);
-        }
-    }
+    if (source == RecordingSource::VOICE) addFramesBeforeRecording(now);
     recording_started_ms = now;
     recording_has_voice = source == RecordingSource::VOICE;
     recording_source = source;
+    recording_settles = source == RecordingSource::TOUCH;
     mic_state = MIC_RECORDING;
     setFaceExpression(FACE_LISTENING);
     Serial.printf("[MIC] -> RECORDING source=%s pre-buffer=%u samples\n",
@@ -254,6 +258,27 @@ bool requestTouchRecording() {
     }
     ++touch_trigger_count;
     beginRecording(millis(), RecordingSource::TOUCH, false);
+    return true;
+}
+
+bool requestHostRecording() {
+    if (isBoothMode() || capture_stop_pending) return false;
+    // Someone is answering already: that recording is the one wanted.
+    if (mic_state == MIC_RECORDING || mic_state == MIC_SENDING) return true;
+    if (!record_buffer || !M5.Mic.isEnabled() || !M5.Mic.isRunning() ||
+        isPlaybackActive() || isPcmStreamActive()) {
+        return false;
+    }
+    const uint32_t now = millis();
+    const bool talking = mic_state == MIC_TRIGGERING;
+    // Like a touch (it waits 4 s for the voice), but with the 0.3 s before it
+    // and without skipping the start: there is no finger on the head.
+    beginRecording(now, RecordingSource::TOUCH, true);
+    recording_settles = false;
+    if (talking) {
+        recording_has_voice = true;
+        addFramesBeforeRecording(now);
+    }
     return true;
 }
 
@@ -519,7 +544,7 @@ void updateMicrophone() {
             break;
 
         case MIC_RECORDING: {
-            const bool touch_settling = recording_source == RecordingSource::TOUCH &&
+            const bool touch_settling = recording_settles &&
                                         now - recording_started_ms < TOUCH_INPUT_SETTLE_MS;
             if (!touch_settling) {
                 size_t remain = max_samples - recorded_samples;

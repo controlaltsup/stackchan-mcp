@@ -379,6 +379,30 @@ def wav_levels(data: bytes) -> str:
         return ""
 
 
+def has_s_sound(data: bytes) -> bool:
+    """True if the voice has an "s" ("sí, sí"): a hiss clearly over the room for
+    0.06 s or more. A "no, no" never has one."""
+    try:
+        samples, rate = _mono_samples(data)
+        step = max(1, rate // 50)
+        frames = []
+        for i in range(1, len(samples) - step, step):
+            energy = sum(x * x for x in samples[i:i + step])
+            change = sum((samples[k] - samples[k - 1]) ** 2 for k in range(i, i + step))
+            frames.append((energy / step, change / energy if energy else 0.0))
+        if not frames:
+            return False
+        room = max(1.0, sorted(e for e, _ in frames)[len(frames) // 5])
+        run = 0
+        for energy, hiss in frames:
+            run = run + 1 if energy > 9.0 * room and hiss > 1.0 else 0
+            if run >= 3:
+                return True
+    except Exception:
+        pass
+    return False
+
+
 def louder(data: bytes) -> bytes:
     """A quiet recording made louder: Whisper's voice filter throws away speech
     that is too low (Claudia's questions came out empty, 25-dic). The same

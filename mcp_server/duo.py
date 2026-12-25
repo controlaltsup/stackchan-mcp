@@ -72,7 +72,7 @@ from .notices import Notices, register_notices
 from .radio import set_dance_buttons
 from .stackchan_client import StackchanClient
 from .stackchan_config import PCM_SAMPLE_RATE, VALID_FACES, StackchanConfig
-from .voice_commands import Order, VoiceListener, find_name, time_in_words, voice_log, whisper_hint
+from .voice_commands import Order, VoiceListener, find_name, has_s_sound, time_in_words, voice_log, whisper_hint
 from .voice_inbox import append_event
 
 logger = logging.getLogger(__name__)
@@ -107,6 +107,7 @@ TITULAR_ANSWER_MAX_S = 15.0    # hard limit until the answer recording is ready
 # top stories in order instead of one at random (person asked 24-dic).
 TOP_HEADLINES = 5
 TOP_HEADLINES_MAX_BATCHES = 6  # at most 30 stories in a row
+MIC_BACK_S = 4.0  # ...and at most this for it to be switched on again
 ECHO_DRAIN_MAX_S = 3.0  # after the question, wait at most this for the mic to be idle
 LISTEN_LED = (0, 160, 0)  # green while the robot waits for the answer
 SPANISH_COUNT = {1: "un", 2: "dos", 3: "tres", 4: "cuatro", 5: "cinco"}
@@ -120,6 +121,7 @@ def wants_top_headlines(text: str) -> bool:
     return bool(re.search(r"\b(?:titulares|noticias|principales|cinco|5)\b", text))
 
 
+LATE_ANSWER_S = 60.0  # "Claudio, sí, sí" still answers "¿quieres cinco titulares más?"
 MORE_HEADLINES_S = 30 * 60  # "dame cinco titulares más" goes on from the last batch
 
 
@@ -132,6 +134,7 @@ def wants_more_headlines(text: str) -> bool:
 
 # Hint for Whisper while it waits for "sí, sí" / "no, no" (23-dic).
 TITULAR_ANSWER_HINT = "Sí, sí. No, no."
+TITULAR_CHECK_HINT = "No, no. Sí, sí."  # the other way round, to check it (see sure_answer)
 
 
 def parse_titular_answer(transcript: str) -> str | None:
@@ -874,9 +877,12 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
     ahead: dict[tuple[str, str], tuple[float, Future | None]] = {}  # voices being made for say()
 
     def say_ahead(robot: str, text: str) -> None:
-        """Start making the voice of a line that say() will speak in a moment."""
-        ahead.clear()  # only the last one counts
-        ahead[(robot, text)] = (time.monotonic(), prefetch(robot, text))
+        """Start making the voice of a line that say() will speak soon."""
+        now = time.monotonic()
+        for key in [k for k, (at, _) in ahead.items() if now - at > 120.0]:
+            ahead.pop(key, None)  # never spoken
+        future = ahead[(robot, text)][1] if (robot, text) in ahead else prefetch(robot, text)
+        ahead[(robot, text)] = (now, future)
 
     def say(robot: str, text: str, wav_path: Any = None) -> str:
         robot = duo.name(robot)
@@ -3477,6 +3483,16 @@ class Autopilot:
             if mic not in {"triggering", "recording", "sending"}:
                 break
             time.sleep(0.2)  # still recording the end of the question
+        # Green only once the mic is back on: it takes a second or two, and a
+        # short "sí, sí" said before that was lost (25-dic).
+        deadline = time.monotonic() + MIC_BACK_S
+        while time.monotonic() < deadline:
+            try:
+                if client.playback_status(timeout=timeout).get("mic_running") is not False:
+                    break
+            except requests.RequestException:
+                break
+            time.sleep(0.15)
         try:
             self.duo.led(robot, LISTEN_LED)
         except Exception:
@@ -3488,22 +3504,68 @@ class Autopilot:
         timeout = self.duo.config.http_probe_timeout
         started = time.monotonic()
         heard = False
+        # "sí, sí" is too short to start the mic by itself (it needs 0.3 s of
+        # continuous voice): ask the robot to record from now on (25-dic). It
+        # gives up after 4 s of silence, so ask again while there is time.
+        can_ask, asked = hasattr(client, "listen_now"), False
         while True:
             elapsed = time.monotonic() - started
-            if elapsed > TITULAR_ANSWER_MAX_S or (not heard and elapsed > TITULAR_ANSWER_START_S):
-                return ""
+            late = elapsed > TITULAR_ANSWER_MAX_S or (not heard and elapsed > TITULAR_ANSWER_START_S)
             try:
+                # Looked at before giving up: an answer may end right at the limit.
                 if client.audio_status(timeout=timeout).get("ready"):
                     result = capture_ready_recording(client, self.duo.config, lang="es",
-                                                     prompt=TITULAR_ANSWER_HINT)
+                                                     prompt=TITULAR_ANSWER_HINT, boost=True)
                     text = str(result.get("text", "") or "")
-                    voice_log(f"{robot}: respuesta al titular: «{text}»")
-                    return text
+                    voice_log(f"{robot}: respuesta al titular: «{text}» ({float(result.get('duration') or 0):.1f} s"
+                              f"{result.get('levels', '')})")
+                    if text.strip() and not self.sure_answer(robot, text, result.get("wav_path")):
+                        return "¿?"  # neither yes nor no: the question is asked again
+                    if text.strip() or late or time.monotonic() - started > TITULAR_ANSWER_START_S:
+                        return text
+                    heard = False  # only a noise: there is still time to answer
+                    continue
+                if late:
+                    return ""
                 mic = str(client.playback_status(timeout=timeout).get("mic_state", "")).lower()
-                heard = heard or mic in {"triggering", "recording", "sending"}
+                if can_ask and mic in {"", "idle", "triggering"} and elapsed < TITULAR_ANSWER_START_S:
+                    if client.audio_status(timeout=timeout).get("ready"):
+                        continue  # it ended between the two questions
+                    reply = client.listen_now(timeout=timeout)
+                    can_ask, asked = reply is not None, asked or bool(reply)
+                    heard = heard or bool(reply)
+                elif not asked:
+                    heard = heard or mic in {"triggering", "recording", "sending"}
+                else:  # recording because we asked: wait for it to end
+                    heard = mic in {"recording", "sending"}
             except requests.RequestException:
-                pass
+                if late:
+                    return ""
             time.sleep(0.3)
+
+    def sure_answer(self, robot: str, text: str, wav_path: str | None) -> bool:
+        """Whisper wrote "No, no, no, no" for a phrase that was neither (25-dic):
+        the hint pushes any short sound to one of its words. So a bare yes or no
+        is checked with the hint the other way round and with the "s" of "sí"."""
+        words = set(normalize(text).split())
+        if not wav_path or not (words <= {"si"} or words <= {"no"}):
+            return True
+        said = "yes" if words == {"si"} else "no"
+        try:
+            hiss = has_s_sound(Path(wav_path).read_bytes())
+            if said == "yes" and hiss:
+                return True
+            again = ""
+            if said == "yes" or not hiss:
+                again = str(audio_processing.transcribe_audio(Path(wav_path), "es", self.duo.config,
+                                             prompt=TITULAR_CHECK_HINT).get("text", "") or "")
+                if parse_titular_answer(again) == said:
+                    return True
+        except Exception as exc:
+            logger.warning("Answer not checked: %s", exc)
+            return True
+        voice_log(f"{robot}: respuesta dudosa: «{text}» / «{again}», {'con' if hiss else 'sin'} sonido de s; se vuelve a preguntar")
+        return False
 
     def play_titular(self) -> str:
         robot = random.choice("AB")
@@ -3658,10 +3720,13 @@ class Autopilot:
         voice_log(f"{self.last}: {result.splitlines()[0]}")
         return True
 
-    def _speak(self, robot: str, text: str, mood: str = "") -> None:
-        # The voice is made while the mic is being switched off (25-dic: faster answers).
+    def _make_ahead(self, robot: str, text: str) -> None:
         if "say_ahead" in self.tools:
             self.tools["say_ahead"](robot, text)
+
+    def _speak(self, robot: str, text: str, mood: str = "") -> None:
+        # The voice is made while the mic is being switched off (25-dic: faster answers).
+        self._make_ahead(robot, text)
         # Replies to a spoken order: the mic just recorded it (crackle fix).
         with self.duo.mics_paused((robot,)):
             self.tools["say"](robot=robot, text=text, mood=mood, wait=True)
@@ -3710,9 +3775,19 @@ class Autopilot:
             return "titulares (sin noticias)"
         start = told
         name = "Claudia" if speaker == "B" else "Claudio"
+
+        def headline(i: int, title: str) -> str:
+            return f"{SPANISH_ORDINAL.get(i, str(i))}: {title.rstrip(' .')}."
+
+        def more_question(done: int) -> str:
+            left = min(TOP_HEADLINES, len(titles) - done)
+            ask = "¿Quieres uno más?" if left == 1 else f"¿Quieres {SPANISH_COUNT.get(left, str(left))} titulares más?"
+            return f"{ask} Dime: sí, sí. O: no, no."
+
         for batch in range(TOP_HEADLINES_MAX_BATCHES):
             chunk = titles[told:told + TOP_HEADLINES]
             count = SPANISH_COUNT.get(len(chunk), str(len(chunk)))
+            self._make_ahead(speaker, headline(1, chunk[0]))
             if told == 0:
                 self._speak(speaker, f"Estos son los {count} titulares principales de hoy.", "tranquilo")
             elif len(chunk) == 1:
@@ -3720,18 +3795,20 @@ class Autopilot:
             else:
                 self._speak(speaker, f"Ahí van {count} más.", "tranquilo")
             for i, title in enumerate(chunk, 1):
-                self._speak(speaker, f"{SPANISH_ORDINAL.get(i, str(i))}: {title.rstrip(' .')}.", "tranquilo")
+                # The next line is made while this one is read: no long pauses (25-dic).
+                if i < len(chunk):
+                    self._make_ahead(speaker, headline(i + 1, chunk[i]))
+                elif told + len(chunk) < len(titles):
+                    self._make_ahead(speaker, more_question(told + len(chunk)))
+                self._speak(speaker, headline(i, title), "tranquilo")
                 remember_told(title)  # "dame un titular" will pick another one
             told += len(chunk)
             self.headline_state = {"titles": titles, "told": told, "at": time.monotonic()}
             if told >= len(titles) or told - start >= TOP_HEADLINES * TOP_HEADLINES_MAX_BATCHES:
                 self._speak(speaker, "Y esos son todos los de la portada.", "tranquilo")
                 break
-            left = min(TOP_HEADLINES, len(titles) - told)
-            word = SPANISH_COUNT.get(left, str(left))
-            ask = "¿Quieres uno más?" if left == 1 else f"¿Quieres {word} titulares más?"
             transcript, answer = "", None
-            for question in (f"{ask} Dime: sí, sí. O: no, no.",
+            for question in (more_question(told),
                              "Perdona, no te he entendido. Dime: sí, sí. O: no, no."):
                 self.ask_quietly(speaker, question)
                 transcript = self.wait_answer(speaker)
@@ -3745,6 +3822,7 @@ class Autopilot:
             if answer == "yes":
                 continue
             if answer is None:  # 24-dic 16:00: no answer reached the robot
+                self.headline_unanswered = time.monotonic()
                 self._speak(speaker, f"No te he oído. Si quieres más, dime: {name}, dame cinco titulares más.",
                             "tranquilo")
             else:
@@ -3761,6 +3839,16 @@ class Autopilot:
         cmd = order.command
         if cmd is None:
             _, rest = find_name(order.text)
+            if time.monotonic() - getattr(self, "headline_unanswered", -1e9) < LATE_ANSWER_S:
+                # "Claudio, no, no" said after "no te he oído" (25-dic).
+                late = parse_titular_answer(rest or order.text)
+                if late is not None:
+                    self.headline_unanswered = -1e9
+                if late == "yes":
+                    return self.tell_top_headlines(speaker, more=True)
+                if late == "no":
+                    self._speak(speaker, "Vale, pues ya está.", "tranquilo")
+                    return "titulares: no quiere más"
             if len(rest.split()) <= 1:  # only the name: "¿Sí?" and wait for the order
                 duo.face(speaker, "happy")
                 self._speak(speaker, "¿Sí? Dime.", "contento")

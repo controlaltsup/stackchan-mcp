@@ -277,6 +277,10 @@ class Games:
             self.duo.led(robot, (0, 255, 0))  # green = your turn
         started = time.monotonic()
         speaking = False
+        # "dos" is too short to start the mic by itself (it needs 0.3 s of voice),
+        # so ask it to record now (25-dic); it gives up after 4 s of silence, and
+        # then it is asked again. Older firmware cannot: it waits for the voice.
+        can_ask, asked = hasattr(client, "listen_now"), False
         try:
             while True:
                 elapsed = time.monotonic() - started
@@ -286,8 +290,17 @@ class Games:
                 with suppress(Exception):
                     if client.audio_status(timeout=timeout).get("ready"):
                         return self._transcribe(robot, client.get_audio(), prompt)
-                    state = client.playback_status(timeout=timeout).get("mic_state", "")
-                    speaking = speaking or str(state).lower() in {"triggering", "recording", "sending"}
+                    state = str(client.playback_status(timeout=timeout).get("mic_state", "")).lower()
+                    if can_ask and state in {"", "idle", "triggering"} and elapsed < ANSWER_START_S:
+                        if client.audio_status(timeout=timeout).get("ready"):
+                            continue  # it ended between the two questions
+                        reply = client.listen_now(timeout=timeout)
+                        can_ask, asked = reply is not None, asked or bool(reply)
+                        speaking = speaking or bool(reply)
+                    elif asked:  # recording because we asked: it may still be silence
+                        speaking = state in {"recording", "sending"}
+                    else:
+                        speaking = speaking or state in {"triggering", "recording", "sending"}
                 time.sleep(0.3)
         finally:
             with suppress(Exception):

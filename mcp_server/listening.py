@@ -7,7 +7,7 @@ from . import audio_processing
 from .audio_server import AUDIO_DIR
 from .stackchan_client import StackchanClient
 from .stackchan_config import StackchanConfig
-from .voice_commands import voice_log
+from .voice_commands import louder, voice_log, wav_levels
 
 
 def capture_ready_recording(
@@ -17,6 +17,7 @@ def capture_ready_recording(
     lang: str = "zh",
     audio_dir: Path = AUDIO_DIR,
     prompt: str | None = None,
+    boost: bool = False,
 ) -> dict[str, Any]:
     """Consume and transcribe the current recording only when the device says it is ready."""
     status = client.audio_status()
@@ -45,7 +46,8 @@ def capture_ready_recording(
         }
 
     wav_path = audio_dir / f"rec_{int(time.time() * 1000)}.wav"
-    wav_path.write_bytes(audio_data)
+    # boost: a short, quiet answer is made louder, or the voice filter drops it (25-dic).
+    wav_path.write_bytes(louder(audio_data) if boost else audio_data)
 
     try:
         asr_result = audio_processing.transcribe_audio(wav_path, lang, config, prompt=prompt)
@@ -64,6 +66,7 @@ def capture_ready_recording(
         "status": status,
         "wav_path": str(wav_path),
         "audio_bytes": len(audio_data),
+        "levels": wav_levels(audio_data),
         "text": asr_result.get("text", ""),
         "duration": asr_result.get("duration", 0),
         "language": asr_result.get("language", "?"),

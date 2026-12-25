@@ -25,6 +25,9 @@ uint32_t msSinceMicStopped();
 void serviceMicrophoneResume();
 void updateMicrophone();
 bool requestTouchRecording();
+// The PC waits for an answer: record now, or go on with the recording already
+// running. False: the microphone is not on yet, or something is playing.
+bool requestHostRecording();
 // The last 5 s heard, as a WAV, if there was sound nearly all the time (music
 // too quiet to start a recording); then it starts afresh. nullptr otherwise.
 // The caller frees it. Independent of the recordings for Claude.

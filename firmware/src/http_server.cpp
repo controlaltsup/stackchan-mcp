@@ -346,6 +346,15 @@ static void handleBoothSet() {
     sendBoothStatus(setBoothMode(doc["enabled"].as<bool>()));
 }
 
+// POST /listen: start recording now, without waiting for a voice. For the
+// answer to a question: a short "si, si" is too brief to start the mic alone.
+// success false = the mic is not on yet, or something is playing: ask again.
+static void handleListen() {
+    noteActivity(0);
+    const bool started = !isOtaActive() && requestHostRecording();
+    server.send(200, "application/json", started ? "{\"success\":true}" : "{\"success\":false}");
+}
+
 // GET /audio/status: recording state and monotonic host pet-notification counter.
 static void handleAudioStatus() {
     TouchRuntimeStatus touch = getTouchRuntimeStatus();
@@ -2025,6 +2034,7 @@ void initHttpServer() {
     httpServer.on("/booth",        HTTP_POST, handleBoothSet);
     httpServer.on("/audio/status", HTTP_GET,  handleAudioStatus);
     httpServer.on("/audio",        HTTP_GET,  handleAudio);
+    httpServer.on("/listen",       HTTP_POST, handleListen);
     httpServer.on("/audio/ambient", HTTP_GET, handleAudioAmbient);
     httpServer.on("/move",         HTTP_POST, handleMove);
     httpServer.on("/home",         HTTP_POST, handleHome);

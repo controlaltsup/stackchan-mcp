@@ -275,6 +275,14 @@ class StackchanClient:
             timeout=self.config.http_status_timeout if timeout is None else timeout,
         ).json()
 
+    def listen_now(self, *, timeout: float = 3.0) -> bool | None:
+        """Start recording at once, as if the head had been touched. False = the
+        mic is not ready yet (try again); None = this firmware cannot (before 25-dic)."""
+        response = self.request("post", f"{self.base_url}/listen", timeout=timeout)
+        if response.status_code == 404:
+            return None
+        return bool(response.json().get("success"))
+
     def get_booth_mode(self) -> dict:
         """Read booth status without changing capture or consuming recorded audio."""
         return self._booth_mode_request("get")

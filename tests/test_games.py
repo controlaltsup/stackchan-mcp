@@ -173,6 +173,32 @@ def test_green_light_waits_for_the_mic(monkeypatch):
     assert events[:4] == [False, False, True, (0, 255, 0)]
 
 
+@pytest.mark.parametrize(("replies", "asked"), [([False, True, True], 3), ([None], 1)])
+def test_asks_the_robot_to_record_at_once(monkeypatch, replies, asked):
+    """Not ready, then recording (gives up after a silence, asked again); old firmware: only once."""
+    duo, calls, polls = FakeDuo(), [], []
+
+    def audio_status(timeout):
+        polls.append(1)
+        return {"ready": len(polls) > 12}
+
+    def listen_now(timeout):
+        calls.append(1)
+        return replies[len(calls) - 1] if len(calls) <= len(replies) else True
+
+    def playback_status(timeout):
+        recording = len(calls) >= asked and replies[-1]
+        return {"mic_running": True, "mic_state": "recording" if recording else "idle"}
+
+    client = SimpleNamespace(audio_status=audio_status, get_audio=lambda: b"x",
+                             playback_status=playback_status, listen_now=listen_now)
+    monkeypatch.setattr(duo, "client", lambda r: client)
+    monkeypatch.setattr(g.time, "sleep", lambda s: None)
+    games = g.Games(duo, lambda **k: "ok", lambda **k: "ok", lambda **k: "ok")
+    monkeypatch.setattr(games, "_transcribe", lambda r, d, p: "dos")
+    assert games.hear("B", "") == "dos" and len(calls) == asked
+
+
 def test_silence_does_not_use_up_an_attempt(monkeypatch):
     monkeypatch.setattr(g, "pick_questions", lambda n: [question("hal")])
     games, _ = make(monkeypatch, heard=["", "un gato", "19.000"])

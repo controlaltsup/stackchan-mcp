@@ -166,6 +166,70 @@ def test_the_touched_robot_answers_whatever_name_was_heard():
     assert asked("voice", "Claudio, qué hora es.") == "A"  # no touch: the name decides
 
 
+def test_the_robot_is_asked_to_record_a_short_answer(tmp_path, monkeypatch):
+    """25-dic: "sí, sí" was too short to start the mic by itself."""
+    auto, _ = make_autopilot(tmp_path, monkeypatch)
+    monkeypatch.setattr(duo_mod.time, "sleep", lambda s: None)
+    monkeypatch.setattr(duo_mod, "capture_ready_recording", lambda *a, **k: {"text": "Sí, sí."})
+    robot = auto.duo.clients["A"]
+    replies = [False, True]  # the mic is still being switched on the first time
+
+    def listen_now(timeout=None):
+        ok = replies.pop(0)
+        robot.ready = ok
+        return ok
+
+    robot.listen_now = listen_now
+    assert auto.wait_answer("A") == "Sí, sí." and not replies
+    # A noise first, then the answer; and one that ends right at the limit.
+    texts = ["", "Sí, sí."]
+    monkeypatch.setattr(duo_mod, "capture_ready_recording", lambda *a, **k: {"text": texts.pop(0)})
+    robot.ready = True
+    assert auto.wait_answer("A") == "Sí, sí."
+    texts[:] = ["No, no."]
+    monkeypatch.setattr(duo_mod, "TITULAR_ANSWER_START_S", -1)
+    assert auto.wait_answer("A") == "No, no."
+    # Older firmware: asked once, then as before.
+    calls = []
+    robot.ready = False
+    robot.listen_now = lambda timeout=None: calls.append(1)
+    monkeypatch.setattr(duo_mod, "TITULAR_ANSWER_START_S", 0.05)
+    assert auto.wait_answer("A") == "" and calls == [1]
+
+
+def test_a_late_yes_or_no_to_the_headlines(tmp_path, monkeypatch):
+    auto, _ = make_autopilot(tmp_path, monkeypatch)
+    said = []
+    monkeypatch.setattr(auto, "_speak", lambda robot, text, mood="": said.append(text))
+    monkeypatch.setattr(auto, "tell_top_headlines", lambda speaker, more=False: f"más {speaker} {more}")
+    late = lambda text: auto.run_order(parse_order(text), "A")
+    assert late("Claudio, no, no.") == "no entendida"  # nothing was asked
+    auto.headline_unanswered = time.monotonic()
+    assert late("Claudio, no, no.") == "titulares: no quiere más"
+    auto.headline_unanswered = time.monotonic()
+    assert late("Claudio, sí, sí.") == "más A True"
+    assert late("Claudio, sí, sí.") == "no entendida"  # already answered
+
+
+def test_a_doubtful_no_is_asked_again(tmp_path, monkeypatch):
+    """25-dic: "No, no, no, no" was not what the person had said."""
+    auto, _ = make_autopilot(tmp_path, monkeypatch)
+    path = tmp_path / "r.wav"
+    path.write_bytes(wav())
+    second = {"text": "Sí, sí."}
+    monkeypatch.setattr(duo_mod.audio_processing, "transcribe_audio", lambda *a, **k: second)
+    hiss = {"on": False}
+    monkeypatch.setattr(duo_mod, "has_s_sound", lambda data: hiss["on"])
+    sure = lambda text: auto.sure_answer("B", text, str(path))
+    assert not sure("No, no, no, no.")  # the other hint says the opposite
+    second["text"] = "No, no."
+    assert sure("No, no.") and sure("Dame más titulares")
+    assert not sure("Sí, sí.")
+    hiss["on"] = True
+    assert not sure("No, no.") and sure("Sí, sí.")
+    assert duo_mod.parse_titular_answer("¿?") is None
+
+
 def test_quiet_recordings_are_made_louder():
     def tone(level):
         buf = io.BytesIO()

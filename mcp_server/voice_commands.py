@@ -5,7 +5,7 @@ and keeps the last recording until someone reads GET /audio. The autopilot
 thread polls both robots while it waits between scenes; a fresh recording is
 downloaded, transcribed with the local Whisper and parsed here:
 
-  * "Claude, baila" / "Claudia, cuéntame un chiste" / "chicos, ..."  (name)
+  * "Claudio, baila" / "Claudia, cuéntame un chiste" / "chicos, ..."  (name)
   * long press on the head, then the order (source "touch", no name needed)
   * just the name ("¡Claudia!") -> "¿Sí? Dime." and the next phrase of that
     robot counts without the name for a few seconds.
@@ -25,10 +25,13 @@ Volume ("sube/baja el volumen") is kept per robot in %TEMP%/stackchan_volumen.js
 
 from __future__ import annotations
 
+import array
 import io
+import math
 import os
 import logging
 import re
+import sys
 import time
 import wave
 from dataclasses import dataclass
@@ -54,15 +57,23 @@ def voice_log(message: str) -> None:
     except Exception:
         pass
 
-# Whisper writes "Claude" in many ways in Spanish. Normalized text (no accents).
+# Whisper writes the names in many ways in Spanish. Normalized text (no accents).
+# "Claudio" and "Claudia" differ only in the last, unstressed vowel, so:
+#  * the spellings that keep that vowel decide the robot;
+#  * the ones that lose it ("Claudi", "Clau") are for the robot that heard them;
+#  * "Claude" (its name until 24-dic) and what Whisper made of it stay as A;
+#  * "audio"/"audia" (the mic cut the start) count only as the first word.
+HEARD_BY = "mic"  # called by name, but not clear which one: the robot that heard it
 NAME_PATTERNS = (
-    ("B", r"claudia|claudi|clodia|glaudia|klaudia|cloudia"),
-    ("A", r"claude|claud|clod|clode|cloud|claudio|clau|klaud|glod|clow|clot|club|clob|glob|close|clos|clous|clauss"),
+    ("B", r"claudia|clodia|glaudia|klaudia|cloudia|laudia|plaudia|flaudia|^audia"),
+    ("A", r"claudio|claudios|clodio|glaudio|klaudio|cloudio|laudio|plaudio|flaudio|^audio|"
+          r"claude|claud|clod|clode|cloud|klaud|glod|clow|clot|club|clob|glob|close|clos|clous|clauss"),
+    (HEARD_BY, r"claudi|clau"),
     ("both", r"chicos|chicas|robots|robotitos|los dos|ambos|stack ?chan|stackchans?|stakchan"),
 )
 _NAME_RE = [(robot, re.compile(rf"\b(?:{pattern})\b")) for robot, pattern in NAME_PATTERNS]
 SHORT_ORDER_WORDS = 4  # "¡Baila!", "cuéntame un chiste": an order even without the name
-NAME_MAX_WORD = 2  # the name must be among the first 3 words ("oye, Claude, ...")
+NAME_MAX_WORD = 2  # the name must be among the first 3 words ("oye, Claudio, ...")
 
 COLOUR_WORDS = {
     "rojo": "red", "roja": "red", "verde": "green", "azul": "blue", "amarillo": "yellow",
@@ -186,7 +197,7 @@ def is_hallucination(transcript: str) -> bool:
 
 # Hint for Whisper with the words of the orders, so it writes "baila" and not
 # "maila" (19-dic). STACKCHAN_VOICE_PROMPT overrides it; "0" turns it off.
-WHISPER_HINT = ("Claude, Claudia, chicos: baila, bailad, hablad entre vosotros, cuéntame un chiste, "
+WHISPER_HINT = ("Claudio, Claudia, Claude, chicos: baila, bailad, hablad entre vosotros, cuéntame un chiste, "
                 "una noticia, saca una foto, miraos, mírame, qué hora es, jugamos al trivial, "
                 "piedra, papel o tijera, silencio, despertad, cantad un villancico, "
                 "recuerda que, ¿qué recuerdas?, olvida eso, ¿cómo estás?")
@@ -200,7 +211,8 @@ def whisper_hint() -> str | None:
 
 
 def find_name(text: str) -> tuple[str | None, str]:
-    """(robot, text after the name). The name must be among the first words."""
+    """(robot, text after the name). The name must be among the first words.
+    HEARD_BY: they said a name, but it could be either of the two."""
     words = text.split()
     head = " ".join(words[:NAME_MAX_WORD + 1])
     best: tuple[int, int, str] | None = None
@@ -274,16 +286,18 @@ def parse_order(transcript: str, *, need_name: bool = True) -> Order | None:
     raw = after_name(transcript, len(text.split()) - len(rest.split())) if robot else transcript
     memory = parse_memory(raw) if to_us else None
     if memory is not None:
-        return Order(robot=robot, command=memory[0], arg=memory[1], text=text)
+        return Order(robot=None if robot == HEARD_BY else robot, command=memory[0], arg=memory[1], text=text)
     command, arg = parse_command(rest)
+    if robot == HEARD_BY:
+        robot = None
     if command is None and to_us:
         fact = parse_about_me(raw)  # "Claudia, mañana tengo médico"
         if fact:
             return Order(robot=robot, command="recuerda", arg=fact, text=text)
-    if robot is None and need_name and command == "navidad" and arg in {"falta", "feliz"}:
+    if not to_us and command == "navidad" and arg in {"falta", "feliz"}:
         return None  # "¿cuánto falta?" between people is not an order
-    if robot is None and need_name:
-        # The mic often cuts the first word ("Claude, baila" arrives as "¡Baila!"),
+    if not to_us:
+        # The mic often cuts the first word ("Claudio, baila" arrives as "¡Baila!"),
         # so a short phrase that is just an order also counts (13-dic test).
         if command is None or command in {"saludo", "juego", "animo"} or len(text.split()) > SHORT_ORDER_WORDS:
             return None
@@ -332,6 +346,63 @@ def wav_seconds(data: bytes) -> float:
         return max(0.0, (len(data) - 44) / 32000.0)  # 16 kHz, 16 bit, mono
 
 
+BOOST_LEVEL = 0.08   # voice level (RMS) that louder() aims at
+MAX_BOOST = 10.0
+TOUCH_KEEP_S = 30.0  # a question made by touching the head while the other robot talked: up to this old
+
+
+def _mono_samples(data: bytes) -> tuple[array.array, int]:
+    with wave.open(io.BytesIO(data)) as w:
+        if w.getsampwidth() != 2 or w.getnchannels() != 1:
+            raise ValueError("not 16 bit mono")
+        samples = array.array("h", w.readframes(w.getnframes()))
+        rate = w.getframerate()
+    if sys.byteorder != "little":
+        samples.byteswap()
+    return samples, rate
+
+
+def _voice_and_room(samples: array.array, rate: int) -> tuple[float, float]:
+    """Level (RMS, 0-1) of the voice (third loudest 100 ms, so a knock does not
+    count) and of the room. The same measure as the firmware."""
+    step = max(1, rate // 10)
+    levels = sorted(math.sqrt(sum(x * x for x in samples[i:i + step]) / step) / 32768.0
+                    for i in range(0, len(samples) - step + 1, step))
+    return (levels[-min(3, len(levels))], levels[len(levels) // 5]) if levels else (0.0, 0.0)
+
+
+def wav_levels(data: bytes) -> str:
+    """How loud the voice and the room were, for voz.log (numbers, no sound)."""
+    try:
+        return ", voz {:.4f}, fondo {:.4f}".format(*_voice_and_room(*_mono_samples(data)))
+    except Exception:
+        return ""
+
+
+def louder(data: bytes) -> bytes:
+    """A quiet recording made louder: Whisper's voice filter throws away speech
+    that is too low (Claudia's questions came out empty, 25-dic). The same
+    recording if it is loud enough, silent, or anything fails."""
+    try:
+        samples, rate = _mono_samples(data)
+        voice, _ = _voice_and_room(samples, rate)
+        gain = min(MAX_BOOST, BOOST_LEVEL / voice) if voice > 0.0005 else 1.0
+        if gain < 1.2:
+            return data
+        out = array.array("h", (max(-32768, min(32767, int(x * gain))) for x in samples))
+        if sys.byteorder != "little":
+            out.byteswap()
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(rate)
+            w.writeframes(out.tobytes())
+        return buf.getvalue()
+    except Exception:
+        return data
+
+
 @dataclass
 class Heard:
     robot: str     # robot whose microphone recorded it
@@ -358,6 +429,7 @@ class VoiceListener:
         # The mic was recording when the robots stopped talking: that recording
         # probably holds a robot's voice.
         self.drop_next: dict[str, bool] = {"A": False, "B": False}
+        self.touch_kept: dict[str, bool] = {"A": False, "B": False}  # see robots_talked()
         self.offline_until: dict[str, float] = {"A": 0.0, "B": 0.0}
         self.followup: dict[str, float] = {"A": 0.0, "B": 0.0}  # name only: next phrase counts
         self.need_reset = True
@@ -374,12 +446,15 @@ class VoiceListener:
 
     def robots_talked(self) -> None:
         """Call right after the robots stop talking. A recording that is ready now
-        is old; one that is still being recorded holds a robot's voice."""
+        is old; one that is still being recorded holds a robot's voice. But a recent
+        one made by touching the head is a question to that robot while the other
+        was talking: it is kept (25-dic)."""
         self.need_reset = False
         now = self.quiet_since = time.monotonic()
         for robot in ("A", "B"):
+            seen_empty = self.last_seen_empty[robot]
             self.last_seen_empty[robot] = 0.0
-            self.drop_next[robot] = False
+            self.drop_next[robot] = self.touch_kept[robot] = False
             client = self.clients(robot)
             if client is None or now < self.offline_until[robot]:
                 continue
@@ -390,8 +465,10 @@ class VoiceListener:
                 continue
             if mic not in {"", "idle"}:
                 self.drop_next[robot] = True
-            elif not audio.get("ready"):
+            if not audio.get("ready"):
                 self.last_seen_empty[robot] = time.monotonic()
+            elif str(audio.get("source") or "").lower() == "touch":
+                self.touch_kept[robot] = seen_empty > 0 and now - seen_empty <= TOUCH_KEEP_S
 
     def poll(self) -> Heard | None:
         if self.need_reset:
@@ -439,7 +516,8 @@ class VoiceListener:
             self.drop_next[robot] = True  # it may also hold that sound
             return None
         contaminated = self.drop_next[robot]
-        self.drop_next[robot] = False
+        fresh = fresh or (source == "touch" and self.touch_kept[robot])
+        self.drop_next[robot] = self.touch_kept[robot] = False
         try:
             data = client.get_audio()  # reading it clears it on the robot
         except Exception as exc:
@@ -460,13 +538,15 @@ class VoiceListener:
         seconds = wav_seconds(data)
         music = self.on_audio(robot, source, data) if self.on_audio is not None else 0.0
         path = self.audio_dir / f"voz_{robot}_{int(time.time() * 1000)}.wav"
-        voice_log(f"{robot}: grabación nueva ({source}, {seconds:.1f} s), transcribiendo...")
+        voice_log(f"{robot}: grabación nueva ({source}, {seconds:.1f} s{wav_levels(data)}), transcribiendo...")
         t0 = time.monotonic()
         try:
             if self.on_transcribe is not None:
                 self.on_transcribe()
             self.busy_since = t0
-            path.write_bytes(data)
+            # Only when somebody touched the head to talk: louder noise would
+            # only make Whisper invent phrases.
+            path.write_bytes(louder(data) if source == "touch" else data)
             text = self.transcribe(path) or ""
         except Exception as exc:
             logger.warning("Voice orders: transcription failed: %s", exc)

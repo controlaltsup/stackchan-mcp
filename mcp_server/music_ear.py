@@ -3,7 +3,7 @@
 The firmware already records any sound that lasts (up to 8 s) and the autopilot
 thread fetches those recordings to look for spoken orders. Here each one also
 goes through YAMNet, a small sound classifier that runs on this PC: no audio
-leaves the house and nothing is saved. Whisper still hears it, so "Claude,
+leaves the house and nothing is saved. Whisper still hears it, so "Claudio,
 silencio" works with music on; an order always wins over a dance.
 
 Music that is too quiet to start a recording: every few seconds one robot is

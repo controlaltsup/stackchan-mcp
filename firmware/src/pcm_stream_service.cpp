@@ -18,6 +18,7 @@
 #include "camera_service.h"
 #include "config_loader.h"
 #include "face_service.h"
+#include "mic_service.h"
 #include "playback_service.h"
 #include "music_player.h"
 
@@ -202,6 +203,7 @@ static void stopUdpI2s() {
         i2s_del_channel(s_spkTxChan);
         s_spkTxChan = nullptr;
         s_udpI2sRunning = false;
+        noteSpeakerEnded();  // same port and amp as M5.Speaker
     }
     setCoreS3AmpEnabled(false);
 }
@@ -216,6 +218,7 @@ static bool startUdpI2s() {
     }
     if (M5.Speaker.isRunning()) {
         M5.Speaker.end();
+        noteSpeakerEnded();
         vTaskDelay(pdMS_TO_TICKS(50));
     }
     i2s_chan_config_t chanCfg = I2S_CHANNEL_DEFAULT_CONFIG(CORE_S3_SPK_I2S_PORT, I2S_ROLE_MASTER);
@@ -262,6 +265,7 @@ static void stopUdpI2s() {
         i2s_stop(CORE_S3_SPK_I2S_PORT);
         i2s_driver_uninstall(CORE_S3_SPK_I2S_PORT);
         s_udpI2sRunning = false;
+        noteSpeakerEnded();  // same port and amp as M5.Speaker
     }
     setCoreS3AmpEnabled(false);
 }
@@ -280,6 +284,7 @@ static bool startUdpI2s() {
     }
     if (M5.Speaker.isRunning()) {
         M5.Speaker.end();
+        noteSpeakerEnded();
         vTaskDelay(pdMS_TO_TICKS(50));
     }
 
@@ -445,6 +450,7 @@ static bool prepareUdpSpeaker() {
     }
     if (M5.Mic.isRunning()) {
         M5.Mic.end();
+        noteMicStopped();
         vTaskDelay(pdMS_TO_TICKS(200));
     }
     if (!startUdpI2s()) {
@@ -730,6 +736,7 @@ static bool prepareStreamSpeaker() {
     }
     if (M5.Mic.isRunning()) {
         M5.Mic.end();
+        noteMicStopped();
         vTaskDelay(pdMS_TO_TICKS(200));
     }
     if (!startUdpI2s()) {

@@ -173,7 +173,7 @@ static void ringAlarm(uint32_t now) {
     }
     if (s_lastBeepMs == 0 || now - s_lastBeepMs >= ALARM_BEEP_EVERY_MS) {
         s_lastBeepMs = now;
-        // The robot's own colour (blue Claude, pink Claudia); orange until
+        // The robot's own colour (blue Claudio, pink Claudia); orange until
         // the PC has sent it.
         uint8_t c[3] = {255, 110, 0};
         getLedOwnColour(c);

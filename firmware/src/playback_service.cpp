@@ -9,6 +9,7 @@
 #include "audio_gate.h"
 #include "audio_volume.h"
 #include "camera_service.h"
+#include "mic_service.h"
 #include "music_player.h"
 #include "pcm_stream_service.h"
 #include "outbound_service.h"
@@ -75,6 +76,13 @@ static TaskHandle_t s_downloadTaskHandle = nullptr;
 static bool s_downloadInFlight = false;
 static unsigned long s_downloadStartedMs = 0;
 static unsigned long s_lastSpeakerEndMs = 0;
+// Audio diary only (s_lastSpeakerEndMs above sets the pause between lines and
+// does not see every end). 0: never; also written by the PCM stream task.
+static volatile uint32_t s_speakerEndedMs = 0;
+// What prepareSpeakerPlayback() found just before switching the speaker on.
+static bool s_micWasOn = false;
+static uint32_t s_msSinceMic = UINT32_MAX;
+static uint32_t s_msSinceSpeakerEnd = UINT32_MAX;
 static uint8_t* s_stagedPcmData = nullptr;
 static size_t s_stagedPcmSize = 0;
 static size_t s_stagedPcmCapacity = 0;
@@ -82,6 +90,16 @@ static String s_stagedPcmSessionId = "";
 static long s_stagedPcmNextSeq = 0;
 static PcmOrigin s_stagedPcmOrigin = PcmOrigin::DIRECT;
 static uint32_t s_stagedPcmGeneration = 0;
+
+void noteSpeakerEnded() {
+    const uint32_t now = millis();
+    s_speakerEndedMs = now ? now : 1;
+}
+
+static uint32_t msSinceSpeakerEnded() {
+    const uint32_t ended = s_speakerEndedMs;
+    return ended ? millis() - ended : UINT32_MAX;
+}
 
 static void processAudioQueue();
 static void clearStagedPcmPlayback();
@@ -304,6 +322,9 @@ struct AudioLogEntry {
     uint8_t bits;
     uint8_t align;  // data pointer & 3
     bool speakerBegun;  // Speaker.begin() ran for this play
+    bool micWasOn;      // the mic had to be stopped for this play
+    uint32_t msSinceMic;         // since the mic stopped, whoever stopped it
+    uint32_t msSinceSpeakerEnd;  // both as the speaker starts; UINT32_MAX: never
     uint8_t startVolume;
     uint8_t startChannelVolume;
     uint8_t endVolume;
@@ -333,6 +354,9 @@ static void audioLogStart(const char* tag, uint16_t channels, uint16_t bits, boo
     e.bits = (uint8_t)bits;
     e.align = (uint8_t)((uintptr_t)(s_currentAudioData + s_playbackState.pcmOffset) & 3);
     e.speakerBegun = speakerBegun;
+    e.micWasOn = s_micWasOn;
+    e.msSinceMic = s_msSinceMic;
+    e.msSinceSpeakerEnd = s_msSinceSpeakerEnd;
     e.preSysst = s_ampPreSysst;
     e.preLevel = s_ampPreLevel;
     e.startVolume = M5.Speaker.getVolume();
@@ -368,13 +392,17 @@ bool writeAudioLogJson(String& out) {
         const uint16_t* r = e.startRegs;
         snprintf(buf, sizeof(buf),
                  "%s{\"start_ms\":%lu,\"type\":\"%s\",\"bytes\":%lu,\"offset\":%lu,\"rate\":%lu,"
-                 "\"channels\":%u,\"bits\":%u,\"align\":%u,\"begun\":%s,\"vol\":%u,\"ch_vol\":%u,"
+                 "\"channels\":%u,\"bits\":%u,\"align\":%u,\"begun\":%s,"
+                 "\"mic_was_on\":%s,\"ms_since_mic\":%lu,\"ms_since_spk_end\":%lu,"
+                 "\"vol\":%u,\"ch_vol\":%u,"
                  "\"pre_sysst\":\"0x%04X\",\"pre_lvl\":\"0x%04X\","
                  "\"r01\":\"0x%04X\",\"r04\":\"0x%04X\",\"r05\":\"0x%04X\","
                  "\"r06\":\"0x%04X\",\"r0C\":\"0x%04X\",\"r61\":\"0x%04X\",\"end\":",
                  i ? "," : "", (unsigned long)e.startMs, e.tag, (unsigned long)e.bytes,
                  (unsigned long)e.offset, (unsigned long)e.sampleRate, e.channels, e.bits, e.align,
-                 e.speakerBegun ? "true" : "false", e.startVolume, e.startChannelVolume,
+                 e.speakerBegun ? "true" : "false", e.micWasOn ? "true" : "false",
+                 (unsigned long)e.msSinceMic, (unsigned long)e.msSinceSpeakerEnd,
+                 e.startVolume, e.startChannelVolume,
                  e.preSysst, e.preLevel,
                  r[0], r[1], r[2], r[3], r[4], r[5]);
         out += buf;
@@ -396,8 +424,10 @@ bool writeAudioLogJson(String& out) {
 static bool prepareSpeakerPlayback() {
     // Voice from Claude (and other PCM/WAV) always wins over SD music.
     musicYieldSpeaker();
-    if (M5.Mic.isRunning()) {
+    s_micWasOn = M5.Mic.isRunning();
+    if (s_micWasOn) {
         M5.Mic.end();
+        noteMicStopped();
         vTaskDelay(pdMS_TO_TICKS(200));
     }
     if (s_lastSpeakerEndMs != 0) {
@@ -406,6 +436,8 @@ static bool prepareSpeakerPlayback() {
             vTaskDelay(pdMS_TO_TICKS(100 - elapsed));
         }
     }
+    s_msSinceMic = msSinceMicStopped();
+    s_msSinceSpeakerEnd = msSinceSpeakerEnded();
     if (!M5.Speaker.isRunning()) {
         if (!M5.Speaker.begin()) {
             Serial.println("[PLAY] Speaker.begin failed");
@@ -421,6 +453,7 @@ static bool endSpeakerPlayback() {
     if (audioGateEnter("speaker-end", 500)) {
         if (M5.Speaker.isRunning()) {
             M5.Speaker.end();
+            noteSpeakerEnded();
             s_ampNeedsRearm = false;
             s_lastSpeakerEndMs = millis();
             vTaskDelay(pdMS_TO_TICKS(50));
@@ -713,6 +746,7 @@ PcmPlaybackResult startPcmPlayback(uint8_t* pcmData, size_t pcmSize, const Strin
         releaseCurrentPlaybackBuffer();
         s_playbackState.pcmSize = 0;
         M5.Speaker.end();
+        noteSpeakerEnded();
         s_lastSpeakerEndMs = millis();
         s_micResumeRequested = true;
         setFaceExpression(FACE_IDLE);

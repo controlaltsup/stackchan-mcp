@@ -31,7 +31,7 @@ def rig(tmp_path):
     def sleep(seconds):
         r.slept += seconds
 
-    r.make = lambda: Notices(duo, say, lambda: r.quiet, {"A": "Claude", "B": "Claudia"},
+    r.make = lambda: Notices(duo, say, lambda: r.quiet, {"A": "Claudio", "B": "Claudia"},
                              path=str(tmp_path / "avisos.json"), clock=lambda: r.now, sleep=sleep)
     r.notices = r.make()
     return r

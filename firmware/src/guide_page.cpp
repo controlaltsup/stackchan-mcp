@@ -73,14 +73,14 @@ pre{background:var(--card2);border:1px solid var(--line);border-radius:8px;paddi
 
 <section id="robots"><h2>Los dos robots</h2>
 <table><tr><th>Robot</th><th>Letra</th><th>IP</th><th>Voz</th></tr>
-<tr data-ip="192.168.1.235"><td>Claude</td><td>A</td><td><a href="http://192.168.1.235/status">192.168.1.235</a></td><td>Hombre (Álvaro)</td></tr>
+<tr data-ip="192.168.1.235"><td>Claudio</td><td>A</td><td><a href="http://192.168.1.235/status">192.168.1.235</a></td><td>Hombre (Álvaro)</td></tr>
 <tr data-ip="192.168.1.243"><td>Claudia</td><td>B</td><td><a href="http://192.168.1.243/status">192.168.1.243</a></td><td>Mujer (Elvira)</td></tr></table>
 <p id="yo"></p>
-<p>Las herramientas de un solo robot (<code>stackchan_…</code> sin <code>duo</code>) van siempre a Claude (A). Para Claudia o para los dos, las de <code>stackchan_duo_…</code>. Al pedir cosas vale decir «Claude» o «A», «Claudia» o «B», o «los dos».</p>
+<p>Las herramientas de un solo robot (<code>stackchan_…</code> sin <code>duo</code>) van siempre a Claudio (A). Para Claudia o para los dos, las de <code>stackchan_duo_…</code>. Al pedir cosas vale decir «Claudio» o «A», «Claudia» o «B», o «los dos». Si le llamas «Claude» también te entiende. Como «Claudio» y «Claudia» suenan casi igual, si no distingue cuál dices contesta el que lo haya oído.</p>
 </section>
 
 <section id="controlar"><h2>Cómo controlarlos</h2>
-<p>Esta guía está ordenada por lo que quieres hacer. Hay cuatro maneras de manejar a Claude y Claudia:</p>
+<p>Esta guía está ordenada por lo que quieres hacer. Hay cuatro maneras de manejar a Claudio y Claudia:</p>
 <table><tr><th>Forma</th><th>Para qué</th></tr>
 <tr><td>Tocar el robot o sus botones</td><td>Lo básico, aunque el PC esté apagado (ver «El robot solo»)</td></tr>
 <tr><td>Su página web <a href="/status">/status</a></td><td>Botones y ajustes desde el móvil o el ordenador, sin escribir a Claude</td></tr>
@@ -108,7 +108,7 @@ pre{background:var(--card2);border:1px solid var(--line);border-radius:8px;paddi
 <tr><td>Modo dormir (se lo pides a Claude)</td><td>Pantalla y LEDs apagados. Un toque en la cabeza lo despierta</td></tr>
 <tr><td>Pasar una tarjeta NFC por el lector</td><td>Sale en la pantalla con el estilo retro del arranque (fondo negro, verde, «&gt; ») mientras la tarjeta está en el lector (al menos 1 s y hasta ~1 s tras quitarla); también queda en /status («Tarjetas NFC») y Claude lo puede leer</td></tr>
 </table>
-<p><small>En diálogos y en el modo automático hace como mucho un gesto de cabeza cada 20 s. Al arrancar saluda con un sonido corto y un arcoíris de LEDs (sin sonido de 23 a 8).</small></p>
+<p><small>En diálogos y en el modo automático hace como mucho un gesto de cabeza cada 20 s. Al arrancar saluda con un sonido corto y un arcoíris de LEDs (sin sonido de 23 a 8). Al encender, enseña en la pantalla «Hola, soy» y su nombre.</small></p>
 <h3>Botones</h3>
 <table><tr><th>Botón</th><th>Para qué</th></tr>
 <tr><td>RST (junto a la microSD), pulsación corta</td><td>Reinicia el robot</td></tr>
@@ -136,34 +136,36 @@ pre{background:var(--card2);border:1px solid var(--line);border-radius:8px;paddi
 <p>En <b>Este robot</b>, solo con el robot (sin PC): mover la cabeza despacio (su izquierda, su derecha, arriba, abajo o al frente), asentir o negar, «Bailar solo» (Mezcla, Ola, Remolino, Paseo o Saludo) o «Figura» (una sola): duran de 5 a 35 s, con cara contenta y luces, y acaban mirando al frente; «Parar» los corta, solo se lanzan con el botón y mientras baila no atiende a la voz.</p>
 <p>Con Claude Desktop abierto, en <b>Bailes de los dos</b> bailan juntos unos 20-40 s, distintos cada vez: <b>Mezcla</b>, <b>A la vez</b>, <b>En espejo</b> (izquierda y derecha cambiadas), <b>Al revés</b> (también arriba y abajo) y las coreografías <b>Vals</b>, <b>Disco</b>, <b>Canon</b>, <b>Duelo</b> y <b>Marea</b>. En <b>Movimientos de los dos</b>: Mirarse, Al frente, Asentir, Negar y una figura suelta (balanceo, cabeceo, diagonal, zigzag, cuadrado, reverencia, miradita, círculo, ocho, serpiente o espiral), a la vez, en espejo o al revés. «Parar» corta cualquier baile; si pulsas otro, lo sustituye. Los gestos de la cabeza se apagan mientras bailan.</p>
 <p><small>Debajo hay tarjetas de información (Ambiente, Tarjetas NFC, Modos, Cara, Wi-Fi, Firmware, Última foto…): ver «Páginas web» y «Wi-Fi y estado».</small></p>
+<p><small>La tarjeta «Evolución (24 h)» dibuja temperatura, humedad, presión y, solo en Claudio (el que lleva el ENV Pro), una línea de gases. El historial del día se guarda en la microSD (o en la memoria interna si no hay tarjeta) y sigue ahí tras reiniciar o actualizar; a medianoche empieza uno nuevo y el rato que el robot está apagado sale como un hueco.</small></p>
 </section>
 
 <section id="voz"><h2>Órdenes de voz (las entiende el PC)</h2>
 <p>Solo con Claude Desktop abierto y el modo automático encendido, y nunca de 23:00 a 8:00. Dos formas:</p>
-<p>1. El nombre al principio: «Oye Claude, baila», «Claudia, cuéntame un chiste», «Chicos, hablad entre vosotros». Empezar con «Oye» ayuda, porque el micro a veces se come la primera palabra.<br>
+<p>1. El nombre al principio: «Oye Claudio, baila», «Claudia, cuéntame un chiste», «Chicos, hablad entre vosotros». Empezar con «Oye» ayuda, porque el micro a veces se come la primera palabra.<br>
 2. Doble toque o pulsación larga en la cabeza y luego la orden, sin nombre.</p>
 <p>Si solo dices el nombre, contesta «¿Sí? Dime.» y tienes unos 12 s. Una frase corta que es solo una orden («¡Baila!») también vale.</p>
 <table><tr><th>Orden</th><th>Ejemplo</th><th>Qué pasa</th></tr>
-<tr><td>Bailar</td><td>«Oye Claude, baila»</td><td>Baile (elige también entre los nuevos)</td></tr>
+<tr><td>Bailar</td><td>«Oye Claudio, baila»</td><td>Baile (elige también entre los nuevos)</td></tr>
 <tr><td>Foto</td><td>«Claudia, hazme una foto»</td><td>Foto guardada en <code>stackchan-mcp\fotos</code></td></tr>
-<tr><td>Chiste</td><td>«Claude, cuéntame un chiste»</td><td>Chiste friki</td></tr>
-<tr><td>Noticia</td><td>«Chicos, ¿alguna noticia?» / «Claude, cuéntame los titulares del día»</td><td>Un titular de El País al azar; con «los titulares del día» (o «las noticias de hoy», «los 5 principales») lee los cinco de la portada en orden (Uno…, Dos…)</td></tr>
+<tr><td>Chiste</td><td>«Claudio, cuéntame un chiste»</td><td>Chiste friki</td></tr>
+<tr><td>Noticia</td><td>«Chicos, ¿alguna noticia?» / «Claudio, cuéntame los titulares del día»</td><td>Un titular de El País al azar; con «los titulares del día» (o «las noticias de hoy», «los 5 principales») lee los cinco de la portada en orden (Uno…, Dos…)</td></tr>
 <tr><td>Charla</td><td>«Chicos, hablad entre vosotros» (o «habla / entre vosotros»)</td><td>Diálogo entre los dos</td></tr>
 <tr><td>Mirarse</td><td>«Chicos, miraos»</td><td>Se miran</td></tr>
-<tr><td>Mírame</td><td>«Claude, mírame»</td><td>Gira hacia ti</td></tr>
+<tr><td>Mírame</td><td>«Claudio, mírame»</td><td>Gira hacia ti</td></tr>
 <tr><td>Hora</td><td>«Claudia, ¿qué hora es?»</td><td>Dice la hora</td></tr>
-<tr><td>Temperatura</td><td>«Claude, ¿qué temperatura hace?»</td><td>Temperatura y humedad</td></tr>
-<tr><td>Luz</td><td>«Claudia, luz azul» / «Claude, apaga la luz»</td><td>LEDs: rojo, verde, azul, amarillo, naranja, morado, rosa, cian, blanco, cálido</td></tr>
-<tr><td>Volumen</td><td>«Claude, sube el volumen» / «baja el volumen»</td><td>De 20 % en 20 %</td></tr>
+<tr><td>Temperatura</td><td>«Claudio, ¿qué temperatura hace?»</td><td>Temperatura y humedad</td></tr>
+<tr><td>Luz</td><td>«Claudia, luz azul» / «Claudio, apaga la luz»</td><td>LEDs: rojo, verde, azul, amarillo, naranja, morado, rosa, cian, blanco, cálido</td></tr>
+<tr><td>Volumen</td><td>«Claudio, sube el volumen» / «baja el volumen»</td><td>De 20 % en 20 %</td></tr>
 <tr><td>Silencio</td><td>«Chicos, silencio»</td><td>Pausa el modo automático 60 min</td></tr>
 <tr><td>Despertar</td><td>«Chicos, despertad»</td><td>Quita la pausa</td></tr>
 <tr><td>Saludo</td><td>«Hola, Claudia»</td><td>Te saluda</td></tr></table>
 <p><small>El PC le da a Whisper una pista con las palabras de las órdenes, así entiende mejor «Baila» o «Hablad entre vosotros», y acepta una letra cambiada en las órdenes largas («Maila» = baila); en «silencio» y «despertad» no vale cambiar letras. Las frases que Whisper se inventa con el ruido (del tipo «Subtítulos por la comunidad de Amara.org» o «¡Suscríbete!») se ignoran. En .env, <code>STACKCHAN_VOICE_PROMPT</code> cambia esa pista («0» la quita).</small></p>
 <p><small>Lo que han oído queda en <code>C:\Users\David\stackchan-mcp\voz.log</code>.</small></p>
-<p><small>A veces, en modo automático, un robot pregunta «¿Quieres que te cuente un titular?»; valen «sí, sí», «dame un titular», «cuéntamelo» o «vale» para decir que sí, y «no, no», «no gracias», «ahora no» o «luego» para decir que no. Las luces se ponen verdes cuando ya puedes contestar. Si no te entiende, pregunta otra vez; si sigue sin entender dice «No te he entendido. Cuando quieras, dime: Claude, dame un titular».</small></p>
+<p><small>A veces, en modo automático, un robot pregunta «¿Quieres que te cuente un titular?»; valen «sí, sí», «dame un titular», «cuéntamelo» o «vale» para decir que sí, y «no, no», «no gracias», «ahora no» o «luego» para decir que no. Las luces se ponen verdes cuando ya puedes contestar. Si no te entiende, pregunta otra vez; si sigue sin entender dice «No te he entendido. Cuando quieras, dime: Claudio, dame un titular».</small></p>
+<p><small>Cuando te lee los cinco titulares del día, al acabar te pregunta «¿Quieres cinco titulares más? Dime: sí, sí. O: no, no.» con las luces en verde. Si dices que sí, te cuenta los cinco siguientes de la portada («Ahí van cinco más»), sin repetir ninguno, y vuelve a preguntar, hasta que no queden (dice «Y esos son todos los de la portada»), con un máximo de 30. Si no te oye, dice «No te he oído. Si quieres más, dime: Claudio, dame cinco titulares más»; si dices que no, «Vale. Si luego quieres más, dime: Claudio, dame cinco titulares más». También puedes pedir «Claudio, dame cinco titulares más» (o «más noticias», «otros cinco titulares») como orden suelta: sigue por donde se quedó la última tanda si fue hace menos de media hora.</small></p>
 </section>
 
-<section id="claude-uno"><h2>Pidiéndoselo a Claude: un solo robot (Claude, el A)</h2>
+<section id="claude-uno"><h2>Pidiéndoselo a Claude: un solo robot (Claudio, el A)</h2>
 <p>Escribe en Claude Desktop con frases normales. Para que hable en castellano, añade «en español».</p>
 <table><tr><th>Herramienta</th><th>Para qué</th><th>Frase de ejemplo</th></tr>
 <tr><td><code>stackchan_say</code></td><td>Hablar</td><td>«Haz que Stack-chan diga en español: buenos días»</td></tr>
@@ -196,34 +198,34 @@ pre{background:var(--card2);border:1px solid var(--line);border-radius:8px;paddi
 <section id="claude-dos"><h2>Pidiéndoselo a Claude: los dos robots</h2>
 <p>Hablan siempre en castellano, cada uno con su voz.</p>
 <table><tr><th>Herramienta</th><th>Para qué</th><th>Frase de ejemplo</th></tr>
-<tr><td><code>stackchan_duo_status</code></td><td>Ver si los dos responden</td><td>«¿Están conectados Claude y Claudia?»</td></tr>
+<tr><td><code>stackchan_duo_status</code></td><td>Ver si los dos responden</td><td>«¿Están conectados Claudio y Claudia?»</td></tr>
 <tr><td><code>stackchan_duo_say</code></td><td>Que hable uno, con un tono (contento, enfadado, pensativo, vergüenza, triste, chulo, aburrido, mareado, tranquilo, sorprendido…)</td><td>«Que Claudia diga, contenta, que hoy es viernes»</td></tr>
-<tr><td><code>stackchan_duo_dialogue</code></td><td>Diálogo por turnos (hasta 30 frases); se miran y la cara sigue el tono</td><td>«Haz que Claude y Claudia discutan si la pizza lleva piña»</td></tr>
+<tr><td><code>stackchan_duo_dialogue</code></td><td>Diálogo por turnos (hasta 30 frases); se miran y la cara sigue el tono</td><td>«Haz que Claudio y Claudia discutan si la pizza lleva piña»</td></tr>
 <tr><td><code>stackchan_duo_look</code></td><td>Mirarse, al frente, darse la espalda, mismo lado, arriba, abajo</td><td>«Que se den la espalda, como ofendidos»</td></tr>
 <tr><td><code>stackchan_duo_move</code></td><td>Mover la cabeza de uno o de los dos</td><td>«Inclina la cabeza de Claudia hacia arriba»</td></tr>
-<tr><td><code>stackchan_duo_pose</code></td><td>Caras y LEDs de los dos a la vez; en vez de un color puedes poner un efecto («ola azul», «respirar rosa», «aleatorio»)</td><td>«Pon a Claude cara de chulo en verde y a Claudia tímida en rosa»</td></tr>
-<tr><td><code>stackchan_duo_gesture</code></td><td>Asentir, negar o centro, a la vez o en eco</td><td>«Que asientan, primero Claude y luego Claudia»</td></tr>
+<tr><td><code>stackchan_duo_pose</code></td><td>Caras y LEDs de los dos a la vez; en vez de un color puedes poner un efecto («ola azul», «respirar rosa», «aleatorio»)</td><td>«Pon a Claudio cara de chulo en verde y a Claudia tímida en rosa»</td></tr>
+<tr><td><code>stackchan_duo_gesture</code></td><td>Asentir, negar o centro, a la vez o en eco</td><td>«Que asientan, primero Claudio y luego Claudia»</td></tr>
 <tr><td><code>stackchan_duo_dance</code></td><td>Baile de los dos: mezcla, a la vez, en espejo (izq./dcha. cambiadas), al revés (también arriba/abajo), ola, turnos, o coreografías (vals, disco, canon, duelo, marea); también una figura suelta a la vez, en espejo o al revés</td><td>«Que bailen en espejo» / «Haced un círculo al revés»</td></tr>
-<tr><td><code>stackchan_duo_photo</code></td><td>Uno hace una foto y el otro reacciona</td><td>«Que Claudia haga una foto y Claude la comente»</td></tr>
+<tr><td><code>stackchan_duo_photo</code></td><td>Uno hace una foto y el otro reacciona</td><td>«Que Claudia haga una foto y Claudio la comente»</td></tr>
 <tr><td><code>stackchan_duo_chain</code></td><td>Efectos en cadena: pingpong, luces, ola, respirar, fiesta, contagio, susto, eco</td><td>«Haz el efecto susto empezando por Claudia»</td></tr>
 <tr><td><code>stackchan_duo_lights</code></td><td>Efectos de luz animados en los dos (o en uno): respirar, ola, arcoíris girando, aleatorio o parar; con color y duración opcionales</td><td>«Pon los LEDs en ola azul» / «Luces aleatorias en los dos robots 30 segundos»</td></tr>
 <tr><td><code>stackchan_duo_sound</code></td><td>Pitidos: ping, pong, subida, bajada, susto, flash, ta-da</td><td>«Que los dos hagan ta-da»</td></tr>
 <tr><td><code>stackchan_duo_brightness</code></td><td>Brillo de pantalla (0 a 255) y LEDs (0 a 100 %); brillo automático con el sensor de luz; se guarda</td><td>«Baja un 20 % el brillo de los dos» / «Apaga el brillo automático de Claudia»</td></tr>
-<tr><td><code>stackchan_duo_message</code></td><td>Mensaje escrito en la pantalla, sin hablar (1 a 60 s)</td><td>«Pon en la pantalla de Claude: la cena está lista»</td></tr>
+<tr><td><code>stackchan_duo_message</code></td><td>Mensaje escrito en la pantalla, sin hablar (1 a 60 s)</td><td>«Pon en la pantalla de Claudio: la cena está lista»</td></tr>
 <tr><td><code>stackchan_duo_subtitles</code></td><td>Subtítulos de lo que dicen; se guarda (vienen apagados)</td><td>«Enciende los subtítulos de los dos»</td></tr>
 <tr><td><code>stackchan_duo_standby</code></td><td>Movimiento en reposo: quieto, tranquilo, normal, animado; ritmo lento, normal, rápido; se guarda</td><td>«Pon a Claudia tranquila y lenta en reposo»</td></tr>
 <tr><td><code>stackchan_duo_reminder</code></td><td>Recordatorios: crear (en N minutos o a una hora), ver, borrar, parar la alarma</td><td>«Recuérdame en 20 minutos sacar la ropa» / «Recuérdame a las 18:30 regar las plantas»</td></tr>
-<tr><td><code>stackchan_duo_pomodoro</code></td><td>Pomodoro: empezar (trabajo, descanso, ciclos), parar, ver cómo va</td><td>«Empieza un pomodoro de 25 y 5 en Claude» / «¿Cuánto queda del pomodoro?»</td></tr>
+<tr><td><code>stackchan_duo_pomodoro</code></td><td>Pomodoro: empezar (trabajo, descanso, ciclos), parar, ver cómo va</td><td>«Empieza un pomodoro de 25 y 5 en Claudio» / «¿Cuánto queda del pomodoro?»</td></tr>
 <tr><td><code>stackchan_duo_camera</code></td><td>Contraste y exposición de la cámara, de -2 a 2 (0 = normal); se guarda</td><td>«Sube un poco el contraste de la cámara de Claudia»</td></tr>
-<tr><td><code>stackchan_duo_follow</code></td><td>Seguir tu cara con la cabeza, suave (5 a 270 s); para sola tras 30 s sin verte. Necesita OpenCV en el PC</td><td>«Claude, sígueme con la mirada un minuto»</td></tr>
+<tr><td><code>stackchan_duo_follow</code></td><td>Seguir tu cara con la cabeza, suave (5 a 270 s); para sola tras 30 s sin verte. Necesita OpenCV en el PC</td><td>«Claudio, sígueme con la mirada un minuto»</td></tr>
 <tr><td><code>stackchan_duo_seek</code></td><td>Los dos se buscan con la cámara (cabeza abajo, giros muy lentos; el buscado pinta la pantalla de color). Al encontrarse: «¡Te encontré!», cara tímida y arcoíris. Necesita OpenCV en el PC</td><td>«Buscaos el uno al otro»</td></tr>
 <tr><td><code>stackchan_duo_find_me</code></td><td>Un robot te busca moviendo la cabeza despacio y haciendo fotos; al verte te mira y dice «¡Bieeen! ¡Te encontré! ¡Yujuu!». Necesita OpenCV en el PC</td><td>«Claudia, búscame»</td></tr>
-<tr><td><code>stackchan_duo_slideshow</code></td><td>Carrusel de las fotos (.jpg) de /fotos (SD), en bucle (2 a 60 s por foto), cada una a pantalla completa (llena la pantalla recortando lo que sobra; se salta las de más de 400 KB). Tocar la cabeza lo para</td><td>«Pon el carrusel de fotos en Claude»</td></tr>
+<tr><td><code>stackchan_duo_slideshow</code></td><td>Carrusel de las fotos (.jpg) de /fotos (SD), en bucle (2 a 60 s por foto), cada una a pantalla completa (llena la pantalla recortando lo que sobra; admite fotos de hasta 2 MB, también JPEG progresivos; mientras suena la música de la SD o graba el micro solo enseña las de hasta 400 KB no progresivas, para no cortar el sonido, y una progresiva muy alargada puede saltarse por memoria). Tocar la cabeza lo para</td><td>«Pon el carrusel de fotos en Claudio»</td></tr>
 <tr><td><code>stackchan_duo_volume</code></td><td>Ajuste fino del volumen de su voz en el PC (20 a 200 %, 100 = normal)</td><td>«Sube el volumen de Claudia a 140»</td></tr>
 <tr><td><code>stackchan_duo_sleep</code></td><td>Dormir o despertar uno o los dos</td><td>«Duerme a los dos robots» / «Despierta a Claudia»</td></tr>
 <tr><td><code>stackchan_duo_autopilot</code></td><td>Modo automático: escenas solas cada 1 a 3 min si nadie los usa (en silencio de 23 a 8)</td><td>«Apaga el modo automático» / «¿Cómo va el modo automático?»</td></tr>
 <tr><td><code>stackchan_duo_ir_test</code></td><td>Prueba de infrarrojos (ahora no funciona: IR apagado)</td><td>«Haz la prueba de infrarrojos»</td></tr>
-<tr><td><code>stackchan_duo_find</code></td><td>Buscarse con infrarrojos (ahora no funciona: IR apagado)</td><td>«Que Claude y Claudia se busquen»</td></tr>
+<tr><td><code>stackchan_duo_find</code></td><td>Buscarse con infrarrojos (ahora no funciona: IR apagado)</td><td>«Que Claudio y Claudia se busquen»</td></tr>
 </table>
 <p><small>Para recuerdos, estado de ánimo, juegos, aviso por voz al terminar, buenos días, aire, vigilante de gatos, modo Navidad y bailar con música, mira «Rutinas solas» y «Recuerdos y juegos».</small></p>
 </section>
@@ -238,21 +240,21 @@ pre{background:var(--card2);border:1px solid var(--line);border-radius:8px;paddi
 <tr><td>LOS40</td><td>los40</td></tr>
 <tr><td>LOS40 Classic</td><td>los40classic</td></tr>
 <tr><td>Radio 3 (RNE)</td><td>radio3</td></tr></table>
-<p>También vale cualquier dirección http(s) de una emisora (MP3, AAC o .m3u8). Robot: Claude, Claudia o los dos. Volumen 5 a 100 (60 si no dices nada); solo cambia la radio, la voz va aparte.</p>
-<p>Ejemplos: «Pon Rock FM en Claude», «Pon Radio 3 en los dos robots a volumen 40», «Baja la radio a 30», «¿Qué suena?», «Para la radio», «Comprueba las emisoras». Para emisoras propias: «Añade a la radio esta emisora: &lt;dirección&gt;, se llama X» y «Quita la emisora X». También se maneja con la caja <b>Radio</b> de <a href="/status">/status</a>.</p>
+<p>También vale cualquier dirección http(s) de una emisora (MP3, AAC o .m3u8). Robot: Claudio, Claudia o los dos. Volumen 5 a 100 (60 si no dices nada); solo cambia la radio, la voz va aparte.</p>
+<p>Ejemplos: «Pon Rock FM en Claudio», «Pon Radio 3 en los dos robots a volumen 40», «Baja la radio a 30», «¿Qué suena?», «Para la radio», «Comprueba las emisoras». Para emisoras propias: «Añade a la radio esta emisora: &lt;dirección&gt;, se llama X» y «Quita la emisora X». También se maneja con la caja <b>Radio</b> de <a href="/status">/status</a>.</p>
 <p><small>Si el robot habla o escucha, la radio se pausa sola y vuelve unos 6 s después. Mientras suena, el micro no oye (las órdenes de voz esperan), el modo automático no hace escenas y las fotos pueden dar «ocupado». Altavoz mono y pequeño (24 kHz). Kiss FM tarda unos 5 s en empezar y suena peor (56 kbps).</small></p>
 </section>
 
 <section id="rutinas"><h2>Rutinas: lo que hacen por su cuenta</h2>
 <p>Pasan con Claude Desktop abierto y el modo automático encendido. Callan de 23 a 8 h. Son funciones nuevas; puede que aún no las hayas probado con los robots.</p>
 <h3>Buenos días</h3>
-<p>Entre las 8 y las 13 h, un robot mira despacio alrededor cada 5 min (cada 15 tras una hora sin ver a nadie). La primera vez que te ve, entre los dos te cuentan el día, el tiempo, tu agenda y un titular, una vez al día. También si les dices «buenos días» (la primera vez del día sin nombre; después «Claude, buenos días», hasta las 14 h). Vía Claude: «que me den los buenos días» (<code>stackchan_duo_morning</code>). El tiempo y la agenda necesitan una línea cada uno en el <code>.env</code>: <code>STACKCHAN_WEATHER_PLACE</code> y <code>STACKCHAN_AGENDA_ICS</code>.</p>
+<p>Entre las 8 y las 13 h, un robot mira despacio alrededor cada 5 min (cada 15 tras una hora sin ver a nadie). La primera vez que te ve, entre los dos te cuentan el día, el tiempo, tu agenda y un titular, una vez al día. También si les dices «buenos días» (la primera vez del día sin nombre; después «Claudio, buenos días», hasta las 14 h). Vía Claude: «que me den los buenos días» (<code>stackchan_duo_morning</code>). El tiempo y la agenda necesitan una línea cada uno en el <code>.env</code>: <code>STACKCHAN_WEATHER_PLACE</code> y <code>STACKCHAN_AGENDA_ICS</code>.</p>
 <h3>Aire cargado</h3>
-<p>Claude compara el sensor de gases del ENV Pro con el aire más limpio de los últimos 3 días y, si baja del 50 % durante unos 10 min, pone cara de mareo y piden ventilar (como mucho cada 3 h, nunca de 23 a 8). Avisa cuando mejora. No mide CO₂, necesita unas 6 h de lecturas para empezar y 40 min después de encender el robot. Vía Claude: «¿cómo está el aire?» (<code>stackchan_duo_air</code>).</p>
+<p>Claudio compara el sensor de gases del ENV Pro con el aire más limpio de los últimos 3 días y, si baja del 50 % durante unos 10 min, pone cara de mareo y piden ventilar (como mucho cada 3 h, nunca de 23 a 8). Avisa cuando mejora. No mide CO₂, necesita unas 6 h de lecturas para empezar y 40 min después de encender el robot. Vía Claude: «¿cómo está el aire?» (<code>stackchan_duo_air</code>).</p>
 <h3>Vigilante de gatos</h3>
 <p>Entre escena y escena, uno de los robots mira un instante con la cámara cada 30 s, por turnos. Cada media hora como mínimo puede hacer además una patrulla girando la cabeza despacio. Si ve un gato, le hace una foto y los dos le saludan; luego descansa 15 min, y a un gato dormido en la misma postura no le repite el saludo. No mira de 23 a 8 h, ni en silencio, dormido, en modo salida o con música. Las fotos se guardan en <code>C:\Users\David\stackchan-fotos\gatos</code>. Vía Claude: «¿está encendido el vigilante de gatos?», «busca al gato», «enseñame la última foto del gato», «apaga el vigilante de gatos» (<code>stackchan_duo_cats</code>). Puede confundir un perro o un peluche con un gato; necesita los robots encendidos y Claude Desktop abierto.</p>
 <h3>Modo Navidad (hasta el 6 de enero de 2027)</h3>
-<p>Solo hasta el 6 de enero de 2027 incluido; luego se apaga solo. Al hablar, Claude se ilumina de rojo y Claudia de verde. Por su cuenta, a ratos recitan un villancico por turnos sobre música de campanitas (como mucho uno cada 20 min), hacen luces rojas y verdes o charlan de las fiestas. Por voz: «Chicos, cantad un villancico», «Claudia, pon las luces de Navidad», «Claude, ¿cuánto falta para Nochevieja?», «Claudia, feliz Navidad». Vía Claude (<code>stackchan_duo_navidad</code>): cantar un villancico (campana, peces, noche, cascabel, deseos), luces, diálogo, ensayo de las campanadas (minuto y medio), encender o apagar el modo y ver el estado.</p>
+<p>Solo hasta el 6 de enero de 2027 incluido; luego se apaga solo. Al hablar, Claudio se ilumina de rojo y Claudia de verde. Por su cuenta, a ratos recitan un villancico por turnos sobre música de campanitas (como mucho uno cada 20 min), hacen luces rojas y verdes o charlan de las fiestas. Por voz: «Chicos, cantad un villancico», «Claudia, pon las luces de Navidad», «Claudio, ¿cuánto falta para Nochevieja?», «Claudia, feliz Navidad». Vía Claude (<code>stackchan_duo_navidad</code>): cantar un villancico (campana, peces, noche, cascabel, deseos), luces, diálogo, ensayo de las campanadas (minuto y medio), encender o apagar el modo y ver el estado.</p>
 <p><b>Nochevieja:</b> avisos a las 20, 21, 22, 23, 23:30, 23:45 y 23:55; cuenta atrás de 10 a 1 y doce campanadas, una cada 3 s, desde las 00:00. Es la única noche con excepción al silencio de 23 a 8 (hasta las 00:30), y solo para esto y las órdenes de voz. No cantan de verdad: recitan la letra sobre la melodía. Si dices «silencio», también callan los avisos de Nochevieja. Necesita el PC encendido y sin suspender, Claude Desktop abierto y los dos robots conectados.</p>
 <h3>Bailar al oír música</h3>
 <p>Si los micros de los robots oyen música en la habitación, los dos se ponen a bailar solos, sin pitidos. Tardan unos 10-20 segundos en darse cuenta, hacen hasta 3 bailes mientras suena la música y luego descansan 10 minutos. Las órdenes por voz siguen funcionando con la música puesta. «Parar» en /status corta el baile y empieza ese descanso. No bailan de 23 a 8 h, ni en silencio, dormidos, con el modo automático apagado, ni cuando suena la radio o la SD de los propios robots. Vía Claude (<code>stackchan_duo_music</code>): «¿está encendido lo de bailar con la música?», «apaga el baile con música», «enciende el baile con música». Necesita el PC encendido y Claude Desktop abierto; con música muy baja o gente hablando por encima puede que no bailen. Si uno de los dos se desconecta o está apagado, el otro baila solo y el que falta se une al volver. El sonido se analiza en el PC y no se guarda.</p>
@@ -260,11 +262,11 @@ pre{background:var(--card2);border:1px solid var(--line);border-radius:8px;paddi
 
 <section id="extra"><h2>Recuerdos, juegos y otras cosas de Claude</h2>
 <h3>Recuerdos y estado de ánimo</h3>
-<p>Puedes pedirles que recuerden cosas: «Claude, recuerda que el jueves hay médico», «¿qué recuerdas?», «olvida eso». Y preguntarles cómo están: «Claude, ¿cómo estás?» o acariciándole la cabeza. Vía Claude: <code>stackchan_duo_memory</code> (recuerdos) y <code>stackchan_duo_mood</code> (estado de ánimo).</p>
+<p>Puedes pedirles que recuerden cosas: «Claudio, recuerda que el jueves hay médico», «¿qué recuerdas?», «olvida eso». Y preguntarles cómo están: «Claudio, ¿cómo estás?» o acariciándole la cabeza. Vía Claude: <code>stackchan_duo_memory</code> (recuerdos) y <code>stackchan_duo_mood</code> (estado de ánimo).</p>
 <h3>Juegos</h3>
-<p><b>Trivial friki:</b> di «Claudia, jugamos al trivial». Claudia hace 3 preguntas y Claude da pistas malas. Contesta cuando Claudia se ponga verde, mejor con una frase entera («la respuesta es…»), porque el micro se come las palabras sueltas. Tienes dos intentos; «paso» salta la pregunta y «basta» termina.</p>
-<p><b>Piedra, papel o tijera:</b> di «Claude, piedra, papel o tijera» (o a Claudia). Al oír «¡ya!», enseña la mano a unos dos palmos de su cámara y no la muevas hasta que conteste. Son 3 rondas; con poca luz puede pedirte que repitas.</p>
-<p>«Claude, ¿jugamos?» elige uno de los dos juegos al azar. Vía Claude: <code>stackchan_duo_play</code> (juego: trivial o piedra; robot; rondas 1-5).</p>
+<p><b>Trivial friki:</b> di «Claudia, jugamos al trivial». Claudia hace 3 preguntas y Claudio da pistas malas. Contesta cuando Claudia se ponga verde, mejor con una frase entera («la respuesta es…»), porque el micro se come las palabras sueltas. Tienes dos intentos; «paso» salta la pregunta y «basta» termina.</p>
+<p><b>Piedra, papel o tijera:</b> di «Claudio, piedra, papel o tijera» (o a Claudia). Al oír «¡ya!», enseña la mano a unos dos palmos de su cámara y no la muevas hasta que conteste. Son 3 rondas; con poca luz puede pedirte que repitas.</p>
+<p>«Claudio, ¿jugamos?» elige uno de los dos juegos al azar. Vía Claude: <code>stackchan_duo_play</code> (juego: trivial o piedra; robot; rondas 1-5).</p>
 <h3>Recordatorios y pomodoro</h3>
 <p>Se crean pidiéndoselo a Claude (<code>stackchan_duo_reminder</code>, <code>stackchan_duo_pomodoro</code>) o con la caja «Tiempo» de /status, y se guardan en el robot, así que suenan aunque el PC esté apagado (al reiniciar el robot se borran). Cuando toca sale una tarjeta con el texto, pita cada pocos segundos y los LEDs se ponen naranjas, hasta 2 min. Para pararla: toca la cabeza o la pantalla, o agita el robot. Si suena estando dormido, vuelve a dormirse al pararla. De 23 a 8 no pita: solo la tarjeta y una luz tenue. El pomodoro alterna trabajo y descanso (25 y 5 min si no dices otra cosa); debajo de la cara se ve la cuenta atrás, por ejemplo «Trabajo 1/4  24:59», y suena una alarma en cada cambio.</p>
 <h3>Aviso por voz al terminar</h3>
@@ -272,7 +274,7 @@ pre{background:var(--card2);border:1px solid var(--line);border-radius:8px;paddi
 </section>
 
 <section id="web"><h2>Páginas web del robot</h2>
-<p>Cambia la IP según el robot (.235 Claude, .243 Claudia). Los enlaces abren las de este robot.</p>
+<p>Cambia la IP según el robot (.235 Claudio, .243 Claudia). Los enlaces abren las de este robot. Basta con abrir <code>http://192.168.1.235</code> (Claudio) o <code>http://192.168.1.243</code> (Claudia), sin <code>/status</code>: la página principal lleva sola a /status.</p>
 <table><tr><th>Dirección</th><th>Qué muestra</th></tr>
 <tr><td><a href="/status">/status</a></td><td>Estado: ambiente, tarjetas NFC, gráfica de 24 h, modos (noche, reposo, brillo, recordatorios, pomodoro), servos, batería, Wi-Fi, última foto</td></tr>
 <tr><td><a href="/status.json">/status.json</a></td><td>Lo mismo en datos</td></tr>
@@ -292,12 +294,12 @@ pre{background:var(--card2);border:1px solid var(--line);border-radius:8px;paddi
 </section>
 
 <section id="wifi"><h2>Wi-Fi y estado del robot</h2>
-<p>En <a href="/status">/status</a>, la tarjeta <b>Wi-Fi</b> muestra: Conectado, Red, Señal, IP, <b>Punto Wi-Fi</b> (a qué punto del mesh está conectado —un código tipo AA:BB:CC:DD:EE:FF— y el canal), <b>Conectado desde hace</b>, <b>Cortes desde el arranque</b> (con cuánto hace del último y un número de motivo) y <b>Cambios por señal floja</b>. La tarjeta <b>Firmware</b> muestra Versión, Compilado, Encendido desde hace, <b>Último reinicio</b> (el motivo, en inglés: power-on, brownout, panic…), Memoria libre y PSRAM libre.</p>
+<p>En <a href="/status">/status</a>, la tarjeta <b>Wi-Fi</b> muestra: Conectado, Red, Señal, IP, <b>Punto Wi-Fi</b> (a qué punto del mesh está conectado —un código tipo AA:BB:CC:DD:EE:FF— y el canal), <b>Conectado desde hace</b>, <b>Cortes desde el arranque</b> (con cuánto hace del último y un número de motivo) y <b>Cambios por señal floja</b>. La tarjeta <b>Firmware</b> muestra Versión, Compilado, Encendido desde hace, <b>Último reinicio</b> (el motivo, en inglés: power-on, brownout, panic…), Memoria libre y PSRAM libre. También enseña el nombre del robot (fila «Robot»; sale «Stack-chan» hasta que el PC se lo dice) y, en el firmware normal, pone «normal».</p>
 <p>Sin tocar nada, el robot elige el punto del mesh con mejor señal y, si baja de −70 dBm, mira más o menos cada minuto si hay otro punto claramente más fuerte (10 dB o más) y salta a él cuando no está hablando, grabando, bailando ni usando la cámara. Si tras 10 intentos no encuentra ninguno mejor, pasa a mirar cada 5 minutos.</p>
 </section>
 
 <section id="pc"><h2>El PC: PowerShell y grabar</h2>
-<p>Grabar el firmware «Claude» (rama dos-robots). Con los dos robots por USB, pon el puerto de cada uno:</p>
+<p>Grabar el firmware normal (rama dos-robots). Con los dos robots por USB, pon el puerto de cada uno:</p>
 <pre>cd C:\Users\David\stackchan-mcp\firmware
 pio run -e m5stack-cores3 -t upload --upload-port COM5</pre>
 <p>Solo compilar:</p><pre>pio run -e m5stack-cores3</pre>
@@ -309,11 +311,17 @@ Start-Process http://192.168.1.243/status</pre>
 <p>Escribir un mensaje en la pantalla sin pasar por Claude:</p>
 <pre>Invoke-RestMethod -Method Post http://192.168.1.235/message -ContentType 'application/json; charset=utf-8' -Body '{"title":"Aviso","text":"La cena está lista","seconds":10}'</pre>
 <p>Parar una alarma desde el PC:</p><pre>Invoke-RestMethod -Method Post http://192.168.1.235/reminders/stop</pre>
+<h3>Actualizar por Wi-Fi (OTA)</h3>
+<p>A partir de la próxima grabación (hace falta una última por cable para activarlo), el firmware se puede actualizar por Wi-Fi, sin cable.</p>
+<p>Vía Claude: «actualiza los robots» (<code>stackchan_firmware_update</code>, acción install o status; robots ambos, A o B). Compila en el PC e instala uno detrás de otro; si falla el primero, el segundo no se toca.</p>
+<p>En PowerShell, desde <code>C:\Users\David\stackchan-mcp</code>:</p>
+<pre>uv run python -m mcp_server.firmware_update</pre>
+<p>(opciones <code>--robots A</code> o <code>B</code>, y <code>--no-build</code>.) El robot muestra «Actualizando» y se reinicia. Si el firmware nuevo no arranca bien o no se le puede contactar en 4 minutos, vuelve solo al anterior. Si está hablando, bailando o con la radio puesta, espera hasta 3 minutos.</p>
 <p><small>El firmware «voz» (ESP-SR, «Hi ESP», órdenes en inglés) está en la rama esp-sr; mira <code>docs/esp-sr-voice-commands.md</code> en esa rama. Los cambios se suben con GitHub Desktop.</small></p>
 </section>
 
 <section id="otropc"><h2>Pasar todo a otro PC</h2>
-<p>El servidor vive en la carpeta <code>stackchan-mcp</code> del PC. Para llevarlo a otro PC: copia la carpeta entera (no la clones de GitHub, porque allí faltan a propósito los archivos con claves <code>.env</code> y <code>firmware/src/config.h</code>); copia también los recuerdos (<code>C:\Users\David\.stackchan\recuerdos.json</code>, si ya hay alguno guardado) y la entrada «stackchan» de la configuración de Claude Desktop; instala <code>uv</code> y ejecuta <code>uv sync</code>; cambia <code>MAC_IP</code> en el <code>.env</code> por la IP del PC nuevo y abre el puerto 5099 en el firewall. Los robots no hace falta volver a grabarlos (su firmware solo lleva la Wi-Fi), salvo que cambies de red Wi-Fi. No tengas el servidor encendido en dos PC a la vez.</p></section>
+<p>El servidor vive en la carpeta <code>stackchan-mcp</code> del PC. Para llevarlo a otro PC: copia la carpeta entera (no la clones de GitHub, porque allí faltan a propósito los archivos con claves <code>.env</code> y <code>firmware/src/config.h</code>); copia también los recuerdos (<code>C:\Users\David\.stackchan\recuerdos.json</code>, si ya hay alguno guardado) y la entrada «stackchan» de la configuración de Claude Desktop; instala <code>uv</code> y ejecuta <code>uv sync</code>; cambia <code>MAC_IP</code> en el <code>.env</code> por la IP del PC nuevo y abre el puerto 5099 en el firewall. Los robots no hace falta volver a grabarlos (su firmware solo lleva la Wi-Fi), salvo que cambies de red Wi-Fi. La carpeta copiada debe incluir también <code>firmware/src/ota_key.inc</code> (la clave para actualizar por Wi-Fi, que no se publica en GitHub); si se pierde, hay que grabar una vez por cable. No tengas el servidor encendido en dos PC a la vez.</p></section>
 
 </main>
 <script>

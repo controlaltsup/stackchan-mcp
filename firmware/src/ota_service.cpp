@@ -37,6 +37,7 @@ static constexpr size_t OTA_KEY_MIN_CHARS = 16;
 static constexpr uint32_t OTA_NONCE_MS = 60000;      // a nonce is good for one minute
 static constexpr uint32_t OTA_SILENCE_MS = 45000;    // no data for this long: give up
 static constexpr uint32_t OTA_RESTART_MS = 1000;     // lets the reply reach the PC
+static constexpr uint32_t OTA_OVERLAY_MS = 180000;   // renewed while data arrives
 static constexpr uint32_t OTA_TRIAL_MIN_MS = 90000;  // a firmware that crashes before this is not kept
 static constexpr uint64_t OTA_TRIAL_MS = 240000;     // no contact by then: go back
 
@@ -49,6 +50,8 @@ static uint32_t s_nonceMs = 0;
 static size_t s_size = 0;
 static size_t s_received = 0;
 static bool s_pieceOk = false;  // the piece on its way starts where the last one ended
+static uint32_t s_overlayId = 0;    // the "do not switch me off" message
+static int s_shownPercent = -1;     // last percent drawn under it
 static uint8_t s_expected[32];
 static mbedtls_sha256_context s_sha;
 static bool s_shaOpen = false;
@@ -191,6 +194,14 @@ int otaStatus(String& body) {
     return 200;
 }
 
+// Moves the bar on the screen; if the display is busy, the next data tries again.
+static void showProgress() {
+    const int percent = s_size ? (int)((uint64_t)s_received * 100 / s_size) : 0;
+    if (percent == s_shownPercent) return;
+    extendOverlay(s_overlayId, OTA_OVERLAY_MS);
+    if (drawOverlayProgress(s_overlayId, percent)) s_shownPercent = percent;
+}
+
 int otaBegin(const String& request, String& body) {
     if (!otaEnabled()) return fail(403, "updates are off: this firmware was built without a key", body);
     if (s_state != OtaState::IDLE) return fail(409, "an update is already in progress", body);
@@ -240,7 +251,9 @@ int otaBegin(const String& request, String& body) {
     setState(OtaState::RECEIVING);
     if (isSleepMode()) exitSleepMode("update");
     noteActivity(0);
-    showRetroOverlay("Actualizando", "No me apagues", 180000);
+    s_overlayId = showRetroOverlay("Actualizando", "No me apagues", OTA_OVERLAY_MS);
+    s_shownPercent = -1;
+    showProgress();
     // The robots run the same firmware: the PC says whose colour it is.
     const JsonVariantConst led = doc["led"];
     setLedHeartbeat(true, led[0] | 0, led[1] | 0, led[2] | 255);
@@ -270,6 +283,7 @@ void otaRaw(OtaRawStatus status, long offset, uint8_t* data, size_t size) {
             }
             s_received += size;
             s_stateMs = millis();
+            showProgress();
             updateLedEffect();  // loop() waits while a piece arrives
             return;
         case OTA_RAW_END:

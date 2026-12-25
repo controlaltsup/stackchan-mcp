@@ -3,7 +3,7 @@ import time
 import wave
 
 from mcp_server import duo as duo_mod
-from mcp_server.voice_commands import VoiceListener, parse_order, time_in_words
+from mcp_server.voice_commands import Heard, VoiceListener, louder, parse_order, time_in_words, wav_levels
 
 
 def order(text, need_name=True):
@@ -12,30 +12,30 @@ def order(text, need_name=True):
 
 
 def test_names_and_commands():
-    assert order("Claude, baila") == ("A", "baila", "")
+    assert order("Claudio, baila") == ("A", "baila", "")
     assert order("Oye Claudia, cuéntame un chiste.") == ("B", "chiste", "")
     assert order("Chicos, haced una foto") == ("both", "foto", "")
     assert order("Clod, ¿qué hora es?") == ("A", "hora", "")
     assert order("Claudia, pon la luz roja") == ("B", "luz", "red")
-    assert order("Claude, apaga las luces") == ("A", "luz", "off")
+    assert order("Claudio, apaga las luces") == ("A", "luz", "off")
     assert order("Claudia, azul") == ("B", "luz", "blue")
-    assert order("Claude, ¿qué temperatura hace?") == ("A", "temperatura", "")
+    assert order("Claudio, ¿qué temperatura hace?") == ("A", "temperatura", "")
     assert order("Chicos, silencio") == ("both", "silencio", "")
     assert order("Chicos, despertad") == ("both", "despertar", "")
     assert order("Claudia, miraos") == ("B", "miraos", "")
-    assert order("Claude, mírame") == ("A", "mirame", "")
-    assert order("Claude, cuéntame una noticia") == ("A", "noticia", "")
+    assert order("Claudio, mírame") == ("A", "mirame", "")
+    assert order("Claudio, cuéntame una noticia") == ("A", "noticia", "")
     assert order("Chicos, hablad entre vosotros") == ("both", "charla", "")
     assert order("¡Claudia!") == ("B", None, "")
     assert order("¡Ay! ¡Club! ¡Payla!") == ("A", "baila", "")
     assert order("Claudia, vaila") == ("B", "baila", "")
     assert order("¡Bordes! ¡Close! ¡Baila!") == ("A", "baila", "")
-    assert order("Claude, sube el volumen") == ("A", "volumen", "up")
+    assert order("Claudio, sube el volumen") == ("A", "volumen", "up")
     assert order("Claudia, habla más bajo") == ("B", "volumen", "down")
     assert order("Chicos, más alto") == ("both", "volumen", "up")
     assert order("baja el volumen") == (None, "volumen", "down")
     assert order("no se te oye") == (None, "volumen", "up")
-    assert order("Claude, cuéntame un chiste") == ("A", "chiste", "")
+    assert order("Claudio, cuéntame un chiste") == ("A", "chiste", "")
 
 
 def test_no_name_is_ignored_unless_touch():
@@ -43,7 +43,7 @@ def test_no_name_is_ignored_unless_touch():
     assert order("cuéntame un chiste") == (None, "chiste", "")
     assert order("hola") is None
     assert order("ayer en la tele bailaba muchísimo la gente") is None
-    assert order("ayer vi a Claude en la tele y bailaba mucho") is None  # name too late
+    assert order("ayer vi a Claudio en la tele y bailaba mucho") is None  # name too late
     assert order("baila", need_name=False) == (None, "baila", "")
     assert order("") is None
 
@@ -84,7 +84,7 @@ class FakeRobot:
         return wav()
 
 
-def listener(robots, text="Claude, baila"):
+def listener(robots, text="Claudio, baila"):
     heard = []
 
     def transcribe(path):
@@ -106,7 +106,7 @@ def test_fresh_recording_is_heard():
     assert poll_now(vl) is None  # first check: both empty
     a.ready = True
     got = poll_now(vl)
-    assert got is not None and got.robot == "A" and got.text == "Claude, baila"
+    assert got is not None and got.robot == "A" and got.text == "Claudio, baila"
     o = vl.order_for(got)
     assert (o.robot, o.command) == ("A", "baila")
 
@@ -131,6 +131,57 @@ def test_recording_in_progress_when_robots_stop_talking_is_dropped():
     assert not heard
     b.ready = True  # the next one is fine again
     assert poll_now(vl) is not None
+
+
+def test_touch_recording_made_while_the_other_robot_talked_is_kept():
+    a, b = FakeRobot(), FakeRobot()
+    vl, heard = listener({"A": a, "B": b}, text="¿qué hora es?")
+    poll_now(vl)
+    b.ready, b.source = True, "touch"  # asked to B while A was answering
+    vl.pause()
+    got = poll_now(vl)
+    assert got is not None and got.robot == "B" and vl.order_for(got).command == "hora"
+    # Still recording when A finished: also kept.
+    b.mic = "recording"
+    vl.pause()
+    assert poll_now(vl) is None
+    b.mic, b.ready = "idle", True
+    assert poll_now(vl) is not None
+    # Too old: not a question any more.
+    vl.last_seen_empty["B"] = time.monotonic() - 60
+    b.ready = True
+    vl.pause()
+    assert poll_now(vl) is None
+
+
+def test_levels_for_the_log():
+    assert "voz 0.0000" in wav_levels(wav()) and wav_levels(b"nada") == ""
+
+
+def test_quiet_recordings_are_made_louder():
+    def tone(level):
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(16000)
+            w.writeframes(b"".join((level if i % 40 < 20 else -level).to_bytes(2, "little", signed=True)
+                                   for i in range(16000)))
+        return buf.getvalue()
+
+    assert "voz 0.0800" in wav_levels(louder(tone(330)))
+    assert louder(tone(6000)) == tone(6000)
+    assert louder(wav()) == wav() and louder(b"nada") == b"nada"
+
+
+def test_the_voice_of_an_answer_is_made_before_the_mic_goes_off(tmp_path, monkeypatch):
+    auto, calls = make_autopilot(tmp_path, monkeypatch)
+    steps = []
+    auto.tools["say_ahead"] = lambda robot, text: steps.append(("ahead", robot, text))
+    auto.duo.mics_paused = lambda robots: steps.append("mic") or __import__("contextlib").nullcontext()
+    auto._speak("B", "Son las seis.")
+    assert steps == [("ahead", "B", "Son las seis."), "mic"]
+    assert calls[-1][0] == "say" and calls[-1][1]["text"] == "Son las seis."
 
 
 def test_touch_needs_no_name_and_name_only_waits_for_followup():
@@ -165,6 +216,11 @@ def test_offline_robot_is_skipped():
 
 
 class FakeDuo:
+    def send_own_colour(self, robot):
+        pass
+
+    forget_own_colour = send_own_colour
+
     def __init__(self):
         self.config = type("C", (), {"http_probe_timeout": 3.0})()
         self.clients = {"A": FakeRobot(), "B": FakeRobot()}
@@ -277,9 +333,9 @@ def test_misheard_orders_19dic():
     assert order("¡Maila!") == (None, "baila", "")
     assert order("Hablas entre vosotros.") == (None, "charla", "")
     assert order("Chicos, habla centra vosotros.") == ("both", "charla", "")
-    assert order("Claude, baila") == ("A", "baila", "")
+    assert order("Claudio, baila") == ("A", "baila", "")
     assert order("Claudia, cuentame un chistes") == ("B", "chiste", "")
-    assert order("Claude, mailad") == ("A", "baila", "")
+    assert order("Claudio, mailad") == ("A", "baila", "")
     # still not orders
     assert order("ayer en la tele bailaba muchísimo la gente") is None
     assert order("¡Maila!", need_name=False) == (None, "baila", "")
@@ -290,7 +346,7 @@ def test_whisper_made_up_phrases_are_ignored():
     assert order("Subtítulos realizados por la comunidad de Amara.org", need_name=False) is None
     assert order("¡Suscríbete!", need_name=False) is None
     assert order("www.mooji.org", need_name=False) is None
-    assert order("Claude, Claudia, chicos: baila, bailad, hablad entre vosotros", need_name=False) is None
+    assert order("Claudio, Claudia, Claude, chicos: baila, bailad, hablad entre vosotros", need_name=False) is None
 
 
 def test_titular_answer_23dic():
@@ -319,7 +375,7 @@ def test_top_headlines_order_24dic(tmp_path, monkeypatch):
     monkeypatch.setattr(auto, "ask_quietly", lambda robot, text: asked.append(text))
     answers = ["Sí, sí.", "No, no."]
     monkeypatch.setattr(auto, "wait_answer", lambda robot: answers.pop(0))
-    o = parse_order("Claude, cuéntame los titulares del día")
+    o = parse_order("Claudio, cuéntame los titulares del día")
     assert o.command == "noticia"
     assert auto.run_order(o, "A") == "titulares del día (10)"
     texts = [t for _, t in said]
@@ -328,11 +384,11 @@ def test_top_headlines_order_24dic(tmp_path, monkeypatch):
     assert asked[0] == "¿Quieres cinco titulares más? Dime: sí, sí. O: no, no."
     assert texts[6] == "Ahí van cinco más." and texts[7] == "Uno: Noticia 6."
     assert asked[1] == "¿Quieres dos titulares más? Dime: sí, sí. O: no, no."
-    assert texts[-1] == "Vale. Si luego quieres más, dime: Claude, dame cinco titulares más."
+    assert texts[-1] == "Vale. Si luego quieres más, dime: Claudio, dame cinco titulares más."
     said.clear()
-    auto.run_order(parse_order("Claude, dame un titular"), "A")
+    auto.run_order(parse_order("Claudio, dame un titular"), "A")
     assert said == [("A", "Ahí va: Una sola.")]
-    assert parse_order("Claude, los cinco principales").command == "noticia"
+    assert parse_order("Claudio, los cinco principales").command == "noticia"
 
 
 def test_top_headlines_end_of_page(tmp_path, monkeypatch):
@@ -343,7 +399,7 @@ def test_top_headlines_end_of_page(tmp_path, monkeypatch):
     monkeypatch.setattr(duo_mod, "remember_told", lambda title: None)
     monkeypatch.setattr(auto, "ask_quietly", lambda robot, text: None)
     monkeypatch.setattr(auto, "wait_answer", lambda robot: "dame más titulares")
-    assert auto.run_order(parse_order("Claude, las noticias de hoy"), "A") == "titulares del día (6)"
+    assert auto.run_order(parse_order("Claudio, las noticias de hoy"), "A") == "titulares del día (6)"
     assert said[-3:] == ["Ahí va la última.", "Uno: N6.", "Y esos son todos los de la portada."]
 
 
@@ -356,12 +412,30 @@ def test_more_headlines_as_answer_and_as_order_24dic(tmp_path, monkeypatch):
     monkeypatch.setattr(auto, "ask_quietly", lambda robot, text: None)
     answers = ["Dame cinco titulares más.", ""]  # yes, then nothing heard
     monkeypatch.setattr(auto, "wait_answer", lambda robot: answers.pop(0))
-    assert auto.run_order(parse_order("Claude, cuéntame los titulares del día"), "A") == "titulares del día (10)"
-    assert said[-1] == "No te he oído. Si quieres más, dime: Claude, dame cinco titulares más."
+    assert auto.run_order(parse_order("Claudio, cuéntame los titulares del día"), "A") == "titulares del día (10)"
+    assert said[-1] == "No te he oído. Si quieres más, dime: Claudio, dame cinco titulares más."
     said.clear()
     answers[:] = ["no, no"]
-    o = parse_order("Claude, dame cinco titulares más")
+    o = parse_order("Claudio, dame cinco titulares más")
     assert o.command == "noticia"
     assert auto.run_order(o, "A") == "titulares del día (11-12)"
     assert said[:2] == ["Ahí van dos más.", "Uno: N11."]
     assert said[-1] == "Y esos son todos los de la portada."
+
+
+def test_claudio_claudia_and_the_old_name():
+    # 24-dic: robot A is called Claudio. The names differ in one vowel.
+    for said in ("Claudio, baila", "Oye Claudio, baila", "Claude, baila", "Oye, Claude, baila",
+                 "Cláudio, baila", "Glaudio, baila", "Audio, baila"):
+        assert order(said) == ("A", "baila", ""), said
+    for said in ("Claudia, baila", "Oye Claudia, baila", "Claudía, baila", "Glaudia, baila"):
+        assert order(said) == ("B", "baila", ""), said
+    # The last vowel was lost: whoever heard it answers, whatever the order.
+    assert order("Claudi, pon la luz roja por favor") == (None, "luz", "red")
+    assert order("Claudi, recuerda que me gusta el té") == (None, "recuerda", "me gusta el té")
+    assert order("¡Claudi!") == (None, None, "")
+    for mic in ("A", "B"):
+        got = VoiceListener(lambda r: None, lambda p: "", None).order_for(Heard(robot=mic, source="voice", text="Claudi, ¿cómo estás?"))
+        assert (got.robot, got.command) == (mic, "animo")
+    # "audio" is a normal word: only the very first one can be the name.
+    assert order("se oye el audio de la tele muy alto hoy") is None

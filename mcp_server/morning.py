@@ -27,6 +27,7 @@ from datetime import date, datetime
 from typing import Any
 
 from . import agenda, weather
+from .activity import is_autopilot_thread, person_busy
 from .news import DEFAULT_NEWS_RSS, fetch_random_headline
 from .stackchan_config import env_float
 from .voice_commands import time_in_words, voice_log
@@ -86,6 +87,7 @@ class Morning:
         self.looks_day = ""
         self.seeker = "A"
         self.no_camera = False
+        self.birthday: Any = None  # birthday.py: that day the party comes first
         self.sources: tuple[float, str | None, str | None] | None = None  # (when, weather, agenda)
 
     # ---- once a day -----------------------------------------------------
@@ -177,6 +179,13 @@ class Morning:
     def greet(self, first: str) -> str:
         """Tell it all now. Raises nothing the autopilot would have to handle."""
         self._save(done=True)  # before speaking: never twice, even if this hangs
+        if self.birthday is not None and self.birthday.pending():
+            party = self.birthday.celebrate(first)
+            if is_autopilot_thread():
+                if person_busy():
+                    self._save(done=False)  # they want something else now: greet later
+                    return party
+                self.birthday.renew()
         result = self.tools["dialogue"](lines=self.lines(first), look_at_each_other=False)
         # A robot that did not answer: allow another try later.
         if result.startswith("❌") or "[❌" in result:
@@ -208,9 +217,16 @@ class Morning:
                 client.stop_camera_session()
         return False
 
+    def look_for_person(self, robot: str) -> bool:
+        """Look around with one robot. Leaves it facing the person: the caller
+        glides the head back."""
+        from .duo_seek import seek_person
+        with self.duo.lock:
+            return seek_person(self.duo, robot, SEEK_LIMIT_S) is not None and self._confirm_face(robot)
+
     def play(self) -> str:
         """Look for the person with one robot; greet if they are there."""
-        from .duo_seek import SEEK_DPS, check_opencv, seek_person
+        from .duo_seek import SEEK_DPS, check_opencv
         duo = self.duo
         today = date.today().isoformat()
         if self.looks_day != today:
@@ -227,10 +243,7 @@ class Morning:
         self.seeker = "B" if robot == "A" else "A"
         self._gather()  # so they do not go quiet once they have seen you
         try:
-            with duo.lock:
-                where = seek_person(duo, robot, SEEK_LIMIT_S)
-                seen = where is not None and self._confirm_face(robot)
-            if not seen:
+            if not self.look_for_person(robot):
                 return f"buenos días: {duo_name(robot)} no ha visto a nadie"
             return f"{self.greet(robot)} ({duo_name(robot)} te vio)"
         finally:

@@ -1,11 +1,11 @@
 # ruff: noqa: S311
 """Games of the two robots with the person (asked 23-dic).
 
-  * trivial: Claudia (B) asks, Claude (A) gives useless hints, the person answers aloud.
+  * trivial: Claudia (B) asks, Claudio (A) gives useless hints, the person answers aloud.
   * piedra, papel o tijera: the person shows a hand to the camera; the robot
     picks its shape BEFORE looking, and both celebrate or get angry.
 
-Started by voice ("Claudia, jugamos al trivial", "Claude, piedra papel o
+Started by voice ("Claudia, jugamos al trivial", "Claudio, piedra papel o
 tijera") or with the tool stackchan_duo_play. Everything happens on the PC and
 the normal firmware; photos and recordings are not kept.
 """
@@ -22,6 +22,7 @@ import threading
 import time
 from collections.abc import Callable
 from contextlib import suppress
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
@@ -31,7 +32,15 @@ from .audio_server import AUDIO_DIR
 from .news import normalize
 from .stackchan_config import env_float
 from .trivial_questions import QUESTIONS, Question
-from .voice_commands import _one_edit, phonetic, voice_log
+from .voice_commands import (
+    _one_edit,
+    is_hallucination,
+    louder,
+    phonetic,
+    voice_log,
+    wav_levels,
+    wav_seconds,
+)
 
 # On Windows, loading a DLL for the first time from a background thread can
 # hang this process (13-dic): load OpenCV now, in the main thread.
@@ -40,11 +49,15 @@ with suppress(Exception):
 
 logger = logging.getLogger("stackchan.games")
 
+# More questions, added every week by a scheduled task; read at every game, so
+# no restart is needed. {"preguntas": [{"q", "a", "ok": [...], "hint", "written"?}]}
+EXTRA_FILE = Path(__file__).resolve().parent.parent / "trivial_extra.json"
 ASKED_FILE = Path(tempfile.gettempdir()) / "stackchan_trivial.json"
 ANSWER_START_S = 10.0  # time to start answering
-ANSWER_MAX_S = 18.0    # hard limit until the recording is ready
+ANSWER_MAX_S = 22.0    # hard limit until the recording is ready
+MIC_BACK_S = 5.0       # the mic takes 1-2 s to come back after the robot talks
 # Below the autopilot lease (240 s): after this, no new question or round.
-GAME_LAST_START_S = 150.0
+GAME_LAST_START_S = 120.0
 HAND_PHOTOS = 10
 HAND_MAX_S = 8.0
 
@@ -59,16 +72,60 @@ _game_lock = threading.Lock()
 
 # ---- pure rules (tested without robots) ------------------------------------
 
+_NUMBER_WORDS = re.compile(r"\b(?:cero|un[oa]?|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|"
+                           r"veinte|(?:trei|cuare|cincue|sese|sete|oche|nove)nta\w*|\w+mil|cien|mil)\b")
+
+
+_FILLER = frozenset((
+    "la", "el", "los", "las", "un", "una", "de", "del", "en", "y", "es", "era", "son",
+    "seria", "respuesta", "creo", "que", "pues", "con", "a"))
+
+
+def heard_text(transcript: str) -> str:
+    """Normalized text with whole figures: "Hal 9.000" -> "hal 9000", and
+    "ochenta y ocho" in one piece, so that it is not taken for "ocho"."""
+    text = normalize(re.sub(r"(?<=\d)[.\u00a0 ](?=\d{3}(?!\d))", "", transcript or ""))
+    text = re.sub(r"\b(dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez) mil\b", r"\1mil", text)
+    return re.sub(r"\b(\w+nta) y (?=(?:un|dos|tres|cuatro|cinco|seis|siete|ocho|nueve))", r"\1y", text)
+
+
+def _sounds_close(words: list[str], ok: str) -> bool:
+    """True if one to three words together sound nearly like `ok`: a name that
+    Whisper split or misspelled ("esprin fil", "grifin dor"). Never figures."""
+    target = phonetic(ok).replace(" ", "")
+    if len(target) < 7 or _NUMBER_WORDS.search(ok):
+        return False
+    words = [w for w in words if w not in _FILLER]
+    for size in (1, 2, 3):
+        for i in range(len(words) - size + 1):
+            piece = " ".join(words[i:i + size])
+            if _NUMBER_WORDS.search(piece):
+                continue
+            heard = phonetic(piece).replace(" ", "")
+            if (abs(len(heard) - len(target)) <= 2
+                    # "martillo" is not "amarillo", but "esprinfil" is "springfield"
+                    and heard.removeprefix("es")[:1] in (target[0], target.removeprefix("es")[:1],
+                                                         target.removeprefix("s")[:1])
+                    and SequenceMatcher(None, heard, target, autojunk=False).ratio() >= 0.8):
+                return True
+    return False
+
+
 def is_right(transcript: str, question: Question) -> bool:
     """True if one of the accepted answers is in what was heard. Long words may
     sound alike or have one letter wrong, as Whisper writes names its own way."""
-    text = normalize(transcript or "")
+    text = heard_text(transcript)
     words = text.split()
     sounds = f" {phonetic(text)} "
-    for ok in question.ok:
+    for ok in map(heard_text, question.ok):
         if f" {ok} " in f" {text} ":
             return True
-        if len(ok) >= 5 and not ok.isdigit():
+        # A name glued to its figure: "Hal 9000" was heard as "19.000" (25-dic).
+        if ok.isdigit() and len(ok) >= 4 and any(w.isdigit() and w.endswith(ok) for w in words):
+            return True
+        if _sounds_close(words, ok):
+            return True
+        if len(ok) >= 5 and not ok.isdigit() and not _NUMBER_WORDS.search(ok):
             if f" {phonetic(ok)} " in sounds:
                 return True
             if " " not in ok and any(len(w) >= 5 and _one_edit(w, ok) for w in words):
@@ -81,7 +138,7 @@ def judge(transcript: str, question: Question) -> str:
     text = normalize(transcript or "")
     if not text:
         return "silence"
-    if is_right(text, question):
+    if is_right(transcript, question):
         return "right"
     if _STOP_RE.search(text):
         return "stop"
@@ -95,6 +152,48 @@ def winner(robot: str, person: str) -> str:
     return "robot" if BEATS[robot] == person else "person"
 
 
+def question_problem(question: Question) -> str:
+    """Why a question cannot be used ("" = it is fine)."""
+    if not (question.q and question.a and question.hint and question.ok):
+        return "le falta un dato"
+    if any(ok != normalize(ok) or not ok for ok in question.ok):
+        return "ok debe ir en minúsculas y sin acentos"
+    if not is_right(f"la respuesta es {question.a}", question):
+        return "su propia respuesta no se aceptaría"
+    if is_right(question.q, question) or is_right(question.hint, question):
+        return "la pregunta o la pista dicen la respuesta"
+    return ""
+
+
+def load_extra(path: Path | None = None) -> list[Question]:
+    """The usable questions of the weekly file ([] if missing or broken)."""
+    try:
+        data = json.loads((path or EXTRA_FILE).read_text(encoding="utf-8"))
+        items = data["preguntas"]
+    except Exception:
+        return []
+    seen, out = {q.q for q in QUESTIONS}, []
+    for item in items if isinstance(items, list) else []:
+        try:
+            question = Question(str(item["q"]).strip(), str(item["a"]).strip(),
+                                tuple(str(ok) for ok in item["ok"]), str(item["hint"]).strip(),
+                                str(item.get("written") or ""))
+            problem = "repetida" if question.q in seen else question_problem(question)
+        except Exception as exc:
+            logger.warning("Trivial question skipped: %s", exc)
+            continue
+        if problem:
+            logger.warning("Trivial question skipped (%s): %s", problem, question.q)
+            continue
+        seen.add(question.q)
+        out.append(question)
+    return out
+
+
+def all_questions() -> list[Question]:
+    return [*QUESTIONS, *load_extra()]
+
+
 def pick_questions(count: int, path: Path = ASKED_FILE) -> list[Question]:
     """Random questions, none repeated until all have been asked (the list is
     shared by both servers and survives restarts)."""
@@ -103,9 +202,10 @@ def pick_questions(count: int, path: Path = ASKED_FILE) -> list[Question]:
         data = json.loads(path.read_text(encoding="utf-8"))
         if isinstance(data, list):
             asked = [str(q) for q in data]
-    fresh = [q for q in QUESTIONS if q.q not in asked]
+    everything = all_questions()
+    fresh = [q for q in everything if q.q not in asked]
     if len(fresh) < count:
-        asked, fresh = [], list(QUESTIONS)
+        fresh = everything
     return random.sample(fresh, min(count, len(fresh)))
 
 
@@ -115,7 +215,7 @@ def remember_asked(question: Question, path: Path = ASKED_FILE) -> None:
         data = json.loads(path.read_text(encoding="utf-8"))
         if isinstance(data, list):
             asked = [str(q) for q in data]
-    if len({q.q for q in QUESTIONS} - set(asked)) <= 1:
+    if len({q.q for q in all_questions()} - set(asked)) <= 1:
         asked = []
     with suppress(Exception):
         tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
@@ -126,8 +226,8 @@ def remember_asked(question: Question, path: Path = ASKED_FILE) -> None:
 def answer_prompt(question: Question) -> str:
     """Names Whisper may hear: the right one hidden among others, so it spells
     them well without being pushed towards the right one."""
-    others = random.sample([q.a for q in QUESTIONS if q.a != question.a], 7)
-    names = [*others, question.a]
+    others = random.sample([q for q in all_questions() if q.a != question.a], 7)
+    names = [q.written or q.a for q in (*others, question)]
     random.shuffle(names)
     return "Respuestas de trivial: " + ", ".join(names) + "."
 
@@ -165,6 +265,14 @@ class Games:
         with suppress(Exception):  # a recording that is ready now is older than the question
             if client.audio_status(timeout=timeout).get("ready"):
                 client.get_audio()
+        # Green only once the mic really listens: it is off while they talk and
+        # takes a second or two to come back; the start of the answer was lost.
+        ready_by = time.monotonic() + MIC_BACK_S
+        while time.monotonic() < ready_by:
+            with suppress(Exception):
+                if client.playback_status(timeout=timeout).get("mic_running"):
+                    break
+            time.sleep(0.15)
         with suppress(Exception):
             self.duo.led(robot, (0, 255, 0))  # green = your turn
         started = time.monotonic()
@@ -173,6 +281,7 @@ class Games:
             while True:
                 elapsed = time.monotonic() - started
                 if elapsed > ANSWER_MAX_S or (not speaking and elapsed > ANSWER_START_S):
+                    voice_log(f"juego: {robot} no grabó ninguna respuesta en {elapsed:.0f} s")
                     return ""
                 with suppress(Exception):
                     if client.audio_status(timeout=timeout).get("ready"):
@@ -188,8 +297,9 @@ class Games:
         if not data:
             return ""
         path = AUDIO_DIR / f"juego_{robot}_{int(time.time() * 1000)}.wav"
+        measured = f"{wav_seconds(data):.1f} s{wav_levels(data)}"
         try:
-            path.write_bytes(data)
+            path.write_bytes(louder(data))  # said from the sofa it arrives very low
             result = audio_processing.transcribe_audio(path, "es", self.duo.config, prompt=prompt)
             text = str(result.get("text", "") or "")
         except Exception as exc:
@@ -201,9 +311,9 @@ class Games:
                 path.unlink()
         # Whisper may write its own hint when it only hears noise.
         heard = normalize(text)
-        if len(heard.split()) >= 5 and heard in normalize(prompt):
+        if is_hallucination(text) or (len(heard.split()) >= 5 and heard in normalize(prompt)):
             text = ""
-        voice_log(f"juego: {robot} oyó «{text}»")
+        voice_log(f"juego: {robot} oyó «{text}» ({measured})")
         return text
 
     def celebrate(self) -> None:
@@ -298,7 +408,7 @@ class Games:
             self.say("B", f"Has sacado {points} de {asked}. ¡Nada mal!", "contento")
             self.say("A", "Sin mis pistas habría sido peor. Creo.", "pensativo")
         else:
-            self.say("B", f"Cero de {asked}. La culpa es de Claude.", "chulo")
+            self.say("B", f"Cero de {asked}. La culpa es de Claudio.", "chulo")
             self.say("A", "¡Oye! Mis pistas eran arte.", "enfadado")
         return f"🎲 Trivial: {right} de {asked}\n" + "\n".join(log)
 
@@ -307,7 +417,8 @@ class Games:
         self.say("B", question.q, "pensativo")
         self.say("A", f"Una pista. {question.hint}", "chulo")
         heard, verdict = "", "silence"
-        for attempt in (1, 2):
+        misses = silences = 0
+        while True:
             heard = self.hear("B", prompt)
             verdict = judge(heard, question)
             if verdict == "right":
@@ -317,9 +428,18 @@ class Games:
                 return verdict, heard
             if verdict == "pass":
                 break
-            if attempt == 1:
-                self.say("B", "No te he oído. Prueba otra vez." if verdict == "silence"
-                         else "¡No! Te queda un intento.", "tranquilo" if verdict == "silence" else "en desacuerdo")
+            if verdict == "silence":  # not heard: does not use up an attempt, but only once
+                silences += 1
+                if silences >= 2:
+                    break
+                self.say("B", "No te he oído. Espera a que me ponga verde y repítelo.", "tranquilo")
+                continue
+            misses += 1
+            if misses >= 2:
+                break
+            # What it understood, so the person knows if it was the ear or the answer.
+            said = " ".join(heard.split()[:8]).strip(" .,;:!?¡¿")
+            self.say("B", f"He entendido: {said}. No es eso. Te queda un intento.", "en desacuerdo")
         self.say("B", f"La respuesta era: {question.a}.", "triste")
         return verdict, heard
 
@@ -420,11 +540,11 @@ def register_games(mcp: Any, games: Games, safe: Callable[[Callable[[], str]], s
     @mcp.tool()
     def stackchan_duo_play(game: str = "trivial", robot: str = "A", rounds: int = 3) -> str:
         """Juega con la persona, que está delante de los robots.
-        game: "trivial" (Claudia hace preguntas frikis, Claude da pistas malas y la persona
+        game: "trivial" (Claudia hace preguntas frikis, Claudio da pistas malas y la persona
         contesta de viva voz a Claudia) o "piedra" (piedra, papel o tijera: la persona enseña
-        la mano a la cámara de robot, A = Claude o B = Claudia, y los dos reaccionan).
+        la mano a la cámara de robot, A = Claudio o B = Claudia, y los dos reaccionan).
         rounds: preguntas o rondas, 1-5. Tarda de uno a tres minutos y devuelve el resultado.
-        Por voz: «Claudia, jugamos al trivial» / «Claude, piedra, papel o tijera»."""
+        Por voz: «Claudia, jugamos al trivial» / «Claudio, piedra, papel o tijera»."""
         key = normalize(game)
         if key.startswith("trivia"):
             return safe(lambda: games.trivial(rounds))

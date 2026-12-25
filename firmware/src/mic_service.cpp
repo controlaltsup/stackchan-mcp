@@ -47,7 +47,7 @@ static size_t max_samples = MIC_SAMPLE_RATE * MIC_MAX_RECORD_SECONDS;
 static size_t recorded_samples = 0;
 static MicState mic_state = MIC_IDLE;
 static uint32_t trigger_start_ms = 0;
-static uint32_t silence_start_ms = 0;
+static SpeechEndDetector speech_end;
 static float last_rms = 0.0f;
 static float recent_peak_rms = 0.0f;
 static uint32_t peak_window_start_ms = 0;
@@ -60,6 +60,7 @@ static uint32_t stored_recording_count = 0;
 static uint32_t recording_started_ms = 0;
 static bool recording_has_voice = false;
 static RecordingSource recording_source = RecordingSource::VOICE;
+static volatile uint32_t mic_stopped_ms = 0;  // 0: never; also written by the PCM stream task
 
 static constexpr uint32_t TOUCH_INPUT_SETTLE_MS = 250;
 static constexpr uint32_t TOUCH_VOICE_START_TIMEOUT_MS = 4000;
@@ -97,7 +98,7 @@ static bool storeRecordingForMcp(int16_t* audio_data, size_t sample_count, Recor
 static constexpr size_t AMBIENT_FRAMES = 5 * MIC_SAMPLE_RATE / MIC_FRAME_SAMPLES;
 static constexpr float AMBIENT_MIN_RMS = 0.003f;  // a song at home measured ~0.006
 static int16_t* ambient_ring = nullptr;           // AMBIENT_FRAMES frames, PSRAM
-static bool ambient_loud[AMBIENT_FRAMES];         // that frame had sound
+static float ambient_rms[AMBIENT_FRAMES];         // level of that frame
 static size_t ambient_next = 0;
 static size_t ambient_count = 0;
 
@@ -112,9 +113,22 @@ static void addAmbientFrame(float rms) {
         if (!ambient_ring) return;
     }
     memcpy(ambient_ring + ambient_next * MIC_FRAME_SAMPLES, capture_frame, sizeof(capture_frame));
-    ambient_loud[ambient_next] = rms >= AMBIENT_MIN_RMS;
+    ambient_rms[ambient_next] = rms;
     ambient_next = (ambient_next + 1) % AMBIENT_FRAMES;
     if (ambient_count < AMBIENT_FRAMES) ++ambient_count;
+}
+
+// Usual level of the room in the last seconds (a quarter of the frames are
+// quieter), 0 if the mic has been on for less than 1 s.
+static float roomRms() {
+    if (ambient_count < 10) return 0.0f;
+    float sorted[AMBIENT_FRAMES];
+    for (size_t i = 0; i < ambient_count; ++i) {  // insertion sort, 50 at most
+        size_t k = i;
+        for (; k > 0 && sorted[k - 1] > ambient_rms[i]; --k) sorted[k] = sorted[k - 1];
+        sorted[k] = ambient_rms[i];
+    }
+    return sorted[ambient_count / 4];
 }
 
 const char* getMicStateName() {
@@ -203,7 +217,7 @@ static void beginRecording(uint32_t now, RecordingSource source, bool includePre
 
     pre_buf_write = 0;
     pre_buf_full = false;
-    silence_start_ms = 0;
+    speech_end.begin(roomRms());
     recording_started_ms = now;
     recording_has_voice = source == RecordingSource::VOICE;
     recording_source = source;
@@ -255,7 +269,7 @@ uint8_t* takeAmbientWav(size_t& wav_size) {
     if (isBoothMode() || !ambient_ring || ambient_count < AMBIENT_FRAMES) return nullptr;
     if (mic_state != MIC_IDLE) return nullptr;  // sending it would leave a gap in that recording
     size_t loud = 0;
-    for (bool frame : ambient_loud) loud += frame ? 1 : 0;
+    for (float rms : ambient_rms) loud += rms >= AMBIENT_MIN_RMS ? 1 : 0;
     if (loud * 10 < AMBIENT_FRAMES * 8) return nullptr;  // silence, or talk with pauses
 
     constexpr size_t samples = AMBIENT_FRAMES * MIC_FRAME_SAMPLES;
@@ -273,6 +287,16 @@ uint8_t* takeAmbientWav(size_t& wav_size) {
     wav_size = sizeof(WAVHeader) + header.data_size;
     resetAmbient();
     return wav;
+}
+
+void noteMicStopped() {
+    const uint32_t now = millis();
+    mic_stopped_ms = now ? now : 1;
+}
+
+uint32_t msSinceMicStopped() {
+    const uint32_t stopped = mic_stopped_ms;
+    return stopped ? millis() - stopped : UINT32_MAX;
 }
 
 static void applyMicConfig() {
@@ -310,6 +334,7 @@ bool initMicrophone() {
     }
     if (M5.Speaker.isRunning()) {
         M5.Speaker.end();
+        noteSpeakerEnded();
         vTaskDelay(pdMS_TO_TICKS(500));
     }
 
@@ -318,6 +343,7 @@ bool initMicrophone() {
     audioGateLeave("mic-init");
 
     if (!mic_started) {
+        noteMicStopped();  // it may have got as far as taking the pins
         Serial.println("[MIC] Mic.begin failed");
         return false;
     }
@@ -329,6 +355,7 @@ bool initMicrophone() {
             Serial.println("[MIC] Failed to allocate record buffer");
             if (audioGateEnter("mic-alloc-fail", 1000)) {
                 M5.Mic.end();
+                noteMicStopped();
                 audioGateLeave("mic-alloc-fail");
             }
             return false;
@@ -352,7 +379,7 @@ bool suspendMicrophoneCapture() {
     recording_has_voice = false;
     recording_started_ms = 0;
     trigger_start_ms = 0;
-    silence_start_ms = 0;
+    speech_end.begin(0.0f);
     pre_buf_write = 0;
     pre_buf_full = false;
     memset(pre_trigger_buf, 0, sizeof(pre_trigger_buf));
@@ -366,7 +393,10 @@ bool suspendMicrophoneCapture() {
     }
     // Another audio task may be inside end() after running already became false.
     if (!audioGateEnter("mic-suspend", 20)) return false;
-    if (M5.Mic.isRunning()) M5.Mic.end();
+    if (M5.Mic.isRunning()) {
+        M5.Mic.end();
+        noteMicStopped();
+    }
     const bool stopped = !M5.Mic.isRunning();
     if (stopped) {
         memset(capture_frame, 0, sizeof(capture_frame));
@@ -495,16 +525,8 @@ void updateMicrophone() {
                 recording_has_voice = true;
             }
 
-            if (recording_has_voice) {
-                if (rms < MIC_SILENCE_RMS) {
-                    if (silence_start_ms == 0) silence_start_ms = now;
-                } else {
-                    silence_start_ms = 0;
-                }
-            }
-
-            bool silent_end = (silence_start_ms != 0 &&
-                               (now - silence_start_ms) >= MIC_SILENCE_HOLD_MS);
+            if (recording_has_voice) speech_end.addFrame(rms, now, MIC_SILENCE_RMS);
+            bool silent_end = speech_end.ended(now, MIC_SILENCE_HOLD_MS);
             const bool touch_start_timeout =
                 recording_source == RecordingSource::TOUCH && !recording_has_voice &&
                 now - recording_started_ms >= TOUCH_VOICE_START_TIMEOUT_MS;

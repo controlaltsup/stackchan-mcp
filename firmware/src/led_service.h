@@ -47,7 +47,7 @@ const char* getLedAnimationName();
 // everything else, which is kept: false shows again what there was (colours,
 // animation or dark). Not drawn in quiet hours (23-8).
 void setLedHeartbeat(bool on, uint8_t r = 0, uint8_t g = 0, uint8_t b = 255);
-// Own colour of this robot (24-dic, person's rule: Claude blue, Claudia
+// Own colour of this robot (24-dic, person's rule: Claudio blue, Claudia
 // pink). Both robots run the same firmware, so the PC sends it (POST /led
 // {"own":{"r":..,"g":..,"b":..}}); kept in NVS across restarts. Used by the
 // firmware's own lights: touch and card glows, reminder alarm, the boot
@@ -55,6 +55,11 @@ void setLedHeartbeat(bool on, uint8_t r = 0, uint8_t g = 0, uint8_t b = 255);
 void setLedOwnColour(uint8_t r, uint8_t g, uint8_t b);
 // False (rgb untouched) until the PC has sent one.
 bool getLedOwnColour(uint8_t rgb[3]);
+// Name of this robot (24-dic: Claudio / Claudia), sent with the own colour
+// ({"own":{...,"name":"Claudio"}}) and kept in NVS too. Shown on the boot
+// screen and in /status; "Stack-chan" until the PC has sent one.
+void setRobotName(const char* name);
+const char* getRobotName();
 // Battery at 15 % or less and not on USB power (read every 30 s).
 bool isBatteryLow();
 // False while the LEDs are dark because of idle time or sleep mode.

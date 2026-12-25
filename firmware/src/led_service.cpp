@@ -66,6 +66,33 @@ void setLedOwnColour(uint8_t r, uint8_t g, uint8_t b) {
     }
 }
 
+// Name of this robot (sent by the PC with the own colour, NVS "ledown").
+static char s_robotName[24] = "";
+static bool s_nameLoaded = false;
+
+const char* getRobotName() {
+    if (!s_nameLoaded) {
+        s_nameLoaded = true;
+        Preferences prefs;
+        if (prefs.begin("ledown", true)) {
+            if (prefs.isKey("name")) prefs.getString("name", s_robotName, sizeof(s_robotName));
+            prefs.end();
+        }
+    }
+    return s_robotName[0] ? s_robotName : "Stack-chan";
+}
+
+void setRobotName(const char* name) {
+    if (!name || !name[0] || strlen(name) >= sizeof(s_robotName)) return;
+    if (strcmp(getRobotName(), name) == 0) return;  // write the flash only on a change
+    strlcpy(s_robotName, name, sizeof(s_robotName));
+    Preferences prefs;
+    if (prefs.begin("ledown", false)) {
+        prefs.putString("name", s_robotName);
+        prefs.end();
+    }
+}
+
 static uint8_t dimmed(uint8_t v) {
     return (uint8_t)((uint16_t)v * s_ledPct / 100);
 }

@@ -39,8 +39,8 @@ BIN_FILE = FIRMWARE_DIR / ".pio" / "build" / PIO_ENV / "firmware.bin"
 BUILD_LOG = FIRMWARE_DIR / ".pio" / "firmware_update.log"
 KEY_FILE = FIRMWARE_DIR / "src" / "ota_key.inc"
 STATE_FILE = Path(tempfile.gettempdir()) / "stackchan_firmware.json"
-NAMES = {"A": "Claude", "B": "Claudia"}
-COLOURS = {"A": (0, 0, 255), "B": (255, 60, 150)}  # Claude blue, Claudia pink (heartbeat)
+NAMES = {"A": "Claudio", "B": "Claudia"}
+COLOURS = {"A": (0, 0, 255), "B": (255, 60, 150)}  # Claudio blue, Claudia pink (heartbeat)
 
 BUILD_TIMEOUT_S = 1800.0
 BUSY_WAIT_S = 180.0     # a robot that is talking, dancing or playing the radio
@@ -281,10 +281,12 @@ def parse_robots(value: str) -> list[str]:
     text = value.strip().lower()
     if text in {"", "both", "ambos", "los dos", "ab"}:
         return ["A", "B"]
+    if text == "claude":  # its name until 24-dic
+        return ["A"]
     for key, name in NAMES.items():
         if text in {key.lower(), name.lower()}:
             return [key]
-    raise UpdateError("robots debe ser ambos, A (Claude) o B (Claudia)")
+    raise UpdateError("robots debe ser ambos, A (Claudio) o B (Claudia)")
 
 
 class Progress:
@@ -410,7 +412,7 @@ def register_firmware_tools(mcp: Any) -> None:
         action: "status" (cómo va la actualización en marcha o cómo acabó la última) o
             "install" (compila lo que hay en la carpeta firmware y lo instala). "install" vuelve
             enseguida y sigue en segundo plano: consulta "status" cada minuto hasta que termine.
-        robots: "ambos", "A" (Claude) o "B" (Claudia). Van de uno en uno; si el primero falla, el
+        robots: "ambos", "A" (Claudio) o "B" (Claudia). Van de uno en uno; si el primero falla, el
             segundo no se toca.
 
         Usa "install" solo si la persona lo ha pedido y el código ya ha pasado el revisor. Cada
@@ -438,7 +440,7 @@ def register_firmware_tools(mcp: Any) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Compila el firmware y lo instala por Wi-Fi")
-    parser.add_argument("--robots", default="ambos", help="ambos, A (Claude) o B (Claudia)")
+    parser.add_argument("--robots", default="ambos", help="ambos, A (Claudio) o B (Claudia)")
     parser.add_argument("--no-build", action="store_true", help="envía el último firmware compilado")
     args = parser.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):

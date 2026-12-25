@@ -12,7 +12,7 @@ from mcp_server import duo as duo_mod
 from mcp_server import music_ear, voice_commands
 from mcp_server.music_ear import MusicDetector, MusicEar
 
-NAMES = {"A": "Claude", "B": "Claudia"}
+NAMES = {"A": "Claudio", "B": "Claudia"}
 
 
 def wav(samples):
@@ -87,11 +87,13 @@ class Setup:
         monkeypatch.setattr(music_ear, "voice_log", lambda *a: None)
         self.robots = {"A": FakeRobot(), "B": FakeRobot()}
         duo = SimpleNamespace(config=SimpleNamespace(http_probe_timeout=3.0), clients=self.robots, last_op="",
-                              lock=threading.Lock(), client=self.robots.__getitem__, face=lambda r, f: None)
+                              lock=threading.Lock(), client=self.robots.__getitem__, face=lambda r, f: None,
+                              send_own_colour=lambda r: None, forget_own_colour=lambda r: None)
         self.result = "💃 Baile terminado"
         self.auto = duo_mod.Autopilot(duo, {"dance": self.dance})
         self.auto.instance_lock = SimpleNamespace(try_acquire=lambda phase="": True)
-        self.auto.humor = SimpleNamespace(rest_face=lambda r: "", petted=lambda: None, company=lambda: None)
+        self.auto.humor = SimpleNamespace(rest_face=lambda r: "", petted=lambda: None, talked=lambda r: None, company=lambda: None,
+                                          observe=lambda r, status: None)
         self.ear = MusicEar(duo, NAMES, lambda: SimpleNamespace(score=lambda data: self.score),
                             tmp_path / "musica.json")
         self.auto.hear_music(self.ear)
@@ -170,7 +172,7 @@ def test_a_dance_that_breaks_off_is_tried_again_soon(s):
 
 
 def test_an_order_wins_over_the_music(s, monkeypatch):
-    s.said, orders = "Claude, silencio", []
+    s.said, orders = "Claudio, silencio", []
     monkeypatch.setattr(s.auto, "run_order", lambda order, mic: orders.append(order.command) or "ok")
     assert s.hear() is True
     assert orders == ["silencio"] and s.dances == []

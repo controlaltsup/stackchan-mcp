@@ -8,7 +8,7 @@ import requests
 from mcp_server import cats
 from mcp_server.cats import Cat, CatWatch, Sighting, looks_same
 
-NAMES = {"A": "Claude", "B": "Claudia"}
+NAMES = {"A": "Claudio", "B": "Claudia"}
 
 
 class FakeResponse:

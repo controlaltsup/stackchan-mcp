@@ -18,6 +18,10 @@ struct MicRuntimeStatus {
 bool initMicrophone();
 bool suspendMicrophoneCapture();
 bool isMicrophoneCaptureStopped();
+// Audio diary only. Call right after every M5.Mic.end(); any task.
+void noteMicStopped();
+// Since the microphone last stopped, whoever stopped it; UINT32_MAX: never.
+uint32_t msSinceMicStopped();
 void serviceMicrophoneResume();
 void updateMicrophone();
 bool requestTouchRecording();

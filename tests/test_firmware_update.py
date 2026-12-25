@@ -142,18 +142,18 @@ def install(robot, image, key=KEY):
     def sleep(seconds):
         now[0] += seconds
 
-    return fu.RobotLink("Claude", robot.url, sleep=sleep, clock=lambda: now[0]).install(image, key)
+    return fu.RobotLink("Claudio", robot.url, sleep=sleep, clock=lambda: now[0]).install(image, key)
 
 
 def test_installs_and_waits_for_the_trial(robot, image):
-    assert install(robot, image) == "Claude actualizado"
+    assert install(robot, image) == "Claudio actualizado"
     assert robot.app == image.app_sha256 and robot.trial_polls == 0
     assert "ya tenía" in install(robot, image)
 
 
 def test_waits_while_busy_and_gives_up_untouched(robot, image):
     robot.busy = 3
-    assert install(robot, image) == "Claude actualizado"
+    assert install(robot, image) == "Claudio actualizado"
     robot.app, robot.busy = "old", 10_000
     with pytest.raises(fu.UpdateError, match="ocupado"):
         install(robot, image)
@@ -162,20 +162,20 @@ def test_waits_while_busy_and_gives_up_untouched(robot, image):
 
 def test_retries_a_cut_upload(robot, image):
     robot.cut = 2
-    assert install(robot, image) == "Claude actualizado"
+    assert install(robot, image) == "Claudio actualizado"
     assert robot.offsets[:4] == [0, 1000, 2000, 2000 + fu.PIECE_BYTES]
 
 
 def test_lost_reply_is_not_a_failure(robot, image):
     robot.drop_reply = True
-    assert install(robot, image) == "Claude actualizado"
+    assert install(robot, image) == "Claudio actualizado"
 
 
 @pytest.mark.parametrize("change, message", [
     ({"crashes": True}, "vuelto solo al anterior"),
     ({"cut": 99}, "se corta demasiado"),
     ({"cut": 99, "gives_up": True}, "se ha cortado"),
-    ({"key": "z" * 64}, "la clave de Claude es otra"),
+    ({"key": "z" * 64}, "la clave de Claudio es otra"),
     ({"enabled": False}, "no lleva clave"),
     ({"supported": False}, "una vez por cable"),
 ])
@@ -226,3 +226,4 @@ def test_rejects_bad_files_and_names(tmp_path):
     with pytest.raises(fu.UpdateError):
         fu.parse_robots("C")
     assert fu.parse_robots("AB") == ["A", "B"] and fu.parse_robots("claudia") == ["B"]
+    assert fu.parse_robots("Claudio") == fu.parse_robots("claude") == ["A"]

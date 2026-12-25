@@ -66,10 +66,11 @@ def test_pid_alive_for_this_process():
 
 
 def test_robot_names_are_accepted_and_shown():
-    assert duo.Duo.name("Claude") == "A"
+    assert duo.Duo.name("Claudio") == "A"
+    assert duo.Duo.name("Claude") == "A"  # its name until 24-dic
     assert duo.Duo.name(" claudia ") == "B"
     assert duo.Duo.name("a") == "A"
-    assert duo.robot_label("A") == "Claude (A)"
+    assert duo.robot_label("A") == "Claudio (A)"
     assert duo.robot_label("B") == "Claudia (B)"
 
 
@@ -113,3 +114,34 @@ def test_long_scene_with_heartbeat_keeps_turn_until_lease(tmp_path):
         assert b.try_acquire()
     finally:
         duo._pid_alive = original
+
+
+def test_a_robot_gets_its_name_as_soon_as_it_answers(monkeypatch):
+    # 25-dic: Claudio said "Hola, soy Stack-chan" at start: the PC had not sent the name again.
+    monkeypatch.setenv("STACKCHAN_VOICE_COMMANDS", "1")
+    sent = []
+
+    class Robot:
+        def __init__(self, robot):
+            self.robot = robot
+
+        def set_led_own(self, r, g, b, name=""):
+            sent.append((self.robot, name))
+            return {"success": True, "own": "#0000ff"}
+
+    d = duo.Duo.__new__(duo.Duo)
+    d._own_sent = {}
+    d.clients = {"A": Robot("A"), "B": Robot("B")}
+    auto = duo.Autopilot.__new__(duo.Autopilot)
+    auto.duo = d
+    auto._offline_seen = {}
+    auto.humor = type("H", (), {"observe": lambda self, robot, status: None})()
+    auto.voice = type("V", (), {"offline_until": {"A": 0.0, "B": 0.0}})()
+    for _ in range(3):  # asked every second, sent once
+        auto._robot_seen("A", {})
+        auto._robot_seen("B", {})
+    assert sent == [("A", "Claudio"), ("B", "Claudia")]
+    auto.voice.offline_until["A"] = 123.0  # it was switched off and is back
+    auto._robot_seen("A", {})
+    auto._robot_seen("A", {})
+    assert sent[2:] == [("A", "Claudio")]

@@ -117,8 +117,9 @@ void buildStatusJson(JsonDocument& doc) {
 #if STACKCHAN_SR_ENABLED
     fw["variant"] = "voz (ESP-SR, arduino-esp32 3.x)";
 #else
-    fw["variant"] = "Claude (arduino-esp32 2.0.x)";
+    fw["variant"] = "normal (arduino-esp32 2.0.x)";
 #endif
+    fw["robot"] = getRobotName();
     fw["uptime_s"] = now / 1000;
     fw["reset_reason"] = resetReasonName();
     fw["heap_free"] = ESP.getFreeHeap();
@@ -507,7 +508,7 @@ function render(d){
  // 4. Técnico: energía, red, firmware, sensores internos.
  h+=card('Batería',p.valid?[['Batería',esc(p.battery_mv)+' mV ('+esc(p.battery_pct)+' %)'],['Cargando',esc(p.charging)],['USB (VBUS)',esc(p.vbus_mv)+' mV']]:[['Estado','aún sin leer']]);
  h+=card('Wi-Fi',[['Conectado',yn(w.connected)],['Red',esc(w.ssid)],['Señal',esc(w.rssi)+' dBm'],['IP',esc(w.ip)],['Punto Wi-Fi','<code>'+esc(w.bssid)+'</code> · canal '+esc(w.channel)],['Conectado desde hace',w.connected?dur(w.connected_s):'—'],['Cortes desde el arranque',esc(w.drops)+(w.last_drop_reason?' <small>(último hace '+dur(w.last_drop_age_s)+', motivo '+esc(w.last_drop_reason)+')</small>':'')],['Cambios por señal floja',esc(w.roams)]]);
- h+=card('Firmware',[['Versión',esc(f.variant)+' '+esc(f.version)],['Compilado',esc(f.built)],['Encendido desde hace',dur(f.uptime_s)],['Último reinicio',esc(f.reset_reason)],['Memoria libre',(f.heap_free/1024).toFixed(0)+' KB'],['PSRAM libre',(f.psram_free/1048576).toFixed(2)+' MB']]);
+ h+=card('Firmware',[['Robot',esc(f.robot)],['Versión',esc(f.variant)+' '+esc(f.version)],['Compilado',esc(f.built)],['Encendido desde hace',dur(f.uptime_s)],['Último reinicio',esc(f.reset_reason)],['Memoria libre',(f.heap_free/1024).toFixed(0)+' KB'],['PSRAM libre',(f.psram_free/1048576).toFixed(2)+' MB']]);
  h+=card('Movimiento (IMU)',i.valid?[['Aceleración (g)',[i.ax,i.ay,i.az].map(esc).join(' / ')],['Giro (°/s)',[i.gx,i.gy,i.gz].map(esc).join(' / ')]]:[['Estado','no disponible']]);
  const gr=[['Salida 5 V',yn(g.ext_5v_output)],['VBUS / batería',esc(g.vbus_mv)+' / '+esc(g.battery_mv)+' mV'],['Revisado',g.age_ms!=null?ago(Math.floor(g.age_ms/1000)):'—']];
  (g.ports||[]).forEach(o=>{const ack=a=>a&&a.length?a.map(x=>'0x'+x.toString(16).padStart(2,'0')).join(' '):'ninguno';

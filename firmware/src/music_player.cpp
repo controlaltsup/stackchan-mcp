@@ -247,6 +247,7 @@ static bool takeSpeaker() {
     if (!audioGateEnter("music-start", 1000)) return false;
     if (M5.Mic.isRunning()) {
         M5.Mic.end();
+        noteMicStopped();
         vTaskDelay(pdMS_TO_TICKS(100));
     }
     if (!M5.Speaker.isRunning()) M5.Speaker.begin();
@@ -337,7 +338,10 @@ void musicStop() {
     closeFile();
     // Hand the I2S port back so the microphone (and voice commands) resume.
     if (audioGateEnter("music-stop", 500)) {
-        if (M5.Speaker.isRunning()) M5.Speaker.end();
+        if (M5.Speaker.isRunning()) {
+            M5.Speaker.end();
+            noteSpeakerEnded();
+        }
         audioGateLeave("music-stop");
     }
     // Cleared last: musicYieldSpeaker() waiters continue only once the

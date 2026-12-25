@@ -1113,8 +1113,6 @@ static const char* ledEffectName(String e) {
 }
 
 static void handleLed() {
-    wakeForCommand();
-    noteActivity(0);
     JsonDocument doc;
     if (!server.hasArg("plain") ||
         deserializeJson(doc, server.arg("plain")) != DeserializationError::Ok) {
@@ -1122,18 +1120,21 @@ static void handleLed() {
         return;
     }
     // {"own":{"r":..,"g":..,"b":..}}: this robot's own colour (sent by the PC).
-    // Only stored: what the LEDs show now does not change.
+    // Only stored: what the LEDs show now does not change and nobody wakes up.
     if (doc["own"].is<JsonObject>()) {
         JsonObject o = doc["own"].as<JsonObject>();
         const int orr = constrain((int)(o["r"] | 0), 0, 255);
         const int og = constrain((int)(o["g"] | 0), 0, 255);
         const int ob = constrain((int)(o["b"] | 0), 0, 255);
         setLedOwnColour((uint8_t)orr, (uint8_t)og, (uint8_t)ob);
+        if (o["name"].is<const char*>()) setRobotName(o["name"].as<const char*>());  // Claudio / Claudia
         char hex[8];
         snprintf(hex, sizeof(hex), "#%02x%02x%02x", orr, og, ob);
         server.send(200, "application/json", String("{\"success\":true,\"own\":\"") + hex + "\"}");
         return;
     }
+    wakeForCommand();
+    noteActivity(0);
     if (doc["effect"].is<const char*>()) {
         const char* name = ledEffectName(String(doc["effect"].as<const char*>()));
         if (!name) {
@@ -2107,6 +2108,7 @@ static constexpr int SLIDES_MAX = 120;
 static String s_slides[SLIDES_MAX];
 static int s_slideCount = 0;
 static int s_slideIndex = 0;
+static int s_slideFails = 0;         // photos in a row that could not be shown
 static bool s_slideActive = false;
 static bool s_slideLoop = true;
 static bool s_slideShown = false;   // one photo is on screen (overlay running)
@@ -2128,8 +2130,19 @@ static void stopSlideshow(const char* why) {
     Serial.printf("[SLIDES] stopped (%s)\n", why);
 }
 
+bool closeSlideshow(const char* why) {
+    if (!s_slideActive) return false;
+    stopSlideshow(why);
+    return true;
+}
+
 static void updateSlideshow() {
     if (!s_slideActive) return;
+    if (isOtaActive()) {  // its "do not switch me off" message stays on screen
+        s_slideActive = false;
+        s_slideShown = false;
+        return;
+    }
     const uint32_t now = millis();
     // Each photo's overlay lasts longer than the interval: if it is gone
     // early, someone tapped the head (dismissOverlay) or the face took over.
@@ -2137,7 +2150,7 @@ static void updateSlideshow() {
         stopSlideshow("overlay closed");
         return;
     }
-    if (s_slideShown && (int32_t)(now - s_slideNextMs) < 0) return;
+    if ((int32_t)(now - s_slideNextMs) < 0) return;
     if (s_slideIndex >= s_slideCount) {
         if (!s_slideLoop) {
             stopSlideshow("end");
@@ -2148,12 +2161,12 @@ static void updateSlideshow() {
     const String path = (s_slideDir.endsWith("/") ? s_slideDir : s_slideDir + "/") + s_slides[s_slideIndex++];
     size_t len = 0;
     // Up to 2 MB per photo (owner, 24-dic), as long as 3 MB of PSRAM stay free
-    // for voice, music and camera. While SD music plays or the mic records only
+    // for voice, music and camera. While anything sounds or the mic records only
     // the quick ones: up to 400 KB and not progressive (the rest hold up loop()).
     static constexpr size_t PHOTO_SMALL = 400 * 1024;
     static constexpr size_t PHOTO_MAX = 2 * 1024 * 1024;
     size_t maxLen = PHOTO_SMALL;
-    const bool busy = isMusicPlaying() || isMicRecordingActive();
+    const bool busy = isMusicPlaying() || isMicRecordingActive() || isPlaybackBusy() || isPcmStreamActive();
     if (!busy) {
         maxLen = constrain(photoSparePsram(), PHOTO_SMALL, PHOTO_MAX);
     }
@@ -2166,7 +2179,6 @@ static void updateSlideshow() {
         }
         free(jpg);
     }
-    static int s_slideFails = 0;
     s_slideFails = shown ? 0 : s_slideFails + 1;
     if (!shown) Serial.printf("[SLIDES] skip %s\n", path.c_str());
     if (s_slideFails >= s_slideCount) {
@@ -2231,6 +2243,7 @@ static void handleSlideshow() {
     noteActivity(0);
     s_slideDir = dir;
     s_slideIndex = 0;
+    s_slideFails = 0;
     s_slideMs = (uint32_t)seconds * 1000UL;
     s_slideLoop = doc["loop"] | true;
     s_slideShown = false;

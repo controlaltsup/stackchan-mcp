@@ -2,11 +2,11 @@
 (person asked 23-dic: "recuerdan lo que les cuentas y lo sacan en sus charlas").
 
 By voice, always with the robot's name or a long press on the head:
-  * "Claude, recuerda que me gusta el café"  -> kept as said
+  * "Claudio, recuerda que me gusta el café"  -> kept as said
   * "Claudia, mañana tengo médico"           -> a sentence about oneself, also kept
-  * "Claude, ¿qué recuerdas?"                -> says a few of them
-  * "Claude, olvida eso"                     -> drops the last one
-  * "Claude, olvida que me gusta el café"    -> drops that one
+  * "Claudio, ¿qué recuerdas?"                -> says a few of them
+  * "Claudio, olvida eso"                     -> drops the last one
+  * "Claudio, olvida que me gusta el café"    -> drops that one
 
 PRIVACY: this repository is public, so the memories live OUTSIDE the project
 folder, in <user home>/.stackchan/recuerdos.json (STACKCHAN_MEMORY_FILE changes

@@ -40,10 +40,11 @@ LOVE_HALF_LIFE_S = 5400.0
 LOVE_CUDDLY = 30.0   # one stroke lasts ~20 min, three or more ~2.5 h
 LOVE_JEALOUS = 60.0  # the other one has at least this much...
 LOVE_NONE = 10.0     # ...and I have less than this
-# Minutes alone until bored / lonely. Claude misses company sooner.
+# Minutes alone until bored / lonely. Claudio misses company sooner.
 ALONE_MIN = {"A": (75.0, 180.0), "B": (110.0, 240.0)}
 REMARK_MIN_INTERVAL = 1200.0  # a remark about their mood at most every 20 min
 THANKS_MIN_INTERVAL = 300.0   # spoken thanks for a caress, per robot
+CARESS_SETTLE_S = 3.0         # wait this long: touching the head may also be to talk to it
 PENDING_PET_S = 15.0          # a caress older than this gets no spoken thanks
 
 # mood -> face kept for a minute after a scene ("" = the usual calm one)
@@ -199,6 +200,10 @@ class Humor:
             else:
                 return robot
         return None
+
+    def talked(self, robot: str) -> None:
+        """The hand on the head was to speak to the robot, not a caress: no thanks."""
+        self.pending.pop(robot, None)
 
     def answered(self, robot: str) -> None:
         self.pending.pop(robot, None)

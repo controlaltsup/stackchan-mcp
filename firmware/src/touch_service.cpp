@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "face_service.h"
+#include "http_server.h"
 #include "mic_service.h"
 #include "pcm_stream_service.h"
 #include "playback_service.h"
@@ -206,6 +207,12 @@ void updateTouchService() {
             musicStop();
             recordEvent("music_stop", nowMs);
             lastClickZone = -2;  // a second tap must not become a double tap
+            return;
+        }
+        // The photo slideshow too: the tap only ends it.
+        if (closeSlideshow("head touch")) {
+            recordEvent("slideshow_stop", nowMs);
+            lastClickZone = -2;
             return;
         }
 #if STACKCHAN_SR_ENABLED

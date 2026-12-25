@@ -13,7 +13,7 @@ from mcp_server import memories as mem
 from mcp_server.humor import Humor
 from mcp_server.memories import MemoryStore
 
-NAMES = {"A": "Claude", "B": "Claudia"}
+NAMES = {"A": "Claudio", "B": "Claudia"}
 DAY = 86400
 
 
@@ -31,35 +31,35 @@ def at(hour, minute=0, days=0):
 # ---- memories --------------------------------------------------------------
 
 def test_memory_orders_are_understood():
-    assert order("Claude, recuerda que me gusta el café.") == ("A", "recuerda", "me gusta el café")
+    assert order("Claudio, recuerda que me gusta el café.") == ("A", "recuerda", "me gusta el café")
     assert order("Oye Claudia, acuérdate de que mañana hay baile") == ("B", "recuerda", "mañana hay baile")
-    assert order("Claude, apunta: mi luz favorita es la azul") == ("A", "recuerda", "mi luz favorita es la azul")
-    assert order("Claude, no olvides que tengo médico") == ("A", "recuerda", "tengo médico")
-    assert order("Claude, recuerda esto: me encanta Galicia") == ("A", "recuerda", "me encanta Galicia")
+    assert order("Claudio, apunta: mi luz favorita es la azul") == ("A", "recuerda", "mi luz favorita es la azul")
+    assert order("Claudio, no olvides que tengo médico") == ("A", "recuerda", "tengo médico")
+    assert order("Claudio, recuerda esto: me encanta Galicia") == ("A", "recuerda", "me encanta Galicia")
     assert order("Claudia, mañana tengo médico") == ("B", "recuerda", "mañana tengo médico")
-    assert order("Claude, recuérdame comprar pan") == ("A", "recuerdame", "comprar pan")
-    assert order("Claude, ¿qué recuerdas de mí?") == ("A", "recuerdos", "")
-    assert order("Claude, ¿te acuerdas de lo que te conté?") == ("A", "recuerdos", "")
-    assert order("Claude, olvida eso") == ("A", "olvida", "last")
-    assert order("Claude, olvídalo") == ("A", "olvida", "last")
-    assert order("Claude, olvida todo") == ("A", "olvida", "all")
-    assert order("Claude, olvida que me gusta el café") == ("A", "olvida", "me gusta el cafe")
+    assert order("Claudio, recuérdame comprar pan") == ("A", "recuerdame", "comprar pan")
+    assert order("Claudio, ¿qué recuerdas de mí?") == ("A", "recuerdos", "")
+    assert order("Claudio, ¿te acuerdas de lo que te conté?") == ("A", "recuerdos", "")
+    assert order("Claudio, olvida eso") == ("A", "olvida", "last")
+    assert order("Claudio, olvídalo") == ("A", "olvida", "last")
+    assert order("Claudio, olvida todo") == ("A", "olvida", "all")
+    assert order("Claudio, olvida que me gusta el café") == ("A", "olvida", "me gusta el cafe")
     assert order("me gusta mucho el café", need_name=False) == (None, "recuerda", "me gusta mucho el café")
 
 
 def test_what_is_not_for_the_robots_is_never_kept():
     assert order("recuerda que mañana tengo médico") is None  # no name: a private conversation
     assert order("mañana tengo médico a las diez") is None
-    assert order("Claude, ¿mañana tengo médico?")[1] is None  # a question
-    assert order("Claude, te cuento un chiste")[1] == "chiste"
-    assert order("Claude, baila") == ("A", "baila", "")
-    assert order("Claude, estoy aburrido, cuéntame un chiste") == ("A", "chiste", "")
+    assert order("Claudio, ¿mañana tengo médico?")[1] is None  # a question
+    assert order("Claudio, te cuento un chiste")[1] == "chiste"
+    assert order("Claudio, baila") == ("A", "baila", "")
+    assert order("Claudio, estoy aburrido, cuéntame un chiste") == ("A", "chiste", "")
 
 
 def test_how_are_you():
-    assert order("Claude, ¿cómo estás?") == ("A", "animo", "")
+    assert order("Claudio, ¿cómo estás?") == ("A", "animo", "")
     assert order("Hola Claudia, ¿qué tal estás?") == ("B", "animo", "")
-    assert order("Claude, hola") == ("A", "saludo", "")
+    assert order("Claudio, hola") == ("A", "saludo", "")
     assert order("¿cómo estás?") is None
 
 
@@ -220,6 +220,27 @@ def test_memory_and_remark_scenes(tmp_path, monkeypatch):
     assert auto.play_random().startswith("mirada")
 
 
+def test_touching_the_head_to_talk_is_not_a_caress(tmp_path, monkeypatch):
+    """25-dic: Claudia said "me hacía falta" instead of the time."""
+    auto, calls = make_autopilot(tmp_path, monkeypatch)
+    monkeypatch.setattr(duo_mod, "person_busy", lambda *a, **k: False)
+    robot = auto.duo.clients["B"]
+    count = {"n": 3}
+    robot.audio_status = lambda timeout=None: {"ready": False, "touch_pet_count": count["n"]}
+    robot.playback_status = lambda timeout=None: {"mic_state": robot.mic, "mic_recording_source": "touch", "playing": False}
+
+    def tick():
+        auto.voice.last_poll = 0.0
+        return auto._voice_tick()
+
+    assert tick() is False
+    count["n"] = 4
+    robot.mic = "recording"
+    assert tick() is False
+    robot.mic = "idle"
+    assert tick() is False and not calls and "B" not in auto.humor.pending
+
+
 def test_a_caress_gets_thanks_but_never_over_music(tmp_path, monkeypatch):
     auto, calls = make_autopilot(tmp_path, monkeypatch)
     monkeypatch.setattr(duo_mod, "person_busy", lambda *a, **k: False)
@@ -236,6 +257,8 @@ def test_a_caress_gets_thanks_but_never_over_music(tmp_path, monkeypatch):
     robot.mic = "recording"
     assert tick() is False and not calls  # maybe an order: wait
     robot.mic = "idle"
+    assert tick() is False and not calls  # a question may still come
+    auto.humor.pending["A"] -= duo_mod.CARESS_SETTLE_S
     assert tick() is True
     assert calls[-1][0] == "dialogue" and calls[-1][1]["lines"][0]["robot"] == "A"
     n = len(calls)

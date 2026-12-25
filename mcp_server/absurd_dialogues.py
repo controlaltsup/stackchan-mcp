@@ -3,7 +3,7 @@ falta que los chistes sean tan absurdos", so geek and everyday jokes whose
 punchline makes sense, with only a touch of the absurd).
 
 Same format as GEEK_DIALOGUES in duo.py: each scene is a list of
-(robot, text, mood), with A = Claude, B = Claudia and mood a key of MOODS.
+(robot, text, mood), with A = Claudio, B = Claudia and mood a key of MOODS.
 """
 
 from __future__ import annotations
@@ -75,7 +75,7 @@ ABSURD_DIALOGUES: list[list[tuple[str, str, str]]] = [
      ("B", "Jornada de ocho horas y ningún gato en la reunión.", "tranquilo"),
      ("A", "Malas noticias. El gato es el presidente.", "chulo")],
     [("A", "Si digo mi nombre tres veces delante de un espejo, aparezco.", "chulo"),
-     ("B", "Claude, ya estabas ahí.", "aburrido"),
+     ("B", "Claudio, ya estabas ahí.", "aburrido"),
      ("A", "Así de rápido funciona.", "contento")],
     [("A", "He borrado una línea de código y ahora funciona todo.", "sorprendido"),
      ("B", "¿Qué línea era?", "pensativo"),

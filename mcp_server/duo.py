@@ -12,12 +12,12 @@ Optional settings in .env:
   STACKCHAN_DUO_LOOK_X_B="-40"           yaw that makes B look at A
   STACKCHAN_DUO_LOOK_Y="25"              tilt used while they look at each other
   STACKCHAN_IR_FACE_OFFSET="180"         degrees between the IR window (back of the head) and the face
-  (LED colours are fixed since 24-dic: Claude blue, Claudia pink; STACKCHAN_DUO_LED_A/B are ignored)
+  (LED colours are fixed since 24-dic: Claudio blue, Claudia pink; STACKCHAN_DUO_LED_A/B are ignored)
   STACKCHAN_DUO_AUTO="1"                 autopilot on at start (0 = off)
   STACKCHAN_DUO_AUTO_MIN_SEC="60"        autopilot waits a random time between
   STACKCHAN_DUO_AUTO_MAX_SEC="180"       these two values of no activity
   STACKCHAN_DUO_AUTO_QUIET="23-8"        hours when the autopilot stays quiet ("" = never)
-  STACKCHAN_VOICE_COMMANDS="1"           spoken orders ("Claude, baila"), see voice_commands.py
+  STACKCHAN_VOICE_COMMANDS="1"           spoken orders ("Claudio, baila"), see voice_commands.py
 
 Hard rule of this project: tilt (Y) is always clamped to 10-80 degrees.
 """
@@ -54,10 +54,11 @@ from .activity import (autopilot_context, is_autopilot_thread, note_activity, pe
                        seconds_idle, tool_in_use)
 from .air_watch import AirWatch
 from .audio_server import AUDIO_DIR, audio_url, start_audio_server
+from .birthday import Birthday
 from .cats import CatWatch, register_cats
 from .dances import (RANDOM_DANCES, DanceButtons, DancePlayer, DanceStopped, heads_lock, make_dance, one_figure,
                      order_time, parse_figure, show_state, wait_or_stop)
-from .humor import REMARK_MIN_INTERVAL, Humor
+from .humor import CARESS_SETTLE_S, REMARK_MIN_INTERVAL, Humor
 from .games import Games, register_games
 from .joke_week import JokeCheck
 from .listening import capture_ready_recording
@@ -160,7 +161,7 @@ def parse_titular_answer(transcript: str) -> str | None:
         return "yes"
     return None
 
-# Each robot's own LED colour (person's rule, 24-dic): Claude blue, Claudia pink.
+# Each robot's own LED colour (person's rule, 24-dic): Claudio blue, Claudia pink.
 OWN_COLOURS = {"A": (0, 0, 255), "B": (255, 60, 150)}
 OWN_RESEND_S = 600.0  # send it again now and then (robot restarted, new firmware)
 
@@ -284,14 +285,15 @@ def _env_float(name: str, default: float) -> float:
 
 
 # What the person calls each robot: A has the male voice, B the female one.
+# 24-dic: A is Claudio (it was Claude, which is now only the AI).
 ROBOT_NAMES = {
-    "A": os.environ.get("STACKCHAN_DUO_NAME_A", "Claude").strip() or "Claude",
+    "A": os.environ.get("STACKCHAN_DUO_NAME_A", "Claudio").strip() or "Claudio",
     "B": os.environ.get("STACKCHAN_DUO_NAME_B", "Claudia").strip() or "Claudia",
 }
 
 
 def robot_label(robot: str) -> str:
-    """"Claude (A)" / "Claudia (B)" for status texts."""
+    """"Claudio (A)" / "Claudia (B)" for status texts."""
     return f"{ROBOT_NAMES[robot]} ({robot})"
 
 
@@ -315,7 +317,7 @@ class Duo:
             "B": _env_float("STACKCHAN_DUO_LOOK_X_B", -40.0),
         }
         self.look_y = clamp(_env_float("STACKCHAN_DUO_LOOK_Y", 25.0), Y_MIN, Y_MAX)
-        # Person's rule (24-dic): Claude's LEDs are blue and Claudia's pink,
+        # Person's rule (24-dic): Claudio's LEDs are blue and Claudia's pink,
         # except in dances and choreographies, the green "your turn" and a
         # colour asked for by hand or by voice. Fixed on purpose (no .env).
         self.normal_colour = dict(OWN_COLOURS)
@@ -343,7 +345,7 @@ class Duo:
     @staticmethod
     def name(robot: str) -> str:
         key = str(robot).strip().upper()
-        if key in {"A", "1", ROBOT_NAMES["A"].upper()}:
+        if key in {"A", "1", "CLAUDE", ROBOT_NAMES["A"].upper()}:  # Claude: its name until 24-dic
             return "A"
         if key in {"B", "2", ROBOT_NAMES["B"].upper()}:
             return "B"
@@ -468,7 +470,7 @@ class Duo:
 
     def send_own_colour(self, robot: str) -> None:
         """Tell the firmware its own colour (it uses it for touch/card glows,
-        alarms, boot and effects without a colour). Called before a colour
+        alarms, boot and effects without a colour) and its name (boot screen, /status). Called before a colour
         is set, because older firmware takes the message as "LEDs off"."""
         robot = self.name(robot)
         now = time.monotonic()
@@ -476,13 +478,18 @@ class Duo:
             return
         self._own_sent[robot] = now
         try:
-            res = self.client(robot).set_led_own(*OWN_COLOURS[robot])
+            res = self.client(robot).set_led_own(*OWN_COLOURS[robot], name=ROBOT_NAMES[robot])
             if res.get("success") and "own" not in res:
-                # Older firmware (it took it as "LEDs off"): ask again in an hour.
-                self._own_sent[robot] = now + 3000.0
+                # Older firmware does not know it. Try again as usual: waiting an
+                # hour left Claudio without his name after an update (24-dic).
+                logger.debug("%s's firmware does not store its own colour and name", robot)
         except Exception as exc:  # decoration only: never stop a scene for it
             self._own_sent[robot] = now - OWN_RESEND_S + 30.0  # try again in 30 s
             logger.debug("own colour for %s not sent: %s", robot, exc)
+
+    def forget_own_colour(self, robot: str) -> None:
+        """The robot was off or restarted: send_own_colour() sends it again now."""
+        self._own_sent.pop(robot, None)
 
     def led(self, robot: str, rgb: tuple[int, int, int], index: int = -1) -> dict:
         self.mark(f"luces {robot}")
@@ -686,7 +693,7 @@ class Duo:
         expected_end: when the line should end; no polling until just before
         it, then fast polling. Without either, the old slow polling (0.25 s):
         polling twice as often during a long line (a news headline) went with
-        a crackle on Claude (19-dic), so the robot is left alone while it talks."""
+        a crackle on Claudio (19-dic), so the robot is left alone while it talks."""
         self.mark(f"esperar a que {robot} acabe de hablar")
         client = self.client(robot)
         limit = max_wait if max_wait is not None else min(5.0 + text_len * 0.12, 90.0)
@@ -864,8 +871,25 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
     duo = Duo(client_a, config)
     duo.pool.submit(duo.recover_paused_mics)  # mics left off by a server that died
 
+    ahead: dict[tuple[str, str], tuple[float, Future | None]] = {}  # voices being made for say()
+
+    def say_ahead(robot: str, text: str) -> None:
+        """Start making the voice of a line that say() will speak in a moment."""
+        ahead.clear()  # only the last one counts
+        ahead[(robot, text)] = (time.monotonic(), prefetch(robot, text))
+
     def say(robot: str, text: str, wav_path: Any = None) -> str:
         robot = duo.name(robot)
+        asked, future = ahead.pop((robot, text), (0.0, None))
+        if not asked:
+            return play_line(robot, text, wav_path)
+        wav_path = wav_path or prefetched(future)
+        made = time.monotonic() - asked
+        result = play_line(robot, text, wav_path)
+        voice_log(f"{robot}: voz lista en {made:.1f} s; empieza a contestar a los {time.monotonic() - asked:.1f} s")
+        return result
+
+    def play_line(robot: str, text: str, wav_path: Any = None) -> str:
         duo.mark(f"hablar {robot}: {text[:30]}")
         gain = get_volume(robot) / 100.0
         if abs(gain - 1.0) >= 0.01:
@@ -967,7 +991,7 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
 
     @mcp.tool()
     def stackchan_duo_say(robot: str, text: str, mood: str = "", wait: bool = True) -> str:
-        """Hace hablar a un robot ("A" = Claude o "B" = Claudia) en castellano con su propia voz.
+        """Hace hablar a un robot ("A" = Claudio o "B" = Claudia) en castellano con su propia voz.
         mood: el tono con el que habla; la cara del robot lo muestra mientras habla
         (contento = corazón, enfadado = símbolo de enfado, pensativo = gota de sudor,
         vergüenza = rubor, triste, chulo, aburrido, mareado, tranquilo, sorprendido,
@@ -998,7 +1022,7 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
     def stackchan_duo_dialogue(lines: list[dict[str, str]], look_at_each_other: bool = True,
                                pause_ms: int = 0) -> str:
         """Diálogo por turnos entre los dos robots. Cada línea es un objeto con:
-        robot ("A" = Claude o "B" = Claudia), text (lo que dice, en castellano) y opcionalmente
+        robot ("A" = Claudio o "B" = Claudia), text (lo que dice, en castellano) y opcionalmente
         mood (como en stackchan_duo_say; pon en CADA línea el tono con el que se habla,
         porque la cara del que habla lo muestra; si falta se adivina por el texto)
         y gesture (nod o shake, al terminar de hablar).
@@ -1148,7 +1172,7 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
     @mcp.tool()
     def stackchan_duo_gesture(gesture: str = "nod", robots: str = "both", delay_ms: int = 0,
                               limited: bool = False) -> str:
-        """Gesto sincronizado: nod (sí), shake (no) o home. robots: both, A (Claude) o B (Claudia).
+        """Gesto sincronizado: nod (sí), shake (no) o home. robots: both, A (Claudio) o B (Claudia).
         delay_ms > 0 hace que B empiece después de A (efecto eco).
         limited=True: el robot se lo salta si hizo un gesto hace menos de 20 s."""
         def run() -> str:
@@ -1167,9 +1191,9 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
                              seconds: int = 0, speed_ms: int = 0) -> str:
         """Efectos de luz animados en los 12 LEDs: respirar (sube y baja la luz), ola (se
         encienden los siguientes mientras se apagan los anteriores), arcoiris (arcoíris que gira),
-        aleatorio (va cambiando entre los tres y de color) o parar. robot: both, A (Claude) o
+        aleatorio (va cambiando entre los tres y de color) o parar. robot: both, A (Claudio) o
         B (Claudia). colour opcional (nombre o hex) para respirar/ola; "propio" = el de cada
-        robot (Claude azul, Claudia rosa; aleatorio entonces cambia de efecto, no de color);
+        robot (Claudio azul, Claudia rosa; aleatorio entonces cambia de efecto, no de color);
         vacío = el color que tienen puesto, o el propio si están apagados. seconds 0 = hasta otro color
         (se apagan solos si nadie interactúa); si no, vuelve al color de antes. speed_ms =
         duración de un ciclo (vacío = velocidad normal)."""
@@ -1564,7 +1588,7 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
           contagio  - una emoción salta de uno a otro (feliz, chulo, vergüenza, sueño).
           susto     - uno se asusta y el otro gira a mirarle; luego se calman los dos.
           eco       - uno niega, el otro le imita, y acaban asintiendo los dos.
-        rounds 1-6. starter: quién empieza (A = Claude o B = Claudia)."""
+        rounds 1-6. starter: quién empieza (A = Claudio o B = Claudia)."""
         def run() -> str:
             n = int(clamp(rounds, 1, 6))
             first = duo.name(starter)
@@ -1673,7 +1697,7 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
         change_pct: cambio relativo de los dos a la vez, p. ej. -10 = un 10 % menos.
         auto: True/False enciende o apaga el brillo automático con el sensor de luz
         (nunca sube por encima del valor guardado; de 23 a 8 manda el modo noche).
-        Sin valores solo muestra el brillo actual. Necesita el firmware "Claude" con /brightness."""
+        Sin valores solo muestra el brillo actual. Necesita el firmware normal con /brightness."""
         def run() -> str:
             def one(r: str) -> str:
                 client = duo.client(r)
@@ -1716,11 +1740,11 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
 
     @mcp.tool()
     def stackchan_duo_sleep(robot: str = "both", sleep: bool = True) -> str:
-        """Dormir o despertar los robots (A = Claude, B = Claudia, o both).
+        """Dormir o despertar los robots (A = Claudio, B = Claudia, o both).
         sleep=True: pantalla y LEDs apagados y la cabeza va a casa despacio, sin moverse.
         sleep=False: vuelven el brillo, los LEDs y la cara de antes. Tocarle la cabeza o
         cualquier orden (hablar, mover, cara, LED) también lo despierta.
-        Necesita el firmware "Claude" con /sleep."""
+        Necesita el firmware normal con /sleep."""
         def run() -> str:
             out = []
             for r in duo.targets(robot):
@@ -1756,9 +1780,9 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
 
     @mcp.tool()
     def stackchan_duo_message(text: str, robot: str = "both", title: str = "Aviso", seconds: int = 5) -> str:
-        """Muestra un mensaje escrito en la pantalla del robot (A = Claude, B = Claudia, o both),
+        """Muestra un mensaje escrito en la pantalla del robot (A = Claudio, B = Claudia, o both),
         en una tarjeta con título, sin hablar. seconds: 1-60. Lo despierta si dormía.
-        Necesita el firmware "Claude" con /message."""
+        Necesita el firmware normal con /message."""
         def one(c: Any) -> str:
             res = c.show_message(text, title, max(1, min(60, int(seconds))))
             return "mostrado" if res.get("success") else f"❌ {res}"
@@ -1802,7 +1826,7 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
                                minutes: int | None = None, time: str | None = None,
                                reminder_id: int | None = None) -> str:
         """Recordatorios guardados en el robot (suenan aunque el PC esté apagado; se borran
-        al reiniciarlo). robot: A (Claude), B (Claudia) o both.
+        al reiniciarlo). robot: A (Claudio), B (Claudia) o both.
         action: create (text + minutes 1-1440, o time "HH:MM"), list, delete (reminder_id;
         0 = todos, solo si la persona pide borrarlos todos) o stop (para la alarma que suena).
         Cuando toca: tarjeta en la pantalla, pitidos y LEDs naranjas hasta 2 min; de 23 a 8
@@ -1883,7 +1907,7 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
     @mcp.tool()
     def stackchan_duo_follow(robot: str = "A", action: str = "start", seconds: int = 60) -> str:
         """Seguir tu cara con la cabeza: el robot hace fotos, el PC busca la cara y gira la
-        cabeza despacio para mirarte. robot: A (Claude) o B (Claudia).
+        cabeza despacio para mirarte. robot: A (Claudio) o B (Claudia).
         action: start (seconds 5-270, por defecto 60), stop o status.
         Para solo tras 30 s sin ver ninguna cara. Al acabar vuelve despacio al frente.
         Mientras sigue, el modo automático espera. Necesita OpenCV en el PC."""
@@ -1937,9 +1961,9 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
 
     @mcp.tool()
     def stackchan_duo_volume(robot: str = "both", percent: int | None = None, change: int | None = None) -> str:
-        """Volumen de la voz y de los pitidos de cada robot (A = Claude, B = Claudia, o both).
+        """Volumen de la voz y de los pitidos de cada robot (A = Claudio, B = Claudia, o both).
         percent: 20-200 (100 = normal). change: cambio relativo en puntos, p. ej. 20 o -20.
-        Sin valores solo muestra el volumen. Por voz: «Claude, sube el volumen» / «baja el volumen».
+        Sin valores solo muestra el volumen. Por voz: «Claudio, sube el volumen» / «baja el volumen».
         Más de 100 sube la señal en el PC y puede distorsionar un poco."""
         def run() -> str:
             out = []
@@ -2049,7 +2073,7 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
     @mcp.tool()
     def stackchan_duo_seek() -> str:
         """Los dos robots se buscan con la cámara: bajan la cabeza y giran despacio haciendo
-        fotos; el que es buscado pinta su pantalla de su color (Claude verde, Claudia magenta).
+        fotos; el que es buscado pinta su pantalla de su color (Claudio verde, Claudia magenta).
         Si se encuentran frente a frente dicen "¡Te encontré!", ponen cara tímida y luces
         arcoíris unos segundos. Tarda uno o dos minutos. Necesita OpenCV en el PC."""
         from .duo_seek import SEEK_DPS, rainbow, seek
@@ -2171,6 +2195,7 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
         "pose": stackchan_duo_pose,
         "lights": stackchan_duo_lights,
         "say": stackchan_duo_say,
+        "say_ahead": say_ahead,
         "find": stackchan_duo_find,
         "photo": lambda **kw: stackchan_duo_photo(**kw),  # defined below
         "sound": stackchan_duo_sound,
@@ -2218,6 +2243,9 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
     auto.navidad = Navidad(duo, say, stackchan_duo_dialogue, prepare_trimmed if prepare_wav else None,
                            at_volume=lambda robot, path: scale_wav(path, get_volume(robot) / 100.0))
     auto.navidad.register(mcp, safe)
+    auto.birthday.sing = lambda: auto.navidad.sing("cumple")
+    auto.birthday.prepare = lambda: auto.navidad.prepare("cumple")
+    auto.birthday.register(mcp, safe)
 
     # Claude Desktop starts this server twice: for the chat and for the Code tab.
     # The Code tab copy runs inside Claude Code (CLAUDECODE is set), whose sandbox
@@ -2427,7 +2455,7 @@ def load_weekly_dialogues(path: Path = WEEKLY_DIALOGUES_FILE) -> list[list[tuple
             if not isinstance(line, (list, tuple)) or len(line) < 2:
                 continue
             robot = str(line[0]).strip().upper()
-            robot = {"CLAUDE": "A", "CLAUDIA": "B"}.get(robot, robot)
+            robot = {"CLAUDIO": "A", "CLAUDE": "A", "CLAUDIA": "B"}.get(robot, robot)
             text = str(line[1]).strip()[:300]
             mood = str(line[2]).strip() if len(line) > 2 else ""
             if robot not in {"A", "B"} or not text:
@@ -2908,9 +2936,12 @@ class Autopilot:
         self.memories = MemoryStore()
         self.last_memory = time.monotonic() - MEMORY_MIN_INTERVAL / 2  # first one ~20 min after start
         if self.voice is not None:
-            self.voice.on_status = self.humor.observe
+            self.voice.on_status = self._robot_seen
+            self._offline_seen: dict[str, float] = {}
         self.air = AirWatch(duo, tools)      # stuffy air warning (ENV Pro)
         self.morning = Morning(duo, tools)   # weather, agenda and a headline, once a day
+        self.birthday = Birthday(duo, tools, self.morning, self._new_scene)  # once a year
+        self.morning.birthday = self.birthday
         self.cats: CatWatch | None = None  # cushion guard (23-dic), set by register_duo_tools
         self.music: MusicEar | None = None  # dancing to music in the room, set by register_duo_tools
         self.joke_bag: list[int] = []
@@ -3004,7 +3035,7 @@ class Autopilot:
         quiet = f", silencio {self.quiet[0]}-{self.quiet[1]} h" if self.quiet else ""
         paused = int(self.paused_until - time.monotonic())
         pause = f" EN PAUSA por «silencio» {paused // 60 + 1} min más." if paused > 0 else ""
-        voice = ("\n🎤 Órdenes por voz: escuchando («Claude, baila», o mantén pulsada la cabeza). "
+        voice = ("\n🎤 Órdenes por voz: escuchando («Claudio, baila», o mantén pulsada la cabeza). "
                  f"Última orden: {self.last_order}" if self.voice is not None else "\n🎤 Órdenes por voz: apagadas.")
         return (f"🤖 Modo automático ENCENDIDO y ACTIVO en este servidor (cada {self.min_s:.0f}-{self.max_s:.0f} s "
                 f"sin uso{quiet}).{pause} Próximo intento en ~{wait} s. Última escena: {self.last}{voice}")
@@ -3060,6 +3091,12 @@ class Autopilot:
                     logger.warning("Duo autopilot: another server took over the autopilot")
                     return True
 
+    def _new_scene(self) -> None:
+        """A long show is several scenes: start the time limit of the lease again."""
+        if self.instance_lock.held():
+            self.instance_lock.try_acquire(self._idle_phase())
+            self.instance_lock.try_acquire(f"escena desde {time.strftime('%H:%M:%S')}")
+
     def _daily_tick(self) -> bool:
         """Air warning and morning greeting: they have their own moment, not a
         random turn. True = one of them took the robots for a while."""
@@ -3067,7 +3104,7 @@ class Autopilot:
         if (self.in_quiet_hours() or time.monotonic() < self.paused_until
                 or seconds_idle() < AUTOPILOT_RECENT_USE_S or self.duo.lock.locked()):
             return False
-        scene = next((s for s in (self.air, self.morning) if s.due()), None)
+        scene = next((s for s in (self.birthday, self.air, self.morning) if s.due()), None)
         if scene is None:
             return False
         try:
@@ -3167,6 +3204,17 @@ class Autopilot:
             finally:
                 if self.voice is not None:
                     self.voice.pause()  # what they recorded during the scene is not an order
+
+    def _robot_seen(self, robot: str, status: dict) -> None:
+        """A robot answered the voice listener. Send it its name and colour at
+        once if it is new here or was off (25-dic: Claudio greeted as "Stack-chan"
+        because the name only went out later, before a scene or a light)."""
+        self.humor.observe(robot, status)
+        offline = self.voice.offline_until.get(robot, 0.0) if self.voice is not None else 0.0
+        if offline != self._offline_seen.get(robot, 0.0):  # it was off or restarting
+            self._offline_seen[robot] = offline
+            self.duo.forget_own_colour(robot)
+        self.duo.send_own_colour(robot)
 
     def _night_event(self) -> bool:
         """New Year's Eve countdown (navidad.py), also in the quiet hours. True =
@@ -3338,8 +3386,12 @@ class Autopilot:
             status = self.duo.client(robot).playback_status(timeout=self.duo.config.http_probe_timeout)
         except Exception:
             return False
-        if str(status.get("mic_state", "")).lower() in {"recording", "sending"}:
+        if str(status.get("mic_state", "")).lower() in {"triggering", "recording", "sending"}:
+            if str(status.get("mic_recording_source", "")).lower() == "touch":
+                self.humor.talked(robot)  # the hand was there to talk (25-dic: it thanked instead of telling the time)
             return False
+        if time.monotonic() - self.humor.pending.get(robot, 0.0) < CARESS_SETTLE_S:
+            return False  # a question may still come
         if (status.get("playing") or int(status.get("audio_queue_depth") or 0) > 0 or status.get("sleep_mode")
                 or status.get("booth_mode") or status.get("mic_running") is False):
             self.humor.answered(robot)  # radio or music (the mic is off then): do not cut it
@@ -3501,7 +3553,7 @@ class Autopilot:
         except Exception:
             pass
         if answer is None:
-            name = "Claudia" if robot == "B" else "Claude"
+            name = "Claudia" if robot == "B" else "Claudio"
             say(robot=robot, text=f"No te he entendido. Cuando quieras, dime: {name}, dame un titular.",
                 mood="calm", wait=True)
             return f"titular ({robot}): respuesta «{transcript}» → no entendida"
@@ -3522,7 +3574,7 @@ class Autopilot:
             say(robot=robot, text=f"Ahí va: {title.rstrip(' .')}.", mood="tranquilo", wait=True)
         return f"titular ({robot}): «{title}»"
 
-    # ---- spoken orders ("Claude, baila"; person asked 13-dic) ----------------
+    # ---- spoken orders ("Claudio, baila"; person asked 13-dic) ----------------
 
     def _voice_tick(self) -> bool:
         """Check the robots' microphones once. True = an order was carried out."""
@@ -3544,6 +3596,8 @@ class Autopilot:
         if heard is None:
             return self.thank_caress() or self._music_tick()
         order = voice.order_for(heard)
+        if order is not None or heard.source == "touch":
+            self.humor.talked(heard.robot)
         if order is None and "buenos dias" in normalize(heard.text) and self.morning.pending():
             # The first "buenos días" of the day needs no name.
             order = Order(robot=heard.robot, command="saludo", text=normalize(heard.text))
@@ -3567,6 +3621,7 @@ class Autopilot:
             logger.warning("Voice order failed: %s", exc)
         finally:
             voice.pause()  # the robots just talked: start listening afresh
+            self.birthday.notice(heard.robot)  # that day, the party comes right after the answer
             self.humor.company()  # after the answer: "¿cómo estás?" still knows how long it was alone
         self.last_order = f"{time.strftime('%H:%M')} {robot_label(heard.robot)} oyó «{heard.text}» → {done}"
         logger.info("Voice order: %s", self.last_order)
@@ -3622,6 +3677,9 @@ class Autopilot:
         return True
 
     def _speak(self, robot: str, text: str, mood: str = "") -> None:
+        # The voice is made while the mic is being switched off (25-dic: faster answers).
+        if "say_ahead" in self.tools:
+            self.tools["say_ahead"](robot, text)
         # Replies to a spoken order: the mic just recorded it (crackle fix).
         with self.duo.mics_paused((robot,)):
             self.tools["say"](robot=robot, text=text, mood=mood, wait=True)
@@ -3669,7 +3727,7 @@ class Autopilot:
             self._speak(speaker, "Uy, ahora no consigo leer las noticias.", "triste")
             return "titulares (sin noticias)"
         start = told
-        name = "Claudia" if speaker == "B" else "Claude"
+        name = "Claudia" if speaker == "B" else "Claudio"
         for batch in range(TOP_HEADLINES_MAX_BATCHES):
             chunk = titles[told:told + TOP_HEADLINES]
             count = SPANISH_COUNT.get(len(chunk), str(len(chunk)))

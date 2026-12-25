@@ -1,0 +1,198 @@
+{
+ "actualizado": "2026-12-25",
+ "preguntas": [
+  {
+   "q": "¿De qué color es la piel del maestro Yoda?",
+   "a": "verde",
+   "ok": [
+    "verde"
+   ],
+   "hint": "Del color que pone uno cuando se marea."
+  },
+  {
+   "q": "En El señor de los anillos, ¿cuántos anillos de poder recibieron los hombres mortales?",
+   "a": "nueve",
+   "ok": [
+    "9",
+    "nueve"
+   ],
+   "hint": "Uno para cada dedo y sobra alguno. O falta."
+  },
+  {
+   "q": "¿De qué tipo es el Pokémon Charmander?",
+   "a": "de fuego",
+   "ok": [
+    "fuego"
+   ],
+   "hint": "No lo acerques a las cortinas. Será de tipo cortina."
+  },
+  {
+   "q": "En Alien, ¿cómo se llama la teniente que sobrevive?",
+   "a": "Ripley",
+   "ok": [
+    "ripley",
+    "ripli",
+    "riplei",
+    "reply"
+   ],
+   "hint": "En el espacio nadie puede oír mis pistas."
+  },
+  {
+   "q": "¿Qué fruta es el logotipo de los ordenadores Mac?",
+   "a": "una manzana",
+   "ok": [
+    "manzana"
+   ],
+   "hint": "Le falta un mordisco. Yo no he sido."
+  },
+  {
+   "q": "¿Cómo se llama el robot gruñón y bebedor de Futurama?",
+   "a": "Bender",
+   "ok": [
+    "bender",
+    "vender"
+   ],
+   "hint": "Mi ídolo. Pero no se lo digas a Claudia."
+  },
+  {
+   "q": "¿Cuántos dedos tienen los Simpson en cada mano?",
+   "a": "cuatro",
+   "ok": [
+    "4",
+    "cuatro"
+   ],
+   "hint": "Cuéntatelos tú, que yo no tengo."
+  },
+  {
+   "q": "¿Cómo se llama el planeta desértico de Dune?",
+   "a": "Arrakis",
+   "ok": [
+    "arrakis",
+    "arraquis",
+    "araquis",
+    "arakis"
+   ],
+   "hint": "Benidorm en agosto."
+  },
+  {
+   "q": "¿Qué sustancia muy valiosa se extrae de la arena en Dune?",
+   "a": "la especia",
+   "ok": [
+    "especia",
+    "especias",
+    "melange"
+   ],
+   "hint": "Yo le echaría un poco a la tortilla."
+  },
+  {
+   "q": "¿Cómo se llama el perro listo de Wallace, el inventor de plastilina?",
+   "a": "Gromit",
+   "ok": [
+    "gromit",
+    "gromi",
+    "gronit"
+   ],
+   "hint": "No habla nunca. Me cae bien."
+  },
+  {
+   "q": "¿Cómo se llama el sistema de numeración que solo usa ceros y unos?",
+   "a": "binario",
+   "ok": [
+    "binario",
+    "binaria"
+   ],
+   "hint": "El mío. Pero no me acuerdo del nombre."
+  },
+  {
+   "q": "¿Qué animal es la mascota de Linux?",
+   "a": "un pingüino",
+   "ok": [
+    "pinguino"
+   ],
+   "hint": "Un animal muy elegante. ¿Una cebra?"
+  },
+  {
+   "q": "¿Cómo se llama la princesa a la que rescata Super Mario?",
+   "a": "Peach",
+   "ok": [
+    "peach",
+    "pich",
+    "pitch",
+    "piche"
+   ],
+   "hint": "Siempre está en otro castillo. Llámala por teléfono."
+  },
+  {
+   "q": "¿Qué arma usan los jedi?",
+   "a": "un sable de luz",
+   "ok": [
+    "sable",
+    "sables",
+    "espada laser",
+    "laser"
+   ],
+   "hint": "Una linterna con muy mal genio."
+  },
+  {
+   "q": "En Los juegos del hambre, ¿qué pájaro es el símbolo de la rebelión?",
+   "a": "el sinsajo",
+   "ok": [
+    "sinsajo"
+   ],
+   "hint": "Una paloma con mala leche."
+  },
+  {
+   "q": "¿Cuántos jugadores tiene un equipo de quidditch?",
+   "a": "siete",
+   "ok": [
+    "7",
+    "siete"
+   ],
+   "hint": "Depende de cuántas escobas haya en casa."
+  },
+  {
+   "q": "¿Cómo se llama el director de Hogwarts de la barba larguísima?",
+   "a": "Dumbledore",
+   "ok": [
+    "dumbledore",
+    "dambeldor",
+    "dumbeldor",
+    "dambledor",
+    "dumbledor",
+    "albus"
+   ],
+   "hint": "Papá Noel en verano."
+  },
+  {
+   "q": "¿En qué ciudad vive Spiderman?",
+   "a": "en Nueva York",
+   "ok": [
+    "nueva york",
+    "new york"
+   ],
+   "hint": "En una con edificios altos. En Teruel no."
+  },
+  {
+   "q": "¿Qué superhéroe se vuelve verde y enorme cuando se enfada?",
+   "a": "Hulk",
+   "ok": [
+    "hulk",
+    "jalk",
+    "hulc",
+    "julk",
+    "halk",
+    "la masa"
+   ],
+   "hint": "Mi primo cuando le quitan el cargador."
+  },
+  {
+   "q": "¿Cuántas cifras distintas usa el sistema hexadecimal?",
+   "a": "dieciséis",
+   "ok": [
+    "16",
+    "dieciseis"
+   ],
+   "hint": "Hay letras y todo. Un lío. Pon que treinta."
+  }
+ ]
+}

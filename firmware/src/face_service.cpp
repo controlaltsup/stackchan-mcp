@@ -725,6 +725,34 @@ bool extendOverlay(uint32_t id, uint32_t durationMs) {
     return true;
 }
 
+bool drawOverlayProgress(uint32_t id, int percent) {
+    if (id == 0 || !camera_preview_active.load() || overlay_gen.load() != id) return false;
+    if (!takeDisplay(pdMS_TO_TICKS(20))) return false;
+    // Someone else may have drawn while this waited for the display.
+    const bool mine = camera_preview_active.load() && overlay_gen.load() == id;
+    if (mine) {
+        percent = constrain(percent, 0, 100);
+        const uint16_t green = M5.Display.color565(0x33, 0xFF, 0x33);
+        const uint16_t dimGreen = M5.Display.color565(0x1A, 0x99, 0x1A);
+        // 20 blocks of 5 %, like a terminal: 12 px each and 2 px apart.
+        M5.Display.drawRect(16, 126, 288, 28, dimGreen);
+        for (int i = 0; i < 20; ++i) {
+            M5.Display.fillRect(21 + i * 14, 131, 12, 18, percent >= (i + 1) * 5 ? green : TFT_BLACK);
+        }
+        char text[8];
+        snprintf(text, sizeof(text), "%3d %%", percent);
+        M5.Display.setFont(&fonts::efontJA_24);
+        M5.Display.setTextDatum(textdatum_t::top_left);
+        M5.Display.setTextSize(1);
+        M5.Display.setTextColor(green, TFT_BLACK);  // the background erases the old number
+        M5.Display.setCursor(16, 168);
+        M5.Display.print(text);
+        M5.Display.setFont(&fonts::Font0);
+    }
+    releaseDisplay();
+    return mine;
+}
+
 size_t photoSparePsram() {
     static constexpr size_t PSRAM_KEEP = 3 * 1024 * 1024;
     const size_t freePsram = ESP.getFreePsram();

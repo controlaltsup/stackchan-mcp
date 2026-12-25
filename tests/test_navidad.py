@@ -11,6 +11,7 @@ from mcp_server import duo as duo_mod
 from mcp_server import navidad as nav_mod
 from mcp_server.audio_processing import validate_playback_wav
 from mcp_server.navidad import CAROLS, MIDNIGHT, Navidad, in_season, parse_tune, time_left_text
+from mcp_server.stackchan_config import VALID_FACES
 from mcp_server.voice_commands import parse_order
 
 NIGHT = datetime(2026, 12, 31)
@@ -71,7 +72,7 @@ def test_season_ends_after_reyes():
 
 
 def test_colours_always_own_ones(monkeypatch):
-    # Person's rule (24-dic): Claude blue and Claudia pink, also at Christmas.
+    # Person's rule (24-dic): Claudio blue and Claudia pink, also at Christmas.
     normal = {"A": (1, 2, 3), "B": (4, 5, 6)}
     monkeypatch.setattr(nav_mod, "in_season", lambda now=None: True)
     assert nav_mod.duo_colours(normal) == normal
@@ -152,7 +153,8 @@ def test_sing_takes_turns_without_gaps_and_only_the_listener_moves():
 
     nav.say = say
     assert nav.sing("cascabel") == "villancico Cascabel de robots"
-    assert [s[1] for s in said] == ["B", "B", "A", "B", "A"]
+    assert [s[1] for s in said] == list("BABABAB")
+    assert "«Cascabel de robots»" in said[1][2]
     beat = 60 / CAROLS["cascabel"].bpm
     for before, after in zip(said[2:], said[3:]):
         assert after[0] - before[0] == pytest.approx(8 * beat + nav_mod.PHRASE_GAP_S, abs=0.15)
@@ -163,6 +165,31 @@ def test_sing_takes_turns_without_gaps_and_only_the_listener_moves():
         elif call[0] == "move":
             assert call[1] != singing
     assert not duo.lock.locked()
+
+
+def test_every_carol_has_its_own_scene():
+    nav, _, _, _ = make(datetime(2026, 12, 24, 12))
+    assert list(nav_mod.SCENES) == list(nav_mod.SONGS)
+    assert len({(s.steps, s.before, s.after) for s in nav_mod.SCENES.values()}) == len(nav_mod.SONGS)
+    for name, scene in nav_mod.SCENES.items():
+        turns = [part[0] for part in nav._parts(name)]
+        assert all(a != b for a, b in zip(turns, turns[1:])), name  # always the other one next
+        assert set(scene.faces) <= set(VALID_FACES)
+        for group in scene.steps:
+            assert all(abs(dx) <= 20 and abs(dy) <= 15 for dx, dy in group), name
+
+
+def test_drum_sounds_under_the_tune():
+    notes = [[(0.0, 4.0)]]
+    path, _ = nav_mod.phrase_wav(notes, 60, [[]])
+    assert max(map(abs, nav_mod.read_wav(path))) == 0
+    path, _ = nav_mod.phrase_wav(notes, 60, [[]], "L:1 H:1 r:2")
+    samples = nav_mod.read_wav(path)
+
+    def loud(second):
+        start = int((nav_mod.LEAD_S + second) * nav_mod.PCM_SAMPLE_RATE)
+        return max(map(abs, samples[start:start + 2400]))
+    assert loud(0) > 0.1 and loud(1) > 0.1 and loud(2) < 0.02 and loud(3) < 0.02
 
 
 def test_clips_are_kept_only_with_their_voice(tmp_path):
@@ -198,16 +225,16 @@ def test_voice_orders():
     def order(text):
         o = parse_order(text)
         return None if o is None else (o.robot, o.command, o.arg)
-    assert order("Claude, canta un villancico") == ("A", "navidad", "")
+    assert order("Claudio, canta un villancico") == ("A", "navidad", "")
     assert order("Chicos, cantad un villancico") == ("both", "navidad", "")
     assert order("Claudia, pon las luces de Navidad") == ("B", "navidad", "luces")
-    assert order("Claude, ¿cuánto falta para Nochevieja?") == ("A", "navidad", "falta")
+    assert order("Claudio, ¿cuánto falta para Nochevieja?") == ("A", "navidad", "falta")
     assert order("Claudia, feliz Navidad") == ("B", "navidad", "feliz")
     assert order("Claudia, feliz año nuevo") == ("B", "navidad", "feliz")
     assert order("¿cuánto falta?") is None
     assert order("feliz navidad") is None
-    assert order("Claude, baila") == ("A", "baila", "")
-    assert order("Claude, pon la luz roja") == ("A", "luz", "red")
+    assert order("Claudio, baila") == ("A", "baila", "")
+    assert order("Claudio, pon la luz roja") == ("A", "luz", "red")
 
 
 def test_autopilot_hook_waits_for_free_robots_but_not_for_the_mics(monkeypatch):

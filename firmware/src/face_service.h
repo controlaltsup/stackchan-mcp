@@ -50,6 +50,9 @@ uint32_t showRetroOverlay(const char* title, const char* body, uint32_t duration
 // Keep overlay `id` on screen at least durationMs more; false (and nothing
 // done) if it already ended or another overlay replaced it.
 bool extendOverlay(uint32_t id, uint32_t durationMs);
+// Progress bar (0-100) under a one-line retro overlay, only while that overlay
+// is still the one on screen. False: not drawn (display busy or overlay gone).
+bool drawOverlayProgress(uint32_t id, int percent);
 // Whole screen in one colour for durationMs (robots finding each other by camera).
 // Like showCameraPreview, but a photo of any size fills the screen: scaled
 // without distortion, and what does not fit is cropped.

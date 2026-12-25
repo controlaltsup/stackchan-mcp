@@ -9,6 +9,8 @@ from mcp_server import games as g
 from mcp_server.trivial_questions import QUESTIONS
 from mcp_server.voice_commands import is_hallucination, parse_order
 
+g_extra = g.EXTRA_FILE
+
 
 def question(word):
     return next(q for q in QUESTIONS if word in q.ok)
@@ -18,6 +20,7 @@ def question(word):
 def quick(monkeypatch, tmp_path):
     monkeypatch.setattr(g.time, "sleep", lambda s: None)
     monkeypatch.setattr(g, "voice_log", lambda m: None)
+    monkeypatch.setattr(g, "EXTRA_FILE", tmp_path / "none.json")
     monkeypatch.setattr(g, "ASKED_FILE", tmp_path / "asked.json")
     monkeypatch.setattr(g.remember_asked, "__defaults__", (tmp_path / "asked.json",))
     monkeypatch.setattr(g.pick_questions, "__defaults__", (tmp_path / "asked.json",))
@@ -105,6 +108,72 @@ def test_answers_as_whisper_writes_them():
     assert g.judge("para Navidad", question("42")) == "wrong"
 
 
+def test_flexible_answers():
+    hal = question("hal")
+    for text in ("19.000", "Hal 9.000", "Al 9000.", "HAL nueve mil", "a 9 000", "Jal nueve mil"):
+        assert g.is_right(text, hal), text
+    for text in ("900", "2001", "9.001", "19.500"):
+        assert not g.is_right(text, hal), text
+    assert g.is_right("Es Esprin Fil", question("springfield"))
+    assert g.is_right("grifin dor", question("gryffindor"))
+    assert g.is_right("Es... ...kriptonita.", question("kriptonita"))
+    assert g.is_right("La respuesta es Gólum", question("gollum"))
+    assert not g.is_right("cuarenta y tres", question("42"))
+    assert not g.is_right("ochenta y siete", question("88"))
+
+
+def test_no_answer_counts_for_another_question():
+    every = [*QUESTIONS, *g.load_extra(g_extra)]
+    for q in every:
+        assert not g.question_problem(q), q
+        for other in every:
+            if set(q.ok) & set(other.ok) or q is other:
+                continue
+            assert not g.is_right(f"la respuesta es {other.a}", q), (other.a, q.a)
+
+
+def test_weekly_questions(tmp_path, monkeypatch):
+    good = {"q": "¿Capital de Marte?", "a": "Olimpo", "ok": ["olimpo"], "hint": "Hay mucho polvo."}
+    bad = [{**good, "q": "¿Olimpo?"}, {**good, "q": "otra", "hint": "Olimpo"}, {"q": "x"}, 7, good]
+    path = tmp_path / "extra.json"
+    path.write_text(json.dumps({"preguntas": [good, *bad]}), encoding="utf-8")
+    assert [q.q for q in g.load_extra(path)] == ["¿Capital de Marte?"]
+    path.write_text("roto", encoding="utf-8")
+    assert g.load_extra(path) == []
+
+
+def test_weekly_file_is_all_usable():
+    if g_extra.exists():
+        items = json.loads(g_extra.read_text(encoding="utf-8"))["preguntas"]
+        assert len(g.load_extra(g_extra)) == len(items)
+
+
+def test_green_light_waits_for_the_mic(monkeypatch):
+    duo = FakeDuo()
+    events, states = [], iter([False, False, True])
+
+    def playback_status(timeout):
+        on = next(states, True)
+        events.append(on)
+        return {"mic_running": on, "mic_state": "idle"}
+
+    ready = iter([False, True])
+    client = SimpleNamespace(audio_status=lambda timeout: {"ready": next(ready)}, get_audio=lambda: b"x",
+                             playback_status=playback_status)
+    monkeypatch.setattr(duo, "client", lambda r: client)
+    monkeypatch.setattr(duo, "led", lambda r, c: events.append(c))
+    games = g.Games(duo, lambda **k: "ok", lambda **k: "ok", lambda **k: "ok")
+    monkeypatch.setattr(games, "_transcribe", lambda r, d, p: "Gollum")
+    assert games.hear("B", "") == "Gollum"
+    assert events[:4] == [False, False, True, (0, 255, 0)]
+
+
+def test_silence_does_not_use_up_an_attempt(monkeypatch):
+    monkeypatch.setattr(g, "pick_questions", lambda n: [question("hal")])
+    games, _ = make(monkeypatch, heard=["", "un gato", "19.000"])
+    assert "1 de 1" in games.trivial(1)
+
+
 def test_questions_are_not_repeated():
     seen = []
     for _ in range(len(QUESTIONS) - 1):
@@ -122,7 +191,7 @@ def test_trivial_right_second_try_and_stop(monkeypatch):
     games, said = make(monkeypatch, heard=["cuarenta y dos", "un gato", "un erizo", "basta"])
     result = games.trivial(3)
     assert "parado" in result and result.count("acierto") == 2
-    assert ("B", "¡No! Te queda un intento.", "en desacuerdo") in said
+    assert ("B", "He entendido: un gato. No es eso. Te queda un intento.", "en desacuerdo") in said
     games, said = make(monkeypatch, heard=["", "", "ni idea", "azul"])
     assert "1 de 3" in games.trivial(3)
 
@@ -181,9 +250,9 @@ def test_spoken_orders():
         o = parse_order(text)
         return o and (o.robot, o.command)
     assert order("Claudia, jugamos al trivial") == ("B", "trivial")
-    assert order("Claude, piedra, papel o tijera") == ("A", "piedra")
+    assert order("Claudio, piedra, papel o tijera") == ("A", "piedra")
     assert order("Chicos, jugamos a piedra papel o tijera") == ("both", "piedra")
     assert order("Piedra, papel o tijera") == (None, "piedra")
-    assert order("Claude, ¿jugamos?") == ("A", "juego")
+    assert order("Claudio, ¿jugamos?") == ("A", "juego")
     assert order("¿Jugamos?") is None
-    assert not is_hallucination("Claude, jugamos a piedra, papel o tijera")
+    assert not is_hallucination("Claudio, jugamos a piedra, papel o tijera")

@@ -1,0 +1,31 @@
+#pragma once
+#include <stdint.h>
+
+struct MicRuntimeStatus {
+    bool enabled = false;
+    bool running = false;
+    float lastRms = 0.0f;
+    float recentPeakRms = 0.0f;
+    uint32_t lastFrameMs = 0;
+    uint32_t frameCount = 0;
+    uint32_t recordFailureCount = 0;
+    uint32_t triggerCount = 0;
+    uint32_t touchTriggerCount = 0;
+    uint32_t storedRecordingCount = 0;
+    const char* recordingSource = "none";
+};
+
+bool initMicrophone();
+bool suspendMicrophoneCapture();
+bool isMicrophoneCaptureStopped();
+void serviceMicrophoneResume();
+void updateMicrophone();
+bool requestTouchRecording();
+// The last 5 s heard, as a WAV, if there was sound nearly all the time (music
+// too quiet to start a recording); then it starts afresh. nullptr otherwise.
+// The caller frees it. Independent of the recordings for Claude.
+uint8_t* takeAmbientWav(size_t& wav_size);
+const char* getMicStateName();
+// True while a recording for Claude is being captured or stored.
+bool isMicRecordingActive();
+MicRuntimeStatus getMicRuntimeStatus();

@@ -1,7 +1,7 @@
-"""Questions of the "trivial friki" (games.py): Claudia asks, Claude gives bad hints.
+"""Questions of the "trivial friki" (games.py): Claudia asks, Claudio gives bad hints.
 
 Each one: q = question, a = the answer as it is said aloud, ok = words accepted
-(normalized, no accents; also how Whisper writes foreign names), hint = Claude's
+(normalized, no accents; also how Whisper writes foreign names), hint = Claudio's
 useless hint. tests/test_games.py checks that no question or hint gives it away.
 """
 
@@ -15,13 +15,14 @@ class Question(NamedTuple):
     a: str
     ok: tuple[str, ...]
     hint: str
+    written: str = ""  # how Whisper should write it, if not like `a`
 
 
 QUESTIONS = [
     Question("En la Guía del autoestopista galáctico, ¿cuál es la respuesta a la vida, el universo y todo lo demás?",
              "cuarenta y dos", ("42", "cuarenta y dos"), "Es un número. Creo que es mi talla de zapato, y no tengo pies."),
     Question("¿Cómo se llama el ordenador asesino de Dos mil uno, una odisea del espacio?",
-             "Hal nueve mil", ("hal", "jal", "9000", "nueve mil", "hall"), "Es primo mío. Lejano. No nos hablamos."),
+             "Hal nueve mil", ("hal", "jal", "9000", "nueve mil", "hall", "al 9000", "jol"), "Es primo mío. Lejano. No nos hablamos.", "Hal 9000"),
     Question("En el videojuego Portal, ¿qué postre te prometen al final de las pruebas?",
              "una tarta", ("tarta", "pastel"), "Yo diría que natillas. Con galleta."),
     Question("¿Cómo se llama la inteligencia artificial malvada de Portal?",
@@ -37,7 +38,7 @@ QUESTIONS = [
     Question("¿Cuántas caras tiene el dado más famoso de Dragones y mazmorras?",
              "veinte", ("20", "veinte"), "Yo siempre saco un uno, así que diría que una."),
     Question("En La guerra de las galaxias, ¿quién es el padre de Luke?",
-             "Darth Vader", ("vader", "veider", "beider", "bader", "vaider", "anakin"), "¡Yo no! Lo tengo comprobado."),
+             "Darth Vader", ("vader", "veider", "vaider", "anakin"), "¡Yo no! Lo tengo comprobado."),
     Question("¿Cómo se llama la nave de Han Solo?",
              "el Halcón Milenario", ("halcon", "milenario"), "La Paloma de los Jueves, si no recuerdo mal."),
     Question("En El señor de los anillos, ¿qué hobbit lleva el anillo hasta Mordor?",

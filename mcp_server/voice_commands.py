@@ -574,6 +574,8 @@ class VoiceListener:
         if order is None:
             return None
         self.followup[heard.robot] = 0.0
-        if order.robot is None:
+        # The robot whose head was touched answers, whatever name was understood:
+        # Whisper wrote "Claudio" for "Claudia" twice (25-dic). "Chicos" is still both.
+        if order.robot is None or (heard.source == "touch" and order.robot != "both"):
             order.robot = heard.robot
         return order

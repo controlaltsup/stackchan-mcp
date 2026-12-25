@@ -51,7 +51,7 @@ import requests
 from . import audio_processing
 from .absurd_dialogues import ABSURD_DIALOGUES
 from .activity import (autopilot_context, is_autopilot_thread, note_activity, person_busy,
-                       seconds_idle, tool_in_use)
+                       pid_alive as _pid_alive, seconds_idle, tool_in_use)
 from .air_watch import AirWatch
 from .audio_server import AUDIO_DIR, audio_url, start_audio_server
 from .birthday import Birthday
@@ -2712,34 +2712,6 @@ AUTOPILOT_RECENT_USE_S = 10.0  # skip a scene only if a tool ran in the last 10 
 AUTOPILOT_BEAT_S = 30.0    # the holder renews its lease at least this often while idle
 
 
-def _pid_alive(pid: int) -> bool:
-    """True if a process with this pid exists. Never signals or kills it."""
-    if pid <= 0:
-        return False
-    if sys.platform == "win32":
-        import ctypes
-        from ctypes import wintypes
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel32.OpenProcess.restype = wintypes.HANDLE
-        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-        kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
-        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
-        handle = kernel32.OpenProcess(0x00100000 | 0x1000, False, pid)  # SYNCHRONIZE | QUERY_LIMITED
-        if not handle:
-            return ctypes.get_last_error() == 5  # access denied: it exists
-        try:
-            return kernel32.WaitForSingleObject(handle, 0) == 0x102  # WAIT_TIMEOUT = still running
-        finally:
-            kernel32.CloseHandle(handle)
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
-
-
 class AutopilotLock:
     """Machine-wide lease so only one MCP server's autopilot plays scenes
     (Claude Desktop starts more than one Stack-chan server).
@@ -2918,6 +2890,7 @@ class Autopilot:
         self.auto_find = os.environ.get("STACKCHAN_DUO_AUTO_FIND", "0").strip().lower() in {"1", "true", "yes", "si", "sí"}
         self.told_titles: dict[str, set[str]] = {}  # date -> headlines already told that day
         # Spoken orders (person asked 13-dic): checked between scenes by this thread.
+        self.deaf_since, self.deaf_logged = 0.0, False  # not listening since (monotonic), for voz.log
         self.paused_until = 0.0  # "silencio": no scenes until then (monotonic)
         self.last_order = "ninguna todavía"
         self.voice: VoiceListener | None = None
@@ -3585,9 +3558,18 @@ class Autopilot:
             self.voice_announced = True
             voice_log(f"escucha de órdenes activa (servidor pid {os.getpid()})")
         night = self.navidad is not None and self.navidad.night_open()  # New Year's Eve
-        if (self.in_quiet_hours() and not night) or person_busy() or self.duo.lock.locked():
+        quiet = self.in_quiet_hours() and not night
+        if quiet or person_busy() or self.duo.lock.locked():
             voice.pause()  # quiet hours, or the person is using the robots
+            now = time.monotonic()
+            self.deaf_since = self.deaf_since or now
+            if not quiet and not self.deaf_logged and now - self.deaf_since > 20.0:
+                self.deaf_logged = True
+                voice_log("no escucho órdenes: hay una herramienta usando los robots")
             return False
+        if self.deaf_logged:
+            voice_log("vuelvo a escuchar órdenes")
+        self.deaf_since, self.deaf_logged = 0.0, False
         try:
             heard = voice.poll()
         except Exception as exc:

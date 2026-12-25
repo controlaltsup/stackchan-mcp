@@ -158,6 +158,14 @@ def test_levels_for_the_log():
     assert "voz 0.0000" in wav_levels(wav()) and wav_levels(b"nada") == ""
 
 
+def test_the_touched_robot_answers_whatever_name_was_heard():
+    vl, _ = listener({"A": FakeRobot(), "B": FakeRobot()})
+    asked = lambda source, text: vl.order_for(Heard(robot="B", source=source, text=text)).robot
+    assert asked("touch", "Claudio, qué hora es.") == "B"
+    assert asked("touch", "Chicos, bailad") == "both"
+    assert asked("voice", "Claudio, qué hora es.") == "A"  # no touch: the name decides
+
+
 def test_quiet_recordings_are_made_louder():
     def tone(level):
         buf = io.BytesIO()

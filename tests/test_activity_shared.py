@@ -14,10 +14,20 @@ def test_other_server_busy_counts(tmp_path, monkeypatch):
     _fresh(tmp_path, monkeypatch)
     assert activity.seconds_idle() > 900
     # another stackchan server has a dialogue running
+    monkeypatch.setattr(activity, "pid_alive", lambda pid: True)
     (tmp_path / "act.json").write_text(json.dumps(
         {"last": time.time() - 50, "busy": {"99999": time.time() + 100}}))
     assert activity.seconds_idle() == 0.0
     assert activity.person_busy()
+
+
+def test_a_closed_server_is_not_busy(tmp_path, monkeypatch):
+    """25-dic: after restarting Claude Desktop the robots did not listen."""
+    _fresh(tmp_path, monkeypatch)
+    monkeypatch.setattr(activity, "pid_alive", lambda pid: pid != 99999)
+    (tmp_path / "act.json").write_text(json.dumps(
+        {"last": time.time() - 50, "busy": {"99999": time.time() + 100}}))
+    assert not activity.person_busy()
 
 
 def test_other_server_recent_use_counts(tmp_path, monkeypatch):

@@ -13,6 +13,7 @@ stops at the next line when the person starts something.
 
 import json
 import os
+import sys
 import tempfile
 import threading
 import time
@@ -24,6 +25,43 @@ _last_activity = time.monotonic()
 _local = threading.local()
 _lock = threading.Lock()
 _running = 0  # tool calls of the person still running in this process
+
+
+def pid_alive(pid: int) -> bool:
+    """True if a process with this pid exists. Never signals or kills it."""
+    if pid <= 0:
+        return False
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        handle = kernel32.OpenProcess(0x00100000 | 0x1000, False, pid)  # SYNCHRONIZE | QUERY_LIMITED
+        if not handle:
+            return ctypes.get_last_error() == 5  # access denied: it exists
+        try:
+            return kernel32.WaitForSingleObject(handle, 0) == 0x102  # WAIT_TIMEOUT = still running
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _still_busy(busy: object, now: float) -> dict:
+    """Marks still valid. One left by a server that was closed with a tool running
+    does not count: after a restart the robots did not listen for minutes (25-dic)."""
+    if not isinstance(busy, dict):
+        return {}
+    return {k: v for k, v in busy.items()
+            if isinstance(v, (int, float)) and v > now and str(k).isdigit() and pid_alive(int(k))}
 
 
 def _read() -> dict:
@@ -41,8 +79,7 @@ def _write(busy_until: float | None) -> None:
         data = _read()
         now = time.time()
         data["last"] = now
-        busy = data.get("busy") if isinstance(data.get("busy"), dict) else {}
-        busy = {k: v for k, v in busy.items() if isinstance(v, (int, float)) and v > now}
+        busy = _still_busy(data.get("busy"), now)
         if busy_until is not None:
             if busy_until > now:
                 busy[str(os.getpid())] = busy_until
@@ -105,8 +142,7 @@ def seconds_idle() -> float:
         return 0.0
     data = _read()
     now = time.time()
-    busy = data.get("busy") if isinstance(data.get("busy"), dict) else {}
-    if any(isinstance(v, (int, float)) and v > now for v in busy.values()):
+    if _still_busy(data.get("busy"), now):
         return 0.0
     last = data.get("last")
     if isinstance(last, (int, float)):

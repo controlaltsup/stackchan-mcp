@@ -15,6 +15,8 @@
 #include "servo_service.h"
 #include "motion_service.h"
 #include "music_player.h"
+#include "audio_test.h"
+#include "camera_service.h"
 #if STACKCHAN_SR_ENABLED
 #include "sr_service.h"
 #endif
@@ -240,7 +242,7 @@ static void beginRecording(uint32_t now, RecordingSource source, bool includePre
 }
 
 bool requestTouchRecording() {
-    if (isBoothMode() || capture_stop_pending) return false;
+    if (isBoothMode() || capture_stop_pending || isAudioTestActive()) return false;
     if (!record_buffer || !M5.Mic.isEnabled() || !M5.Mic.isRunning() ||
         isPlaybackActive() || isPcmStreamActive() ||
         !canReplaceWithTouch(mic_state, recording_source)) {
@@ -262,7 +264,7 @@ bool requestTouchRecording() {
 }
 
 bool requestHostRecording() {
-    if (isBoothMode() || capture_stop_pending) return false;
+    if (isBoothMode() || capture_stop_pending || isAudioTestActive()) return false;
     // Someone is answering already: that recording is the one wanted.
     if (mic_state == MIC_RECORDING || mic_state == MIC_SENDING) return true;
     if (!record_buffer || !M5.Mic.isEnabled() || !M5.Mic.isRunning() ||
@@ -439,6 +441,17 @@ bool suspendMicrophoneCapture() {
     return stopped;
 }
 
+bool stopMicrophoneForTest() {
+    if (!audioGateEnter("mic-test", 200)) return false;
+    if (M5.Mic.isRunning()) {
+        M5.Mic.end();
+        noteMicStopped();
+    }
+    audioGateLeave("mic-test");
+    mic_state = MIC_IDLE;  // at most it was "triggering": no recording is lost
+    return true;
+}
+
 bool isMicrophoneCaptureStopped() {
     return !capture_stop_pending && !M5.Mic.isRunning();
 }
@@ -452,6 +465,8 @@ void serviceMicrophoneResume() {
     }
     if (capture_stop_pending && !suspendMicrophoneCapture()) return;
     if (isMusicPlaying()) return;  // the SD music player owns the I2S port
+    if (isAudioTestActive()) return;  // the test starts and stops it itself
+    if (isCameraSessionActive()) return;  // it owns the I2C bus of the mic codec
     if (!M5.Mic.isRunning()) requestMicResume();
     if (!shouldResumeMic()) return;
     if (M5.Mic.isRunning()) {
@@ -526,7 +541,7 @@ void updateMicrophone() {
             // message" voice command still start recordings for Claude.
             break;
 #endif
-            if (rms > MIC_TRIGGER_RMS && !selfNoiseLikely()) {
+            if (rms > MIC_TRIGGER_RMS && !selfNoiseLikely() && !isAudioTestActive()) {
                 trigger_count++;
                 trigger_start_ms = now;
                 mic_state = MIC_TRIGGERING;

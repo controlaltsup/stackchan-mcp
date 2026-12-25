@@ -328,12 +328,21 @@ struct AudioLogEntry {
     uint8_t startVolume;
     uint8_t startChannelVolume;
     uint8_t endVolume;
+    uint8_t test;       // number in the audio test (audio_test.h); 0: not a test
+    bool testAfterMic;  // its case: "mic" or "nomic"
     bool ended;
 };
 static AudioLogEntry s_audioLog[kAudioLogSize];
 static size_t s_audioLogNext = 0;
 static size_t s_audioLogCount = 0;
 static AudioLogEntry* s_audioLogOpen = nullptr;
+static uint8_t s_audioLogTest = 0;
+static bool s_audioLogTestAfterMic = false;
+
+void setAudioLogTest(uint8_t number, bool afterMic) {
+    s_audioLogTest = number;
+    s_audioLogTestAfterMic = afterMic;
+}
 
 static void audioLogReadRegs(const uint8_t* regs, uint16_t* values, size_t count) {
     const bool hasAmp = M5.Speaker.config().pin_bck == GPIO_NUM_34;  // as in the re-arm above
@@ -354,6 +363,8 @@ static void audioLogStart(const char* tag, uint16_t channels, uint16_t bits, boo
     e.bits = (uint8_t)bits;
     e.align = (uint8_t)((uintptr_t)(s_currentAudioData + s_playbackState.pcmOffset) & 3);
     e.speakerBegun = speakerBegun;
+    e.test = s_audioLogTest;
+    e.testAfterMic = s_audioLogTestAfterMic;
     e.micWasOn = s_micWasOn;
     e.msSinceMic = s_msSinceMic;
     e.msSinceSpeakerEnd = s_msSinceSpeakerEnd;
@@ -378,7 +389,7 @@ static void audioLogEnd() {
 }
 
 bool writeAudioLogJson(String& out) {
-    static constexpr size_t kMaxEntryJson = 512;
+    static constexpr size_t kMaxEntryJson = 640;
     out = "";
     // One block (PSRAM once over 4 KB); the appends below never grow it.
     if (!out.reserve(64 + s_audioLogCount * kMaxEntryJson)) return false;
@@ -394,7 +405,7 @@ bool writeAudioLogJson(String& out) {
                  "%s{\"start_ms\":%lu,\"type\":\"%s\",\"bytes\":%lu,\"offset\":%lu,\"rate\":%lu,"
                  "\"channels\":%u,\"bits\":%u,\"align\":%u,\"begun\":%s,"
                  "\"mic_was_on\":%s,\"ms_since_mic\":%lu,\"ms_since_spk_end\":%lu,"
-                 "\"vol\":%u,\"ch_vol\":%u,"
+                 "\"test\":%u,\"test_case\":\"%s\",\"vol\":%u,\"ch_vol\":%u,"
                  "\"pre_sysst\":\"0x%04X\",\"pre_lvl\":\"0x%04X\","
                  "\"r01\":\"0x%04X\",\"r04\":\"0x%04X\",\"r05\":\"0x%04X\","
                  "\"r06\":\"0x%04X\",\"r0C\":\"0x%04X\",\"r61\":\"0x%04X\",\"end\":",
@@ -402,6 +413,7 @@ bool writeAudioLogJson(String& out) {
                  (unsigned long)e.offset, (unsigned long)e.sampleRate, e.channels, e.bits, e.align,
                  e.speakerBegun ? "true" : "false", e.micWasOn ? "true" : "false",
                  (unsigned long)e.msSinceMic, (unsigned long)e.msSinceSpeakerEnd,
+                 e.test, e.test == 0 ? "" : e.testAfterMic ? "mic" : "nomic",
                  e.startVolume, e.startChannelVolume,
                  e.preSysst, e.preLevel,
                  r[0], r[1], r[2], r[3], r[4], r[5]);

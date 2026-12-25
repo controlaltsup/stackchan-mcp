@@ -26,6 +26,7 @@
 #include "idle_face.h"
 #include "unit_service.h"
 #include "sound_fx.h"
+#include "audio_test.h"
 #include "touch_service.h"
 #include "firmware_command.h"
 #include "booth_mode.h"
@@ -711,6 +712,35 @@ static void handleAudioLog() {
     server.send(200, "application/json", body);
 }
 
+// Speaker crackle experiment (audio_test.h). Local network only.
+// POST /audio/test?n=12 (1-20) → a series of boot chimes, one about every 4 s:
+//   odd ones right after the microphone, even ones without it. 409 if it
+//   cannot run now. GET /audio/test → {"active","step","n","case","phase","result"}
+static bool radioIsOn();  // defined below, with /radio/state
+
+static void handleAudioTest() {
+    String body;
+    writeAudioTestJson(body);
+    server.send(200, "application/json", body);
+}
+
+static void handleAudioTestStart() {
+    long count = AUDIO_TEST_DEFAULT_COUNT;
+    if (server.hasArg("n")) {
+        count = server.arg("n").toInt();
+        if (count < 1 || count > AUDIO_TEST_MAX_COUNT) {
+            server.send(400, "application/json", "{\"success\":false,\"error\":\"n: 1-20\"}");
+            return;
+        }
+    }
+    const char* error = radioIsOn() ? "radio playing" : startAudioTest((int)count);
+    if (error) {
+        server.send(409, "application/json", String("{\"success\":false,\"error\":\"") + error + "\"}");
+        return;
+    }
+    handleAudioTest();
+}
+
 static bool validateAudioSessionBody() {
     if (!server.hasArg("plain") || server.arg("plain").length() == 0) {
         return true;
@@ -1056,6 +1086,12 @@ static void handleRadioCmd() {
     server.send(200, "application/json", body);
 }
 
+static uint32_t s_radioOnMs = 0;  // last time the PC said the radio is on; 0: off
+
+static bool radioIsOn() {  // the PC repeats its state every ~4 s
+    return s_radioOnMs != 0 && millis() - s_radioOnMs <= 15000;
+}
+
 static void handleRadioState() {
     JsonDocument doc;
     if (!server.hasArg("plain") || server.arg("plain").length() > 2000 ||
@@ -1066,6 +1102,7 @@ static void handleRadioState() {
     String compact;
     serializeJson(doc, compact);
     setRadioState(compact.c_str());
+    s_radioOnMs = (doc["on"] | false) ? (millis() | 1) : 0;
     server.send(200, "application/json", "{\"success\":true}");
 }
 
@@ -1136,7 +1173,7 @@ static void handleLed() {
         const int og = constrain((int)(o["g"] | 0), 0, 255);
         const int ob = constrain((int)(o["b"] | 0), 0, 255);
         setLedOwnColour((uint8_t)orr, (uint8_t)og, (uint8_t)ob);
-        if (o["name"].is<const char*>()) setRobotName(o["name"].as<const char*>());  // Claudio / Claudia
+        if (o["name"].is<const char*>()) setRobotName(o["name"].as<const char*>());  // David / Leti
         char hex[8];
         snprintf(hex, sizeof(hex), "#%02x%02x%02x", orr, og, ob);
         server.send(200, "application/json", String("{\"success\":true,\"own\":\"") + hex + "\"}");
@@ -2045,6 +2082,8 @@ void initHttpServer() {
     httpServer.on("/touch/status", HTTP_GET,  handleTouchStatus);
     httpServer.on("/playback/status", HTTP_GET, handlePlaybackStatus);
     httpServer.on("/audio/log",    HTTP_GET,  handleAudioLog);
+    httpServer.on("/audio/test",   HTTP_GET,  handleAudioTest);
+    httpServer.on("/audio/test",   HTTP_POST, handleAudioTestStart);
     httpServer.on("/snapshot",     HTTP_GET,  handleSnapshot);
     httpServer.on("/camera/session", HTTP_POST, handleCameraSessionStart);
     httpServer.on("/camera/session", HTTP_DELETE, handleCameraSessionStop);

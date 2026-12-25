@@ -37,6 +37,7 @@
 #include "brightness_service.h"
 #include "time_service.h"
 #include "sound_fx.h"
+#include "audio_test.h"
 #include "reminder_service.h"
 #include "ota_service.h"
 
@@ -84,9 +85,10 @@ void setup() {
     initAudioVolume();
     M5.Speaker.setVolume(getAudioVolume());
 
-    if (!isBoothMode() && !initMicrophone()) {
-        Serial.println("[ERROR] Microphone initialization failed!");
-    }
+    // The microphone is not started here (25-dic): it shares I2S1 with the
+    // speaker, and a boot chime right after stopping it crackled. The chime at
+    // the end of setup() is the first use of the port; then loop() starts the
+    // microphone (serviceMicrophoneResume) once the speaker has ended.
 
     if (!initServo()) {
         Serial.println("[WARN] Servo init failed - head movement disabled");
@@ -199,6 +201,7 @@ void loop() {
     updatePlayback();
     updateMicrophone();
 
+    updateAudioTest();     // speaker crackle experiment (audio_test), before the line below
     serviceMicrophoneResume();
 #if STACKCHAN_SR_ENABLED
     updateSrService();

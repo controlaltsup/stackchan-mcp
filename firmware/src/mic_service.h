@@ -17,6 +17,9 @@ struct MicRuntimeStatus {
 
 bool initMicrophone();
 bool suspendMicrophoneCapture();
+// Audio test only (audio_test.h): stops the microphone and keeps the last
+// recording. False: the audio gate is busy.
+bool stopMicrophoneForTest();
 bool isMicrophoneCaptureStopped();
 // Audio diary only. Call right after every M5.Mic.end(); any task.
 void noteMicStopped();

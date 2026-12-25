@@ -51,3 +51,6 @@ void noteSpeakerEnded();
 // Main-loop only. Last 40 plays (newest last) with volumes and amp registers, as JSON.
 // Returns false if there is no memory for the text.
 bool writeAudioLogJson(String& out);
+// Audio test only (audio_test.h): marks the plays that start from now on with
+// this test number and case; 0 = not a test.
+void setAudioLogTest(uint8_t number, bool afterMic);

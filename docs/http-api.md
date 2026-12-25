@@ -56,6 +56,15 @@ This is the shared contract between the CoreS3 firmware and the MCP server.
     touch strip. The host bridge uses this marker to bypass wake-word matching
     and forwards the transcript with the `（触摸）` prefix.
 
+- `POST /audio/test?n=12` (1-20, local network only)
+  - Speaker crackle experiment: plays the boot chime `n` times, about every 4 s.
+    Odd ones right after stopping the microphone, even ones with it off for 3 s.
+    `409` while something plays or records, during an update, in booth mode or in
+    quiet hours. Any other sound ends it. `GET /audio/log` marks these plays with
+    `test` (number, 0 = not a test) and `test_case` (`mic` / `nomic`).
+- `GET /audio/test`
+  - Returns `active`, `step`, `n`, `case`, `phase` and `result`.
+
 - `GET /audio`
   - Returns the latest WAV recording.
   - This is a consuming read: after a successful response, the recording is no

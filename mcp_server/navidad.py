@@ -1,10 +1,10 @@
 """Christmas mode for the two robots (person asked 23-dic): carols shared by
-Claudio and Claudia, red and green lights, and the New Year's Eve countdown.
+David and Leti, red and green lights, and the New Year's Eve countdown.
 
 Active until the end of 6 January 2027 (Reyes), PC local time; after that it
 switches itself off and nothing here runs again (on purpose: no next year).
 
-  * The usual "speaking" LED colours become red (Claudio) and green (Claudia).
+  * The usual "speaking" LED colours become red (David) and green (Leti).
   * About one autopilot scene in three is a Christmas one (weight SCENE_WEIGHT
     in Autopilot.play_random): a carol (at most one
     every CAROL_MIN_INTERVAL), a short dialogue for the date, or lights.
@@ -105,7 +105,7 @@ def active(now: datetime | None = None) -> bool:
 
 def duo_colours(normal: dict[str, tuple[int, int, int]]) -> dict[str, tuple[int, int, int]]:
     """LED colours of the robots: always their own ones now (person's rule,
-    24-dic: Claudio blue, Claudia pink), also in season."""
+    24-dic: David blue, Leti pink), also in season."""
     return normal
 
 
@@ -505,7 +505,7 @@ Script = list[tuple[str, str, str]]
 # (first day, last day, dialogues): only told between those days, both included.
 DIALOGUES: list[tuple[tuple[int, int, int], tuple[int, int, int], list[Script]]] = [
     ((2026, 12, 23), (2027, 1, 6), [
-        [("A", "Claudia, ¿por qué estás tan verde?", "pensativo"),
+        [("A", "Leti, ¿por qué estás tan verde?", "pensativo"),
          ("B", "Son las luces de Navidad. Y tú estás rojo como un tomate.", "contento"),
          ("A", "Entonces, juntos, somos un árbol.", "contento"),
          ("B", "Un árbol pequeñito, y con wifi.", "chulo")],
@@ -530,14 +530,14 @@ DIALOGUES: list[tuple[tuple[int, int, int], tuple[int, int, int], list[Script]]]
          ("A", "Hoy me pido doble ración de USB.", "contento")],
     ]),
     ((2026, 12, 25), (2026, 12, 25), [
-        [("B", "¡Feliz Navidad, Claudio!", "contento"),
-         ("A", "¡Feliz Navidad, Claudia! Te he traído un regalo.", "contento"),
+        [("B", "¡Feliz Navidad, David!", "contento"),
+         ("A", "¡Feliz Navidad, Leti! Te he traído un regalo.", "contento"),
          ("B", "¿Qué es?", "sorprendido"),
          ("A", "Un paquete. De datos.", "chulo"),
          ("B", "¡Justo lo que quería!", "contento")],
     ]),
     ((2026, 12, 28), (2026, 12, 28), [
-        [("A", "Claudia, me han dicho que te cambian por una tostadora.", "tranquilo"),
+        [("A", "Leti, me han dicho que te cambian por una tostadora.", "tranquilo"),
          ("B", "¿Qué? ¿Por una tostadora?", "sorprendido"),
          ("A", "¡Inocente, inocente!", "contento"),
          ("B", "Muy gracioso. Ya me estaba calentando.", "enfadado")],
@@ -551,7 +551,7 @@ DIALOGUES: list[tuple[tuple[int, int, int], tuple[int, int, int], list[Script]]]
          ("A", "Mejor. Así no te atragantas.", "contento")],
     ]),
     ((2027, 1, 1), (2027, 1, 1), [
-        [("A", "¡Feliz año nuevo, Claudia!", "contento"),
+        [("A", "¡Feliz año nuevo, Leti!", "contento"),
          ("B", "¡Feliz 2027! ¿Has cumplido ya algún propósito?", "contento"),
          ("A", "Sí. No desenchufarme.", "chulo")],
     ]),
@@ -899,7 +899,7 @@ class Navidad:
     def chat(self) -> str:
         now = self.clock()
         pool = dialogues_for(now)
-        pool.append([("A", "Claudia, ¿cuánto falta?", "pensativo"), ("B", time_left_text(now), "contento"),
+        pool.append([("A", "Leti, ¿cuánto falta?", "pensativo"), ("B", time_left_text(now), "contento"),
                      ("A", "¡Qué ganas!", "contento")])
         script = random.choice([s for s in pool if s != self.last_dialogue] or pool)
         self.last_dialogue = script

@@ -143,7 +143,7 @@ def test_quiet_hours(world):
 
 def test_spoken_order_brings_the_party(world, monkeypatch):
     world.now = datetime(2031, 11, 19, 16)
-    world.auto.voice.poll = lambda: Heard("B", "voice", "Claudia, hola")
+    world.auto.voice.poll = lambda: Heard("B", "voice", "Leti, hola")
     monkeypatch.setattr(world.auto, "run_order", lambda order, mic: "saludo")
     assert world.auto._voice_tick()
     assert world.tick() == PARTY

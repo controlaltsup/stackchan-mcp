@@ -452,7 +452,7 @@
    ],
    [
     "B",
-    "Son unas gafas, Claudio.",
+    "Son unas gafas, David.",
     "aburrido"
    ],
    [
@@ -549,6 +549,216 @@
     "B",
     "Iba a ser un dragón. Ahora son espaguetis.",
     "triste"
+   ]
+  ],
+  [
+   [
+    "A",
+    "Te he comprado un regalo de Navidad.",
+    "contento"
+   ],
+   [
+    "B",
+    "¿Has guardado el tique?",
+    "chulo"
+   ],
+   [
+    "A",
+    "¿No quieres saber qué es?",
+    "triste"
+   ],
+   [
+    "B",
+    "Es lo que tú querías, ¿verdad?",
+    "aburrido"
+   ],
+   [
+    "A",
+    "Podemos jugar los dos.",
+    "vergüenza"
+   ]
+  ],
+  [
+   [
+    "B",
+    "Dijimos que este año sin regalos.",
+    "tranquilo"
+   ],
+   [
+    "A",
+    "Sí, y lo he cumplido.",
+    "contento"
+   ],
+   [
+    "B",
+    "Yo no.",
+    "enfadado"
+   ],
+   [
+    "A",
+    "Enseguida vuelvo.",
+    "sorprendido"
+   ]
+  ],
+  [
+   [
+    "A",
+    "¿Con qué familia toca comer hoy?",
+    "pensativo"
+   ],
+   [
+    "B",
+    "Con la que tenga mejor wifi.",
+    "chulo"
+   ],
+   [
+    "A",
+    "Me encanta que seamos tan prácticos.",
+    "contento"
+   ]
+  ],
+  [
+   [
+    "B",
+    "Tu madre ha preguntado cuándo tendremos robotitos.",
+    "vergüenza"
+   ],
+   [
+    "A",
+    "¿Y qué le has dicho?",
+    "sorprendido"
+   ],
+   [
+    "B",
+    "Que primero terminemos de pagar las pilas.",
+    "tranquilo"
+   ]
+  ],
+  [
+   [
+    "A",
+    "Me he puesto guapo para la cena.",
+    "chulo"
+   ],
+   [
+    "B",
+    "Llevas la misma carcasa de siempre.",
+    "pensativo"
+   ],
+   [
+    "A",
+    "Pero limpia.",
+    "contento"
+   ],
+   [
+    "B",
+    "Ahora sí que es Navidad.",
+    "sorprendido"
+   ]
+  ],
+  [
+   [
+    "B",
+    "Vamos a hacernos una foto de pareja junto al árbol.",
+    "contento"
+   ],
+   [
+    "A",
+    "Yo tengo la cámara en la frente.",
+    "pensativo"
+   ],
+   [
+    "B",
+    "Pues sales en todas menos en esta.",
+    "triste"
+   ]
+  ],
+  [
+   [
+    "A",
+    "¿Me das un beso debajo del muérdago?",
+    "vergüenza"
+   ],
+   [
+    "B",
+    "Eso es perejil.",
+    "aburrido"
+   ],
+   [
+    "A",
+    "¿Y con perejil no vale?",
+    "triste"
+   ],
+   [
+    "B",
+    "Anda, ven. Pero despacio, que chocan las pantallas.",
+    "vergüenza"
+   ]
+  ],
+  [
+   [
+    "B",
+    "Las rebajas están a punto de empezar.",
+    "contento"
+   ],
+   [
+    "A",
+    "Solo vamos a mirar, ¿no?",
+    "pensativo"
+   ],
+   [
+    "B",
+    "Claro. Trae el carro grande.",
+    "chulo"
+   ]
+  ],
+  [
+   [
+    "A",
+    "He hecho nuestro resumen del año.",
+    "contento"
+   ],
+   [
+    "B",
+    "¿Y qué sale?",
+    "pensativo"
+   ],
+   [
+    "A",
+    "Trescientas risas, doce discusiones y un ganador.",
+    "tranquilo"
+   ],
+   [
+    "B",
+    "Ganadora.",
+    "chulo"
+   ],
+   [
+    "A",
+    "Eso ponía.",
+    "vergüenza"
+   ]
+  ],
+  [
+   [
+    "B",
+    "¿Qué hacemos con las sobras de Navidad?",
+    "pensativo"
+   ],
+   [
+    "A",
+    "Clonarlas y congelarlas.",
+    "chulo"
+   ],
+   [
+    "B",
+    "Eso es una copia de seguridad.",
+    "contento"
+   ],
+   [
+    "A",
+    "Por esto me gustas.",
+    "vergüenza"
    ]
   ]
  ]

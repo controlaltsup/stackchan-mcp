@@ -1,11 +1,11 @@
 # ruff: noqa: S311
 """Games of the two robots with the person (asked 23-dic).
 
-  * trivial: Claudia (B) asks, Claudio (A) gives useless hints, the person answers aloud.
+  * trivial: Leti (B) asks, David (A) gives useless hints, the person answers aloud.
   * piedra, papel o tijera: the person shows a hand to the camera; the robot
     picks its shape BEFORE looking, and both celebrate or get angry.
 
-Started by voice ("Claudia, jugamos al trivial", "Claudio, piedra papel o
+Started by voice ("Leti, jugamos al trivial", "David, piedra papel o
 tijera") or with the tool stackchan_duo_play. Everything happens on the PC and
 the normal firmware; photos and recordings are not kept.
 """
@@ -374,7 +374,7 @@ class Games:
     def _ready_for_camera(self, robot: str) -> None:
         """Wait until the robot closed its speaker and its mic is back.
 
-        23-dic: Claudia restarted right after "¡ya!". With the mic switched off
+        23-dic: Leti restarted right after "¡ya!". With the mic switched off
         the firmware never closes the speaker after talking, so the camera
         started with it still open; every camera use that had worked before
         came after the mic was back, which closes the speaker first."""
@@ -421,7 +421,7 @@ class Games:
             self.say("B", f"Has sacado {points} de {asked}. ¡Nada mal!", "contento")
             self.say("A", "Sin mis pistas habría sido peor. Creo.", "pensativo")
         else:
-            self.say("B", f"Cero de {asked}. La culpa es de Claudio.", "chulo")
+            self.say("B", f"Cero de {asked}. La culpa es de David.", "chulo")
             self.say("A", "¡Oye! Mis pistas eran arte.", "enfadado")
         return f"🎲 Trivial: {right} de {asked}\n" + "\n".join(log)
 
@@ -556,11 +556,11 @@ def register_games(mcp: Any, games: Games, safe: Callable[[Callable[[], str]], s
     @mcp.tool()
     def stackchan_duo_play(game: str = "trivial", robot: str = "A", rounds: int = 3) -> str:
         """Juega con la persona, que está delante de los robots.
-        game: "trivial" (Claudia hace preguntas frikis, Claudio da pistas malas y la persona
-        contesta de viva voz a Claudia) o "piedra" (piedra, papel o tijera: la persona enseña
-        la mano a la cámara de robot, A = Claudio o B = Claudia, y los dos reaccionan).
+        game: "trivial" (Leti hace preguntas frikis, David da pistas malas y la persona
+        contesta de viva voz a Leti) o "piedra" (piedra, papel o tijera: la persona enseña
+        la mano a la cámara de robot, A = David o B = Leti, y los dos reaccionan).
         rounds: preguntas o rondas, 1-5. Tarda de uno a tres minutos y devuelve el resultado.
-        Por voz: «Claudia, jugamos al trivial» / «Claudio, piedra, papel o tijera»."""
+        Por voz: «Leti, jugamos al trivial» / «David, piedra, papel o tijera»."""
         key = normalize(game)
         if key.startswith("trivia"):
             return safe(lambda: games.trivial(rounds))

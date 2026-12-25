@@ -1,7 +1,7 @@
-"""Questions of the "trivial friki" (games.py): Claudia asks, Claudio gives bad hints.
+"""Questions of the "trivial friki" (games.py): Leti asks, David gives bad hints.
 
 Each one: q = question, a = the answer as it is said aloud, ok = words accepted
-(normalized, no accents; also how Whisper writes foreign names), hint = Claudio's
+(normalized, no accents; also how Whisper writes foreign names), hint = David's
 useless hint. tests/test_games.py checks that no question or hint gives it away.
 """
 

@@ -66,12 +66,12 @@ def test_pid_alive_for_this_process():
 
 
 def test_robot_names_are_accepted_and_shown():
-    assert duo.Duo.name("Claudio") == "A"
-    assert duo.Duo.name("Claude") == "A"  # its name until 24-dic
+    assert duo.Duo.name("David") == "A"
+    assert duo.Duo.name("Claude") == duo.Duo.name("Claudio") == "A"  # its names until 25-dic
     assert duo.Duo.name(" claudia ") == "B"
     assert duo.Duo.name("a") == "A"
-    assert duo.robot_label("A") == "Claudio (A)"
-    assert duo.robot_label("B") == "Claudia (B)"
+    assert duo.robot_label("A") == "David (A)"
+    assert duo.robot_label("B") == "Leti (B)"
 
 
 def test_frozen_holder_without_heartbeat_is_replaced(tmp_path):
@@ -117,7 +117,7 @@ def test_long_scene_with_heartbeat_keeps_turn_until_lease(tmp_path):
 
 
 def test_a_robot_gets_its_name_as_soon_as_it_answers(monkeypatch):
-    # 25-dic: Claudio said "Hola, soy Stack-chan" at start: the PC had not sent the name again.
+    # 25-dic: David said "Hola, soy Stack-chan" at start: the PC had not sent the name again.
     monkeypatch.setenv("STACKCHAN_VOICE_COMMANDS", "1")
     sent = []
 
@@ -140,8 +140,8 @@ def test_a_robot_gets_its_name_as_soon_as_it_answers(monkeypatch):
     for _ in range(3):  # asked every second, sent once
         auto._robot_seen("A", {})
         auto._robot_seen("B", {})
-    assert sent == [("A", "Claudio"), ("B", "Claudia")]
+    assert sent == [("A", "David"), ("B", "Leti")]
     auto.voice.offline_until["A"] = 123.0  # it was switched off and is back
     auto._robot_seen("A", {})
     auto._robot_seen("A", {})
-    assert sent[2:] == [("A", "Claudio")]
+    assert sent[2:] == [("A", "David")]

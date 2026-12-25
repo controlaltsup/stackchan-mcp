@@ -812,14 +812,14 @@ class Radio:
 
     def robots(self, robot: str) -> list[str]:
         r = (robot or "A").strip().lower()
-        if r in {"a", "claudio", "claude"}:
+        if r in {"a", "david", "claudio", "claude"}:
             wanted = ["A"]
-        elif r in {"b", "claudia"}:
+        elif r in {"b", "leti", "claudia"}:
             wanted = ["B"]
         elif r in {"ambos", "los dos", "both", "ab", "todos"}:
             wanted = ["A", "B"]
         else:
-            raise ValueError("robot debe ser A (Claudio), B (Claudia) o ambos")
+            raise ValueError("robot debe ser A (David), B (Leti) o ambos")
         if any(self.clients[x] is None for x in wanted):
             raise ValueError("no hay robot B configurado (STACKCHAN_IP_B)")
         return wanted
@@ -1135,7 +1135,7 @@ def register_radio_tools(mcp, client: StackchanClient, config: StackchanConfig) 
         station: kiss, rockfm, zeno, los40, los40classic, radio3, a station
             added by hand (key u1..u8 or its name), or any http(s) stream URL
             (MP3, AAC or HLS .m3u8).
-        robot: "A" (Claudio), "B" (Claudia) or "ambos". "stop" with robot="ambos"
+        robot: "A" (David), "B" (Leti) or "ambos". "stop" with robot="ambos"
             stops both.
         volume: 5-100 (radio only; speech keeps its own level). Default 60.
 

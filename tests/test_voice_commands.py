@@ -12,30 +12,30 @@ def order(text, need_name=True):
 
 
 def test_names_and_commands():
-    assert order("Claudio, baila") == ("A", "baila", "")
-    assert order("Oye Claudia, cuéntame un chiste.") == ("B", "chiste", "")
+    assert order("David, baila") == ("A", "baila", "")
+    assert order("Oye Leti, cuéntame un chiste.") == ("B", "chiste", "")
     assert order("Chicos, haced una foto") == ("both", "foto", "")
     assert order("Clod, ¿qué hora es?") == ("A", "hora", "")
-    assert order("Claudia, pon la luz roja") == ("B", "luz", "red")
-    assert order("Claudio, apaga las luces") == ("A", "luz", "off")
-    assert order("Claudia, azul") == ("B", "luz", "blue")
-    assert order("Claudio, ¿qué temperatura hace?") == ("A", "temperatura", "")
+    assert order("Leti, pon la luz roja") == ("B", "luz", "red")
+    assert order("David, apaga las luces") == ("A", "luz", "off")
+    assert order("Leti, azul") == ("B", "luz", "blue")
+    assert order("David, ¿qué temperatura hace?") == ("A", "temperatura", "")
     assert order("Chicos, silencio") == ("both", "silencio", "")
     assert order("Chicos, despertad") == ("both", "despertar", "")
-    assert order("Claudia, miraos") == ("B", "miraos", "")
-    assert order("Claudio, mírame") == ("A", "mirame", "")
-    assert order("Claudio, cuéntame una noticia") == ("A", "noticia", "")
+    assert order("Leti, miraos") == ("B", "miraos", "")
+    assert order("David, mírame") == ("A", "mirame", "")
+    assert order("David, cuéntame una noticia") == ("A", "noticia", "")
     assert order("Chicos, hablad entre vosotros") == ("both", "charla", "")
-    assert order("¡Claudia!") == ("B", None, "")
+    assert order("¡Leti!") == ("B", None, "")
     assert order("¡Ay! ¡Club! ¡Payla!") == ("A", "baila", "")
-    assert order("Claudia, vaila") == ("B", "baila", "")
+    assert order("Leti, vaila") == ("B", "baila", "")
     assert order("¡Bordes! ¡Close! ¡Baila!") == ("A", "baila", "")
-    assert order("Claudio, sube el volumen") == ("A", "volumen", "up")
-    assert order("Claudia, habla más bajo") == ("B", "volumen", "down")
+    assert order("David, sube el volumen") == ("A", "volumen", "up")
+    assert order("Leti, habla más bajo") == ("B", "volumen", "down")
     assert order("Chicos, más alto") == ("both", "volumen", "up")
     assert order("baja el volumen") == (None, "volumen", "down")
     assert order("no se te oye") == (None, "volumen", "up")
-    assert order("Claudio, cuéntame un chiste") == ("A", "chiste", "")
+    assert order("David, cuéntame un chiste") == ("A", "chiste", "")
 
 
 def test_no_name_is_ignored_unless_touch():
@@ -43,7 +43,7 @@ def test_no_name_is_ignored_unless_touch():
     assert order("cuéntame un chiste") == (None, "chiste", "")
     assert order("hola") is None
     assert order("ayer en la tele bailaba muchísimo la gente") is None
-    assert order("ayer vi a Claudio en la tele y bailaba mucho") is None  # name too late
+    assert order("ayer vi a David en la tele y bailaba mucho") is None  # name too late
     assert order("baila", need_name=False) == (None, "baila", "")
     assert order("") is None
 
@@ -84,7 +84,7 @@ class FakeRobot:
         return wav()
 
 
-def listener(robots, text="Claudio, baila"):
+def listener(robots, text="David, baila"):
     heard = []
 
     def transcribe(path):
@@ -106,7 +106,7 @@ def test_fresh_recording_is_heard():
     assert poll_now(vl) is None  # first check: both empty
     a.ready = True
     got = poll_now(vl)
-    assert got is not None and got.robot == "A" and got.text == "Claudio, baila"
+    assert got is not None and got.robot == "A" and got.text == "David, baila"
     o = vl.order_for(got)
     assert (o.robot, o.command) == ("A", "baila")
 
@@ -161,9 +161,9 @@ def test_levels_for_the_log():
 def test_the_touched_robot_answers_whatever_name_was_heard():
     vl, _ = listener({"A": FakeRobot(), "B": FakeRobot()})
     asked = lambda source, text: vl.order_for(Heard(robot="B", source=source, text=text)).robot
-    assert asked("touch", "Claudio, qué hora es.") == "B"
+    assert asked("touch", "David, qué hora es.") == "B"
     assert asked("touch", "Chicos, bailad") == "both"
-    assert asked("voice", "Claudio, qué hora es.") == "A"  # no touch: the name decides
+    assert asked("voice", "David, qué hora es.") == "A"  # no touch: the name decides
 
 
 def test_the_robot_is_asked_to_record_a_short_answer(tmp_path, monkeypatch):
@@ -203,12 +203,12 @@ def test_a_late_yes_or_no_to_the_headlines(tmp_path, monkeypatch):
     monkeypatch.setattr(auto, "_speak", lambda robot, text, mood="": said.append(text))
     monkeypatch.setattr(auto, "tell_top_headlines", lambda speaker, more=False: f"más {speaker} {more}")
     late = lambda text: auto.run_order(parse_order(text), "A")
-    assert late("Claudio, no, no.") == "no entendida"  # nothing was asked
+    assert late("David, no, no.") == "no entendida"  # nothing was asked
     auto.headline_unanswered = time.monotonic()
-    assert late("Claudio, no, no.") == "titulares: no quiere más"
+    assert late("David, no, no.") == "titulares: no quiere más"
     auto.headline_unanswered = time.monotonic()
-    assert late("Claudio, sí, sí.") == "más A True"
-    assert late("Claudio, sí, sí.") == "no entendida"  # already answered
+    assert late("David, sí, sí.") == "más A True"
+    assert late("David, sí, sí.") == "no entendida"  # already answered
 
 
 def test_a_doubtful_no_is_asked_again(tmp_path, monkeypatch):
@@ -358,7 +358,7 @@ def test_orders_run_the_right_tools(tmp_path, monkeypatch):
 def test_voice_tick_runs_an_order_from_a_fresh_recording(tmp_path, monkeypatch):
     auto, calls = make_autopilot(tmp_path, monkeypatch)
     monkeypatch.setattr(duo_mod, "person_busy", lambda *a, **k: False)
-    auto.voice.transcribe = lambda path: "Claudia, baila"
+    auto.voice.transcribe = lambda path: "Leti, baila"
     auto.voice.audio_dir = tmp_path
     auto.voice.poll_s = 0.5
     assert auto._voice_tick() is False  # first check: nothing ready
@@ -405,9 +405,9 @@ def test_misheard_orders_19dic():
     assert order("¡Maila!") == (None, "baila", "")
     assert order("Hablas entre vosotros.") == (None, "charla", "")
     assert order("Chicos, habla centra vosotros.") == ("both", "charla", "")
-    assert order("Claudio, baila") == ("A", "baila", "")
-    assert order("Claudia, cuentame un chistes") == ("B", "chiste", "")
-    assert order("Claudio, mailad") == ("A", "baila", "")
+    assert order("David, baila") == ("A", "baila", "")
+    assert order("Leti, cuentame un chistes") == ("B", "chiste", "")
+    assert order("David, mailad") == ("A", "baila", "")
     # still not orders
     assert order("ayer en la tele bailaba muchísimo la gente") is None
     assert order("¡Maila!", need_name=False) == (None, "baila", "")
@@ -418,7 +418,7 @@ def test_whisper_made_up_phrases_are_ignored():
     assert order("Subtítulos realizados por la comunidad de Amara.org", need_name=False) is None
     assert order("¡Suscríbete!", need_name=False) is None
     assert order("www.mooji.org", need_name=False) is None
-    assert order("Claudio, Claudia, Claude, chicos: baila, bailad, hablad entre vosotros", need_name=False) is None
+    assert order("David, Leti, chicos: baila, bailad, hablad entre vosotros", need_name=False) is None
 
 
 def test_titular_answer_23dic():
@@ -447,7 +447,7 @@ def test_top_headlines_order_24dic(tmp_path, monkeypatch):
     monkeypatch.setattr(auto, "ask_quietly", lambda robot, text: asked.append(text))
     answers = ["Sí, sí.", "No, no."]
     monkeypatch.setattr(auto, "wait_answer", lambda robot: answers.pop(0))
-    o = parse_order("Claudio, cuéntame los titulares del día")
+    o = parse_order("David, cuéntame los titulares del día")
     assert o.command == "noticia"
     assert auto.run_order(o, "A") == "titulares del día (10)"
     texts = [t for _, t in said]
@@ -456,11 +456,11 @@ def test_top_headlines_order_24dic(tmp_path, monkeypatch):
     assert asked[0] == "¿Quieres cinco titulares más? Dime: sí, sí. O: no, no."
     assert texts[6] == "Ahí van cinco más." and texts[7] == "Uno: Noticia 6."
     assert asked[1] == "¿Quieres dos titulares más? Dime: sí, sí. O: no, no."
-    assert texts[-1] == "Vale. Si luego quieres más, dime: Claudio, dame cinco titulares más."
+    assert texts[-1] == "Vale. Si luego quieres más, dime: David, dame cinco titulares más."
     said.clear()
-    auto.run_order(parse_order("Claudio, dame un titular"), "A")
+    auto.run_order(parse_order("David, dame un titular"), "A")
     assert said == [("A", "Ahí va: Una sola.")]
-    assert parse_order("Claudio, los cinco principales").command == "noticia"
+    assert parse_order("David, los cinco principales").command == "noticia"
 
 
 def test_top_headlines_end_of_page(tmp_path, monkeypatch):
@@ -471,7 +471,7 @@ def test_top_headlines_end_of_page(tmp_path, monkeypatch):
     monkeypatch.setattr(duo_mod, "remember_told", lambda title: None)
     monkeypatch.setattr(auto, "ask_quietly", lambda robot, text: None)
     monkeypatch.setattr(auto, "wait_answer", lambda robot: "dame más titulares")
-    assert auto.run_order(parse_order("Claudio, las noticias de hoy"), "A") == "titulares del día (6)"
+    assert auto.run_order(parse_order("David, las noticias de hoy"), "A") == "titulares del día (6)"
     assert said[-3:] == ["Ahí va la última.", "Uno: N6.", "Y esos son todos los de la portada."]
 
 
@@ -484,19 +484,33 @@ def test_more_headlines_as_answer_and_as_order_24dic(tmp_path, monkeypatch):
     monkeypatch.setattr(auto, "ask_quietly", lambda robot, text: None)
     answers = ["Dame cinco titulares más.", ""]  # yes, then nothing heard
     monkeypatch.setattr(auto, "wait_answer", lambda robot: answers.pop(0))
-    assert auto.run_order(parse_order("Claudio, cuéntame los titulares del día"), "A") == "titulares del día (10)"
-    assert said[-1] == "No te he oído. Si quieres más, dime: Claudio, dame cinco titulares más."
+    assert auto.run_order(parse_order("David, cuéntame los titulares del día"), "A") == "titulares del día (10)"
+    assert said[-1] == "No te he oído. Si quieres más, dime: David, dame cinco titulares más."
     said.clear()
     answers[:] = ["no, no"]
-    o = parse_order("Claudio, dame cinco titulares más")
+    o = parse_order("David, dame cinco titulares más")
     assert o.command == "noticia"
     assert auto.run_order(o, "A") == "titulares del día (11-12)"
     assert said[:2] == ["Ahí van dos más.", "Uno: N11."]
     assert said[-1] == "Y esos son todos los de la portada."
 
 
-def test_claudio_claudia_and_the_old_name():
-    # 24-dic: robot A is called Claudio. The names differ in one vowel.
+def test_david_leti_and_what_whisper_makes_of_them():
+    for said in ("David", "Davit", "Dávid", "Davi", "Dabid", "Deivid", "Oye, David", "Da vid", "Avid"):
+        assert order(f"{said}, ¿qué hora es?") == ("A", "hora", ""), said
+        assert order(f"{said}, baila") == ("A", "baila", ""), said
+    for said in ("Leti", "Letti", "Lety", "Letty", "Leticia", "Yeti", "Beti", "Oye, Leti", "Le ti", "Eti"):
+        assert order(f"{said}, ¿qué hora es?") == ("B", "hora", ""), said
+        assert order(f"{said}, baila") == ("B", "baila", ""), said
+    assert order("¡David!") == ("A", None, "")
+    assert order("¡Leti!") == ("B", None, "")
+    # Ordinary words that look alike are not the name.
+    assert order("la libreta y la carta de ayer") is None
+    assert order("ayer hablé con Leti de lo que baila la gente") is None
+
+
+def test_the_old_names_still_work():
+    # Until 25-dic: Claudio and Claudia, which differ in one vowel.
     for said in ("Claudio, baila", "Oye Claudio, baila", "Claude, baila", "Oye, Claude, baila",
                  "Cláudio, baila", "Glaudio, baila", "Audio, baila"):
         assert order(said) == ("A", "baila", ""), said

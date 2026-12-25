@@ -1,7 +1,7 @@
 """Random dances for the two robots: figures picked at random, danced in time.
 
 Each dance is a list of figures (sway, circle, eight...). In every figure the
-two heads start and stop together, and Claudia either does exactly what Claudio
+two heads start and stop together, and Leti either does exactly what David
 does or the inverse movement:
 
   igual     both heads do the same

@@ -72,7 +72,7 @@ def test_season_ends_after_reyes():
 
 
 def test_colours_always_own_ones(monkeypatch):
-    # Person's rule (24-dic): Claudio blue and Claudia pink, also at Christmas.
+    # Person's rule (24-dic): David blue and Leti pink, also at Christmas.
     normal = {"A": (1, 2, 3), "B": (4, 5, 6)}
     monkeypatch.setattr(nav_mod, "in_season", lambda now=None: True)
     assert nav_mod.duo_colours(normal) == normal
@@ -225,16 +225,16 @@ def test_voice_orders():
     def order(text):
         o = parse_order(text)
         return None if o is None else (o.robot, o.command, o.arg)
-    assert order("Claudio, canta un villancico") == ("A", "navidad", "")
+    assert order("David, canta un villancico") == ("A", "navidad", "")
     assert order("Chicos, cantad un villancico") == ("both", "navidad", "")
-    assert order("Claudia, pon las luces de Navidad") == ("B", "navidad", "luces")
-    assert order("Claudio, ¿cuánto falta para Nochevieja?") == ("A", "navidad", "falta")
-    assert order("Claudia, feliz Navidad") == ("B", "navidad", "feliz")
-    assert order("Claudia, feliz año nuevo") == ("B", "navidad", "feliz")
+    assert order("Leti, pon las luces de Navidad") == ("B", "navidad", "luces")
+    assert order("David, ¿cuánto falta para Nochevieja?") == ("A", "navidad", "falta")
+    assert order("Leti, feliz Navidad") == ("B", "navidad", "feliz")
+    assert order("Leti, feliz año nuevo") == ("B", "navidad", "feliz")
     assert order("¿cuánto falta?") is None
     assert order("feliz navidad") is None
-    assert order("Claudio, baila") == ("A", "baila", "")
-    assert order("Claudio, pon la luz roja") == ("A", "luz", "red")
+    assert order("David, baila") == ("A", "baila", "")
+    assert order("David, pon la luz roja") == ("A", "luz", "red")
 
 
 def test_autopilot_hook_waits_for_free_robots_but_not_for_the_mics(monkeypatch):

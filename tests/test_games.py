@@ -72,7 +72,7 @@ def make(monkeypatch, heard=(), hands=(), mine="piedra"):
 
     def hear(robot, prompt):
         assert robot == "B"
-        assert not any("B" in m for m in duo.mics_off)  # Claudia must be listening
+        assert not any("B" in m for m in duo.mics_off)  # Leti must be listening
         return next(answers)
 
     monkeypatch.setattr(games, "hear", hear)
@@ -280,10 +280,10 @@ def test_spoken_orders():
     def order(text):
         o = parse_order(text)
         return o and (o.robot, o.command)
-    assert order("Claudia, jugamos al trivial") == ("B", "trivial")
-    assert order("Claudio, piedra, papel o tijera") == ("A", "piedra")
+    assert order("Leti, jugamos al trivial") == ("B", "trivial")
+    assert order("David, piedra, papel o tijera") == ("A", "piedra")
     assert order("Chicos, jugamos a piedra papel o tijera") == ("both", "piedra")
     assert order("Piedra, papel o tijera") == (None, "piedra")
-    assert order("Claudio, ¿jugamos?") == ("A", "juego")
+    assert order("David, ¿jugamos?") == ("A", "juego")
     assert order("¿Jugamos?") is None
-    assert not is_hallucination("Claudio, jugamos a piedra, papel o tijera")
+    assert not is_hallucination("David, jugamos a piedra, papel o tijera")

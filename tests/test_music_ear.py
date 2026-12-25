@@ -12,7 +12,7 @@ from mcp_server import duo as duo_mod
 from mcp_server import music_ear, voice_commands
 from mcp_server.music_ear import MusicDetector, MusicEar
 
-NAMES = {"A": "Claudio", "B": "Claudia"}
+NAMES = {"A": "David", "B": "Leti"}
 
 
 def wav(samples):
@@ -172,7 +172,7 @@ def test_a_dance_that_breaks_off_is_tried_again_soon(s):
 
 
 def test_an_order_wins_over_the_music(s, monkeypatch):
-    s.said, orders = "Claudio, silencio", []
+    s.said, orders = "David, silencio", []
     monkeypatch.setattr(s.auto, "run_order", lambda order, mic: orders.append(order.command) or "ok")
     assert s.hear() is True
     assert orders == ["silencio"] and s.dances == []

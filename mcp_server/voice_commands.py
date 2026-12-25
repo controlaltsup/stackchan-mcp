@@ -5,9 +5,9 @@ and keeps the last recording until someone reads GET /audio. The autopilot
 thread polls both robots while it waits between scenes; a fresh recording is
 downloaded, transcribed with the local Whisper and parsed here:
 
-  * "Claudio, baila" / "Claudia, cuéntame un chiste" / "chicos, ..."  (name)
+  * "David, baila" / "Leti, cuéntame un chiste" / "chicos, ..."  (name)
   * long press on the head, then the order (source "touch", no name needed)
-  * just the name ("¡Claudia!") -> "¿Sí? Dime." and the next phrase of that
+  * just the name ("¡Leti!") -> "¿Sí? Dime." and the next phrase of that
     robot counts without the name for a few seconds.
 
 Recordings that may hold one of the robots' own voices (the other robot hears
@@ -58,22 +58,28 @@ def voice_log(message: str) -> None:
         pass
 
 # Whisper writes the names in many ways in Spanish. Normalized text (no accents).
-# "Claudio" and "Claudia" differ only in the last, unstressed vowel, so:
-#  * the spellings that keep that vowel decide the robot;
+# Names since 25-dic: David (A) and Leti (B), much easier to tell apart than
+# "Claudio" and "Claudia". The old ones still work:
+#  * the spellings that keep the last vowel decide the robot;
 #  * the ones that lose it ("Claudi", "Clau") are for the robot that heard them;
 #  * "Claude" (its name until 24-dic) and what Whisper made of it stay as A;
-#  * "audio"/"audia" (the mic cut the start) count only as the first word.
+#  * a name whose start the mic cut ("audio", "avid", "eti") counts only as the
+#    first word.
 HEARD_BY = "mic"  # called by name, but not clear which one: the robot that heard it
 NAME_PATTERNS = (
-    ("B", r"claudia|clodia|glaudia|klaudia|cloudia|laudia|plaudia|flaudia|^audia"),
-    ("A", r"claudio|claudios|clodio|glaudio|klaudio|cloudio|laudio|plaudio|flaudio|^audio|"
+    ("B", r"leti|letis|letti|letty|lety|lettie|leticia|letizia|ledi|lepti|lecti|leiti|liti|yeti|beti|betti|betty|"
+          r"let it|le ti|^eti|^etti|"
+          r"claudia|clodia|glaudia|klaudia|cloudia|laudia|plaudia|flaudia|^audia"),
+    ("A", r"david|davids|davit|davi|davis|davide|davied|daviz|davidt|dabid|dabit|dabi|deivid|deyvid|deivi|dave|"
+          r"tavid|da vid|da bid|^avid|^abid|^avit|"
+          r"claudio|claudios|clodio|glaudio|klaudio|cloudio|laudio|plaudio|flaudio|^audio|"
           r"claude|claud|clod|clode|cloud|klaud|glod|clow|clot|club|clob|glob|close|clos|clous|clauss"),
     (HEARD_BY, r"claudi|clau"),
     ("both", r"chicos|chicas|robots|robotitos|los dos|ambos|stack ?chan|stackchans?|stakchan"),
 )
 _NAME_RE = [(robot, re.compile(rf"\b(?:{pattern})\b")) for robot, pattern in NAME_PATTERNS]
 SHORT_ORDER_WORDS = 4  # "¡Baila!", "cuéntame un chiste": an order even without the name
-NAME_MAX_WORD = 2  # the name must be among the first 3 words ("oye, Claudio, ...")
+NAME_MAX_WORD = 2  # the name must be among the first 3 words ("oye, David, ...")
 
 COLOUR_WORDS = {
     "rojo": "red", "roja": "red", "verde": "green", "azul": "blue", "amarillo": "yellow",
@@ -197,7 +203,7 @@ def is_hallucination(transcript: str) -> bool:
 
 # Hint for Whisper with the words of the orders, so it writes "baila" and not
 # "maila" (19-dic). STACKCHAN_VOICE_PROMPT overrides it; "0" turns it off.
-WHISPER_HINT = ("Claudio, Claudia, Claude, chicos: baila, bailad, hablad entre vosotros, cuéntame un chiste, "
+WHISPER_HINT = ("David, Leti, chicos: baila, bailad, hablad entre vosotros, cuéntame un chiste, "
                 "una noticia, saca una foto, miraos, mírame, qué hora es, jugamos al trivial, "
                 "piedra, papel o tijera, silencio, despertad, cantad un villancico, "
                 "recuerda que, ¿qué recuerdas?, olvida eso, ¿cómo estás?")
@@ -291,13 +297,13 @@ def parse_order(transcript: str, *, need_name: bool = True) -> Order | None:
     if robot == HEARD_BY:
         robot = None
     if command is None and to_us:
-        fact = parse_about_me(raw)  # "Claudia, mañana tengo médico"
+        fact = parse_about_me(raw)  # "Leti, mañana tengo médico"
         if fact:
             return Order(robot=robot, command="recuerda", arg=fact, text=text)
     if not to_us and command == "navidad" and arg in {"falta", "feliz"}:
         return None  # "¿cuánto falta?" between people is not an order
     if not to_us:
-        # The mic often cuts the first word ("Claudio, baila" arrives as "¡Baila!"),
+        # The mic often cuts the first word ("David, baila" arrives as "¡Baila!"),
         # so a short phrase that is just an order also counts (13-dic test).
         if command is None or command in {"saludo", "juego", "animo"} or len(text.split()) > SHORT_ORDER_WORDS:
             return None
@@ -405,7 +411,7 @@ def has_s_sound(data: bytes) -> bool:
 
 def louder(data: bytes) -> bytes:
     """A quiet recording made louder: Whisper's voice filter throws away speech
-    that is too low (Claudia's questions came out empty, 25-dic). The same
+    that is too low (Leti's questions came out empty, 25-dic). The same
     recording if it is loud enough, silent, or anything fails."""
     try:
         samples, rate = _mono_samples(data)

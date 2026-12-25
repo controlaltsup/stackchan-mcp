@@ -10,6 +10,7 @@ from mcp_server.trivial_questions import QUESTIONS
 from mcp_server.voice_commands import is_hallucination, parse_order
 
 g_extra = g.EXTRA_FILE
+g_reserve = g_extra.with_name("trivial_reserva.json")
 
 
 def question(word):
@@ -123,7 +124,10 @@ def test_flexible_answers():
 
 
 def test_no_answer_counts_for_another_question():
-    every = [*QUESTIONS, *g.load_extra(g_extra)]
+    extra = g.load_extra(g_extra)
+    reserve = [q for q in g.load_extra(g_reserve) if q not in extra]
+    every = [*QUESTIONS, *extra, *reserve]
+    assert len({q.q for q in every}) == len(every)
     for q in every:
         assert not g.question_problem(q), q
         for other in every:
@@ -142,10 +146,11 @@ def test_weekly_questions(tmp_path, monkeypatch):
     assert g.load_extra(path) == []
 
 
-def test_weekly_file_is_all_usable():
-    if g_extra.exists():
-        items = json.loads(g_extra.read_text(encoding="utf-8"))["preguntas"]
-        assert len(g.load_extra(g_extra)) == len(items)
+def test_weekly_files_are_all_usable():
+    for path in (g_extra, g_reserve):
+        if path.exists():
+            items = json.loads(path.read_text(encoding="utf-8"))["preguntas"]
+            assert len(g.load_extra(path)) == len(items)
 
 
 def test_green_light_waits_for_the_mic(monkeypatch):

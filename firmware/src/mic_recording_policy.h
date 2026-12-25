@@ -56,8 +56,9 @@ public:
         return level > minRms ? level : minRms;
     }
 
+    // Not on a loud frame: it may be the first of the next word.
     bool ended(uint32_t nowMs, uint32_t holdMs) const {
-        return quiet_ && nowMs - quietSinceMs_ >= holdMs;
+        return quiet_ && loudFrames_ == 0 && nowMs - quietSinceMs_ >= holdMs;
     }
 
 private:

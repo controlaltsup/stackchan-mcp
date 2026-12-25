@@ -1,0 +1,311 @@
+{
+ "nota": "Reserva: si una semana no llegan preguntas nuevas, el programa pasa 15 a trivial_extra.json al arrancar.",
+ "preguntas": [
+  {
+   "q": "¿Cómo se llama el mago de barba gris de El señor de los anillos?",
+   "a": "Gandalf",
+   "ok": [
+    "gandalf",
+    "gandal"
+   ],
+   "hint": "Llega justo cuando quiere. Como los fontaneros."
+  },
+  {
+   "q": "¿Cómo se llama el dinosaurio verde amigo de Super Mario?",
+   "a": "Yoshi",
+   "ok": [
+    "yoshi",
+    "yosi",
+    "joshi",
+    "llosi",
+    "iosi"
+   ],
+   "hint": "Se lo come todo con la lengua. Qué modales."
+  },
+  {
+   "q": "¿Qué planeta tiene los anillos más famosos del sistema solar?",
+   "a": "Saturno",
+   "ok": [
+    "saturno"
+   ],
+   "hint": "Uno que se ha casado muchas veces."
+  },
+  {
+   "q": "¿Cómo se llama el copiloto peludo de Han Solo?",
+   "a": "Chewbacca",
+   "ok": [
+    "chewbacca",
+    "chubaca",
+    "chiubaca",
+    "chubaca",
+    "chewaca",
+    "chewie"
+   ],
+   "hint": "En verano lo pasa fatal."
+  },
+  {
+   "q": "¿Qué superhéroe es el rey de Wakanda?",
+   "a": "Pantera Negra",
+   "ok": [
+    "pantera",
+    "black panther"
+   ],
+   "hint": "Un gato muy grande. Que no se enteren los cojines."
+  },
+  {
+   "q": "¿Cómo se llama el villano morado que chasquea los dedos en Los Vengadores?",
+   "a": "Thanos",
+   "ok": [
+    "thanos",
+    "tanos",
+    "zanos"
+   ],
+   "hint": "Con lo que me gustaría a mí tener dedos."
+  },
+  {
+   "q": "¿Qué elemento químico tiene el símbolo Au?",
+   "a": "el oro",
+   "ok": [
+    "oro"
+   ],
+   "hint": "Suena a que le han pisado un pie."
+  },
+  {
+   "q": "¿Cómo se llama el mayordomo de Batman?",
+   "a": "Alfred",
+   "ok": [
+    "alfred",
+    "alfredo",
+    "alfre"
+   ],
+   "hint": "El único que friega en esa cueva."
+  },
+  {
+   "q": "¿Cuántas caras tiene un cubo de Rubik?",
+   "a": "seis",
+   "ok": [
+    "6",
+    "seis"
+   ],
+   "hint": "Demasiadas para acabarlo antes de cenar."
+  },
+  {
+   "q": "¿Cómo se llama el vaquero de Toy Story?",
+   "a": "Woody",
+   "ok": [
+    "woody",
+    "wudi",
+    "budi",
+    "gudi",
+    "woodi",
+    "wody"
+   ],
+   "hint": "Lleva una serpiente en la bota. Yo iría al médico."
+  },
+  {
+   "q": "¿Cómo se llama la princesa de Hyrule, la del videojuego de Nintendo?",
+   "a": "Zelda",
+   "ok": [
+    "zelda",
+    "celda",
+    "selda"
+   ],
+   "hint": "No es el chico de verde. Eso lo confunde todo el mundo."
+  },
+  {
+   "q": "¿Qué instrumento toca Lisa Simpson?",
+   "a": "el saxofón",
+   "ok": [
+    "saxofon",
+    "saxo",
+    "saxofono"
+   ],
+   "hint": "Uno que se sopla. A mí me falta el aire."
+  },
+  {
+   "q": "¿Cómo se llama el hada que ayuda a Peter Pan?",
+   "a": "Campanilla",
+   "ok": [
+    "campanilla",
+    "campanita",
+    "tinker bell"
+   ],
+   "hint": "Brilla más que mis luces, y me da rabia."
+  },
+  {
+   "q": "¿Quién escribió la novela Frankenstein?",
+   "a": "Mary Shelley",
+   "ok": [
+    "shelley",
+    "selley",
+    "sheli",
+    "seli",
+    "shelly",
+    "chelei",
+    "mary shelley"
+   ],
+   "hint": "Alguien con muchas piezas sueltas en casa."
+  },
+  {
+   "q": "¿Cuál es el planeta más grande del sistema solar?",
+   "a": "Júpiter",
+   "ok": [
+    "jupiter"
+   ],
+   "hint": "El que más ocupa en el sofá."
+  },
+  {
+   "q": "¿Cómo se llama el mejor amigo pelirrojo de Harry Potter?",
+   "a": "Ron Weasley",
+   "ok": [
+    "ron",
+    "weasley",
+    "wisli",
+    "weasly"
+   ],
+   "hint": "Tiene muchos hermanos y poca suerte."
+  },
+  {
+   "q": "¿Cómo se llama el mercenario deslenguado de Marvel que viste de rojo y habla con el público?",
+   "a": "Deadpool",
+   "ok": [
+    "deadpool",
+    "dedpul",
+    "depul",
+    "dead pool",
+    "det pul",
+    "dedpool"
+   ],
+   "hint": "Habla más que yo. Que ya es difícil."
+  },
+  {
+   "q": "¿Qué comen las Tortugas Ninja a todas horas?",
+   "a": "pizza",
+   "ok": [
+    "pizza",
+    "pizzas",
+    "picsa"
+   ],
+   "hint": "Nada de lechuga. Son tortugas modernas."
+  },
+  {
+   "q": "¿Cómo se llama el extraterrestre de orejas grandes que venía del planeta Melmac?",
+   "a": "Alf",
+   "ok": [
+    "alf",
+    "half"
+   ],
+   "hint": "Quería comerse al gato. A mi casa no viene."
+  },
+  {
+   "q": "¿Qué gas necesitamos respirar para vivir y tiene el símbolo O?",
+   "a": "el oxígeno",
+   "ok": [
+    "oxigeno"
+   ],
+   "hint": "Yo no lo uso. Voy con cable."
+  },
+  {
+   "q": "¿Cómo se llama el fontanero hermano de Super Mario que viste de verde?",
+   "a": "Luigi",
+   "ok": [
+    "luigi",
+    "luiyi",
+    "luigui",
+    "luiji",
+    "luisi"
+   ],
+   "hint": "Es el alto. Siempre le toca el segundo mando."
+  },
+  {
+   "q": "¿Cómo se llama el muñeco de nieve de Frozen?",
+   "a": "Olaf",
+   "ok": [
+    "olaf",
+    "olaff",
+    "holaf"
+   ],
+   "hint": "Le encanta el verano. No sabe lo que dice."
+  },
+  {
+   "q": "En Guardianes de la galaxia, ¿qué animal es Rocket?",
+   "a": "un mapache",
+   "ok": [
+    "mapache"
+   ],
+   "hint": "No le gusta que se lo digan. A mí tampoco que me llamen tostadora."
+  },
+  {
+   "q": "¿Cómo se llama el árbol que solo sabe decir su nombre en Guardianes de la galaxia?",
+   "a": "Groot",
+   "ok": [
+    "groot",
+    "grut",
+    "grud",
+    "grot"
+   ],
+   "hint": "Conversación no da mucha. Es buen vecino."
+  },
+  {
+   "q": "¿A qué planeta llamamos el planeta rojo?",
+   "a": "Marte",
+   "ok": [
+    "marte"
+   ],
+   "hint": "Allí hay robots con ruedas. Qué envidia."
+  },
+  {
+   "q": "¿Quién fue la primera persona en pisar la Luna?",
+   "a": "Neil Armstrong",
+   "ok": [
+    "armstrong",
+    "amstrong",
+    "arstrong",
+    "neil"
+   ],
+   "hint": "Uno que no se limpió las botas antes de entrar."
+  },
+  {
+   "q": "¿Cuántas casillas tiene un tablero de ajedrez?",
+   "a": "sesenta y cuatro",
+   "ok": [
+    "64",
+    "sesenta y cuatro"
+   ],
+   "hint": "La mitad son blancas. De nada."
+  },
+  {
+   "q": "¿Qué Pokémon enorme se pasa el día durmiendo en medio del camino?",
+   "a": "Snorlax",
+   "ok": [
+    "snorlax",
+    "esnorlax",
+    "snorlas",
+    "norlax"
+   ],
+   "hint": "Igual que yo después de las once."
+  },
+  {
+   "q": "¿Cómo se llama el robot de Pixar que limpia la Tierra él solo?",
+   "a": "Wall-E",
+   "ok": [
+    "wall e",
+    "wali",
+    "walle",
+    "guali",
+    "wally",
+    "guoli"
+   ],
+   "hint": "Mi primo, el ordenado."
+  },
+  {
+   "q": "¿De qué color son los pitufos?",
+   "a": "azules",
+   "ok": [
+    "azul",
+    "azules"
+   ],
+   "hint": "Como mis luces."
+  }
+ ]
+}

@@ -456,8 +456,8 @@ static void stepAnimation(uint32_t now) {
 // ---- heartbeat ----------------------------------------------------------------
 
 static constexpr uint32_t HEART_STEP_MS = 60;
-static constexpr uint32_t HEART_PERIOD_MS = 1100;
-static constexpr uint32_t HEART_SECOND_MS = 280;  // the second, weaker beat
+static constexpr uint32_t HEART_PERIOD_MS = 1800;  // calm (owner, 25-dic)
+static constexpr uint32_t HEART_SECOND_MS = 450;  // the second, weaker beat
 static bool s_heartOn = false;
 static uint32_t s_heartStartMs = 0;
 static uint32_t s_heartStepMs = 0;
@@ -467,8 +467,8 @@ static bool s_heartRestore = false;  // over, but the LEDs still show it
 
 // 0-255, t ms after a beat: quick rise, slower fall.
 static uint32_t beatLevel(uint32_t t) {
-    if (t < 80) return t * 255 / 80;
-    if (t < 330) return (330 - t) * 255 / 250;
+    if (t < 130) return t * 255 / 130;
+    if (t < 540) return (540 - t) * 255 / 410;
     return 0;
 }
 

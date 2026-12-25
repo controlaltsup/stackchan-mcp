@@ -537,6 +537,9 @@ class Games:
 
 
 def register_games(mcp: Any, games: Games, safe: Callable[[Callable[[], str]], str]) -> None:
+    from .trivial_week import start
+    start(voice_log)  # this week's new questions, checked at every start
+
     @mcp.tool()
     def stackchan_duo_play(game: str = "trivial", robot: str = "A", rounds: int = 3) -> str:
         """Juega con la persona, que está delante de los robots.

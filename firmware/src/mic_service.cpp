@@ -218,6 +218,14 @@ static void beginRecording(uint32_t now, RecordingSource source, bool includePre
     pre_buf_write = 0;
     pre_buf_full = false;
     speech_end.begin(roomRms());
+    if (source == RecordingSource::VOICE) {
+        // The frames that started this are the voice too: in a short answer
+        // ("sí, sí") there are hardly any loud ones left after them.
+        for (size_t i = min(ambient_count, (size_t)4); i > 0; --i) {
+            speech_end.addFrame(ambient_rms[(ambient_next + AMBIENT_FRAMES - i) % AMBIENT_FRAMES], now,
+                                MIC_SILENCE_RMS);
+        }
+    }
     recording_started_ms = now;
     recording_has_voice = source == RecordingSource::VOICE;
     recording_source = source;

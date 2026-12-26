@@ -358,11 +358,13 @@ table{width:100%;border-collapse:collapse}td{padding:4px 0;vertical-align:top;bo
 td:last-child{word-break:break-word;font-variant-numeric:tabular-nums}.ok{color:var(--ok);font-weight:600}.bad{color:var(--bad);font-weight:600}
 .sw{display:inline-block;width:12px;height:12px;border-radius:3px;border:1px solid var(--line);vertical-align:-1px;margin-right:6px}
 button{background:var(--btn);color:var(--btnfg);border:1px solid var(--line);border-radius:8px;padding:6px 11px;font:inherit;font-size:13px;cursor:pointer;transition:background .15s,border-color .15s}button:hover{border-color:var(--acc)}button:disabled{opacity:.45;cursor:default}
-#rs,#abrb,#amsgb,#aremb,#rplay,#radd,#aph{background:var(--acc);color:#fff;border-color:transparent}#rs:hover,#abrb:hover,#amsgb:hover,#aremb:hover,#rplay:hover,#radd:hover,#aph:hover{background:var(--acc2)}
+#rs,#abrb,#amsgb,#aremb,#rplay,#radd,#aph,#vidb{background:var(--acc);color:#fff;border-color:transparent}#rs:hover,#abrb:hover,#amsgb:hover,#aremb:hover,#rplay:hover,#radd:hover,#aph:hover,#vidb:hover{background:var(--acc2)}
 button[data-p="/led"]{color:#fff;border-color:transparent;text-shadow:0 1px 1px rgba(0,0,0,.3)}
 code{font-size:12px;font-family:var(--mono)}small{color:var(--mute)}
 select,input{font:inherit;font-size:13px;padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:var(--card2);color:var(--fg)}input:focus,select:focus{outline:2px solid var(--acc);outline-offset:-1px}
-#acc,#bai{margin:16px 20px 14px}#acc>h2,#bai>h2{font-size:12px}
+#acc,#bai,#fil{margin:16px 20px 14px}#acc>h2,#bai>h2,#fil>h2{font-size:12px}
+.fl{max-height:300px;overflow:auto}.fr{display:flex;gap:6px;align-items:center;padding:5px 0;border-top:1px solid var(--line);font-size:13px}.fr span{flex:1;min-width:0;overflow-wrap:anywhere}.fr small{white-space:nowrap}.fr button{padding:3px 9px}
+#fpr{width:200px;accent-color:var(--acc)}#fres{color:var(--mute);font-size:12px;margin-top:10px}
 .ag{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(330px,1fr))}
 .ac{background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
 .ac h3{display:flex;align-items:baseline;gap:8px;font-size:13px;margin:0 0 6px;color:var(--fg);font-weight:700}.ac h3 small{font-weight:400;font-size:12px}
@@ -380,7 +382,7 @@ section.new{animation:hl 1.8s ease-out}@keyframes hl{from{box-shadow:0 0 0 3px v
 [data-theme=retro] h1:before{content:">";width:auto;height:auto;background:none;color:var(--fg)}[data-theme=retro] h1:after{content:"_";animation:bl 1s steps(1) infinite}@keyframes bl{50%{opacity:0}}
 [data-theme=retro] section,[data-theme=retro] .ac,[data-theme=retro] header{border:1px solid var(--fg);box-shadow:0 0 6px rgba(57,255,106,.25) inset}
 [data-theme=retro] h2:before{content:"[ "}[data-theme=retro] h2:after{content:" ]"}
-[data-theme=retro] button,[data-theme=retro] #rs,[data-theme=retro] #abrb,[data-theme=retro] #amsgb,[data-theme=retro] #aremb,[data-theme=retro] #rplay,[data-theme=retro] #radd,[data-theme=retro] #aph{background:var(--card)!important;color:var(--fg)!important;border:1px solid var(--fg)!important;text-shadow:inherit}
+[data-theme=retro] button,[data-theme=retro] #rs,[data-theme=retro] #abrb,[data-theme=retro] #amsgb,[data-theme=retro] #aremb,[data-theme=retro] #rplay,[data-theme=retro] #radd,[data-theme=retro] #aph,[data-theme=retro] #vidb{background:var(--card)!important;color:var(--fg)!important;border:1px solid var(--fg)!important;text-shadow:inherit}
 [data-theme=retro] button:hover{background:var(--fg)!important;color:var(--bg)!important}
 [data-theme=retro] .tg span{border:1px solid var(--fg);background:var(--bg)}[data-theme=retro] .tg span:before{background:var(--fg);box-shadow:none;top:2px}[data-theme=retro] .tg input:checked+span{background:var(--line)}[data-theme=retro] .sl{accent-color:var(--fg)}
 [data-theme=retro] img{filter:grayscale(1) sepia(1) hue-rotate(60deg) saturate(3) brightness(.9)}
@@ -418,6 +420,13 @@ section.new{animation:hl 1.8s ease-out}@keyframes hl{from{box-shadow:0 0 0 3px v
 <div class="ab"><b>Fotos SD</b><button data-p="/sd/slideshow" data-b='{"dir":"/fotos","seconds":5}'>▶ Carrusel</button><button data-p="/sd/slideshow" data-b='{"stop":true}'>⏹ Parar</button></div>
 <div class="ab"><b>Cámara</b><button id="aph">Hacer foto</button></div>
 </div>
+<div class="ac"><h3>Vídeo <small>corto y sin sonido</small></h3>
+<div class="ab"><b>Archivo</b><input id="vidf" type="file" accept="video/*" style="flex:1;min-width:160px"></div>
+<div class="ab"><b>Trozo</b><small>desde</small><input id="vid0" type="number" min="0" step="0.5" value="0" style="width:70px"><small>s, durante</small><input id="vids" type="number" min="1" max="30" value="10" style="width:60px"><small>s</small></div>
+<div class="ab"><b>Fluidez</b><select id="vidr"><option value="10">10 imágenes/s</option><option value="15" selected>15 imágenes/s</option><option value="20">20 imágenes/s</option></select><small>veces</small><input id="vidn" type="number" min="1" max="20" value="1" style="width:56px"></div>
+<div class="ab"><b></b><button id="vidb">▶ Ver en el robot</button><button id="vidx">⏹ Parar</button></div>
+<div class="ab"><b></b><small id="vidm">Elige un vídeo de este ordenador o móvil.</small></div>
+</div>
 </div>
 <div id="ares" style="color:var(--mute);font-size:12px;margin-top:10px"></div>
 </section>
@@ -440,6 +449,12 @@ section.new{animation:hl 1.8s ease-out}@keyframes hl{from{box-shadow:0 0 0 3px v
 </div>
 </div>
 <div id="bres"></div>
+</section>
+<section id="fil"><h2>Archivos de la tarjeta SD</h2>
+<div class="ab vg"><b>Subir</b><input id="fin" type="file" multiple accept="image/*,.mp3,audio/mpeg"><progress id="fpr" max="1" value="0" hidden></progress><button id="fst" hidden>Cancelar</button></div>
+<small>Las fotos van a /fotos y los mp3 a /music. Las fotos se guardan en JPG, de 1280 píxeles como mucho. Mientras el robot suena o graba, la subida espera.</small>
+<div class="ag" style="margin-top:10px"><div class="ac"><h3>Fotos <small id="fp0"></small></h3><div class="fl" id="fl0"></div></div><div class="ac"><h3>Música <small id="fp1"></small></h3><div class="fl" id="fl1"></div></div></div>
+<div id="fres"></div>
 </section>
 <main id="m"></main>
 <script>
@@ -518,8 +533,8 @@ function render(d){
  h+=`<section><h2>Última foto</h2>${ph.available?`<img id="ph" alt="última foto" style="width:100%;border-radius:6px;display:block" src="/status/last-photo.jpg?seq=${esc(ph.seq)}"><div style="color:var(--mute);margin-top:6px">hace ${dur(ph.age_s)} · a las ${new Date(Date.now()-ph.age_s*1000).toLocaleTimeString()} · ${(ph.bytes/1024).toFixed(0)} KB</div>`:'Ninguna desde el arranque'}</section>`;
  $('#m').innerHTML=h;
 }
-let busy=false,lastSeq=-1,hist=null,lastD=null;
-async function tick(){if(busy)return;busy=true;try{const r=await fetch('/status.json',{cache:'no-store'});{const d=await r.json();render(d);try{radioInfo(d)}catch(e){}try{danceInfo(d)}catch(e){}try{soloInfo(d)}catch(e){}try{tgSync(d)}catch(e){}try{szSync(d)}catch(e){}}$('#st').textContent='actualizado '+new Date().toLocaleTimeString();}catch(e){$('#st').textContent='sin conexión: '+e.message}busy=false}
+let filB=false,busy=false,lastSeq=-1,hist=null,lastD=null;
+async function tick(){if(busy||filB)return;busy=true;try{const r=await fetch('/status.json',{cache:'no-store'});{const d=await r.json();render(d);try{radioInfo(d)}catch(e){}try{danceInfo(d)}catch(e){}try{soloInfo(d)}catch(e){}try{tgSync(d)}catch(e){}try{szSync(d)}catch(e){}}$('#st').textContent='actualizado '+new Date().toLocaleTimeString();}catch(e){$('#st').textContent='sin conexión: '+e.message}busy=false}
 $('#rs').onclick=async()=>{const b=$('#rs');b.disabled=true;try{const r=await fetch('/status/rescan-grove',{method:'POST'});if(!r.ok)$('#st').textContent='revisión rechazada ('+r.status+')';await tick();}finally{b.disabled=false}};
 tick();setInterval(tick,2000);loadHist();setInterval(loadHist,60000);
 // Action buttons (18-dic): POST to the robot's own endpoints.
@@ -568,4 +583,115 @@ $('#sgo').onclick=()=>act('/dance',JSON.stringify({name:$('#sfig').value}),$('#s
 function soloInfo(d){const s=d.solo_dance;$('#sst').textContent=s&&s.active?'bailando: '+s.name+' ('+s.left_s+' s)':'no necesita el PC';}
 $('#abrb').onclick=()=>act('/brightness',JSON.stringify({display:parseInt($('#abr').value,10),auto:false}),$('#abrb'));
 $('#aph').onclick=async()=>{const b=$('#aph'),o=$('#ares');b.disabled=true;o.textContent='haciendo la foto…';try{const r=await fetch('/snapshot?preview=1',{cache:'no-store'});o.textContent=r.ok?'foto hecha (abajo, «Last photo»)':'la cámara no respondió ('+r.status+')';}catch(e){o.textContent='sin conexión: '+e.message}b.disabled=false;setTimeout(tick,400);};
+// Video (26-dic): this browser turns the file into 320x240 JPEG pictures that
+// fill the screen (cropped, not distorted) and sends them all to the robot.
+let vidGo=0;
+const vidErr={'busy':'el robot está hablando, escuchando, bailando o con música: espera y repite','a video is already playing':'ya hay un vídeo puesto','the video does not fit':'no cabe en el robot: prueba con menos segundos','screen busy':'la pantalla está ocupada'};
+const vidWait=(el,ev,go)=>new Promise((ok,no)=>{const end=f=>x=>{clearTimeout(t);el.removeEventListener(ev,y);el.removeEventListener('error',n);f(x);},y=end(ok),n=end(()=>no(Error('este navegador no puede abrir ese vídeo (prueba con un mp4)'))),t=setTimeout(end(()=>no(Error('el vídeo no responde'))),15000);el.addEventListener(ev,y);el.addEventListener('error',n);go();});
+const vidJpg=(c,q)=>new Promise((ok,no)=>c.toBlob(b=>b?ok(b):no(Error('no se puede convertir')),'image/jpeg',q));
+const vidNum=(id,lo,hi)=>Math.min(hi,Math.max(lo,parseFloat($(id).value)||lo));
+$('#vidb').onclick=async()=>{const m=$('#vidm'),b=$('#vidb'),f=$('#vidf').files[0];if(!f){m.textContent='primero elige un vídeo';return;}
+ const me=++vidGo,fps=+$('#vidr').value,from=vidNum('#vid0',0,1e6),secs=vidNum('#vids',1,30),loops=Math.round(vidNum('#vidn',1,20));
+ const v=document.createElement('video'),url=URL.createObjectURL(f);b.disabled=true;v.muted=true;v.playsInline=true;v.preload='auto';
+ try{m.textContent='abriendo el vídeo…';
+  const s=await(await fetch('/video/status',{cache:'no-store'})).json();if(s.playing)throw Error(vidErr['a video is already playing']);
+  await vidWait(v,'loadeddata',()=>{v.src=url;});
+  const len=Math.min(secs,(isFinite(v.duration)?v.duration:1e9)-from);if(!(len>0)||!v.videoWidth)throw Error('el vídeo no llega a ese segundo');
+  const n=Math.max(1,Math.floor(len*fps)),c=document.createElement('canvas');c.width=320;c.height=240;
+  const g=c.getContext('2d'),z=Math.max(320/v.videoWidth,240/v.videoHeight),w=v.videoWidth*z,h=v.videoHeight*z;
+  let q=.75,parts=[],size=0;
+  for(let i=0;i<n;i++){if(me!==vidGo)throw Error('cancelado');
+   await vidWait(v,'seeked',()=>{v.currentTime=from+(i+.5)/fps;});
+   g.drawImage(v,(320-w)/2,(240-h)/2,w,h);
+   let p=await vidJpg(c,q);
+   // Too heavy at this pace: the pictures left get a lower quality.
+   while(q>.3&&size+p.size*(n-i)>s.max_bytes){q-=.1;p=await vidJpg(c,q);}
+   parts.push(p);size+=p.size;if(i%5===0)m.textContent='convirtiendo: '+Math.round(i*100/n)+' %';}
+  if(size>s.max_bytes)throw Error(vidErr['the video does not fit']);
+  m.textContent='enviando al robot ('+(size/1e6).toFixed(1)+' MB)…';
+  const r=await fetch('/video/play',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Stackchan-Video-Fps':String(fps),'X-Stackchan-Video-Loops':String(loops)},body:new Blob(parts)}),j=await r.json();
+  if(!r.ok)throw Error(vidErr[j.error]||j.error||('error '+r.status));
+  m.textContent='en pantalla ('+Math.round(j.duration_ms/1000)+' s). Un toque en la cabeza lo para.';
+  setTimeout(async()=>{try{const l=(await(await fetch('/video/status',{cache:'no-store'})).json()).last;if(l&&me===vidGo)m.textContent=(l.end==='finished'?'terminado':'cortado')+': '+(l.fps_shown||0).toFixed(1)+' imágenes por segundo de '+l.fps_asked;}catch(e){}},j.duration_ms+1500);
+ }catch(e){m.textContent=e.message;}finally{b.disabled=false;v.removeAttribute('src');v.load();URL.revokeObjectURL(url);}};
+$('#vidx').onclick=()=>{vidGo++;act('/video/stop','{}',$('#vidx'));$('#vidm').textContent='parado';};
+// Files of the SD card (26-dic): see sd_files.h. They travel in small pieces, so
+// the robot goes on with the rest; while it sounds or records, this page waits.
+const FROOT=['/fotos','/music'],fdir=[...FROOT];let fStop=false;
+const FERR={no_card:'no hay tarjeta SD',sd_busy:'la tarjeta está ocupada, prueba otra vez',write_failed:'no se pudo escribir: la tarjeta está llena o falla',bad_name:'nombre no válido',bad_type:'solo se pueden subir fotos y mp3',bad_size:'está vacío o pasa de 200 MB',other_upload:'ya hay otra subida en marcha; espera tres minutos y prueba otra vez',not_found:'ya no está en la tarjeta',forbidden:'ese archivo no se puede tocar',memory:'al robot le falta memoria, prueba otra vez',gone:'la subida se interrumpió, empieza otra vez',delete_failed:'no se pudo borrar'};
+const FBUSY={sound:'el robot está sonando (voz, música o radio)',mic:'el robot está escuchando',camera:'el robot usa la cámara',dance:'el robot está bailando',update:'el robot se está actualizando'};
+const fErr=j=>new Error(j.busy?FBUSY[j.busy]||j.busy:FERR[j.error]||j.error||'error');
+const fSay=t=>{$('#fres').textContent=t;};
+const fNap=ms=>new Promise(r=>setTimeout(r,ms));
+const fKB=n=>n==null?'':n<1048576?Math.max(1,Math.round(n/1024))+' KB':(n/1048576).toFixed(1)+' MB';
+const fJson=o=>({method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(o)});
+async function fWait(why,id){
+ for(let i=0;why&&i<90;i++){if(fStop)throw new Error('cancelado');fSay('Esperando: '+(FBUSY[why]||why)+'…');await fNap(2000);
+  try{why=(await(await fetch('/sd/upload/status'+(id?'?id='+id:''),{cache:'no-store'})).json()).busy;}catch(e){}}
+ if(why)throw new Error((FBUSY[why]||why)+'; páralo y prueba otra vez');}
+// Every photo goes through a canvas: upright, small and in the JPEG kind the robot reads fast.
+async function fPhoto(f){
+ let u=null,im;
+ try{try{im=await createImageBitmap(f,{imageOrientation:'from-image'});}catch(e){u=URL.createObjectURL(f);im=new Image();im.src=u;await im.decode();}
+  const k=Math.min(1,1280/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=Math.max(1,Math.round(im.width*k));c.height=Math.max(1,Math.round(im.height*k));
+  const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(im,0,0,c.width,c.height);
+  const b=await new Promise(r=>c.toBlob(r,'image/jpeg',.88));if(!b)throw 0;return b;
+ }catch(e){throw new Error('este navegador no puede leer esa foto');}finally{if(u)URL.revokeObjectURL(u);}}
+function fName(n,ext){let b=n.replace(/\.[^.]*$/,'').replace(/[\/\\:*?"<>|\x00-\x1f\x7f]/g,'_').replace(/^[. ]+/,'').normalize('NFC')||'archivo';
+ while(new TextEncoder().encode(b).length>100)b=[...b].slice(0,-1).join('');return b+ext;}
+async function fSend(blob,name){
+ let j,id,off=0,bad=0;
+ for(;;){j=await(await fetch('/sd/upload/begin',fJson({name,size:blob.size}))).json();if(j.success)break;if(!j.busy)throw fErr(j);await fWait(j.busy);}
+ id=j.id;const piece=j.piece;
+ try{for(;;){
+  if(fStop)throw new Error('cancelado');
+  fSay('Subiendo '+name+': '+Math.floor(off/blob.size*100)+' % de '+fKB(blob.size));$('#fpr').value=off/blob.size;
+  try{j=await(await fetch('/sd/upload/data',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Stackchan-Sd-Id':id,'X-Stackchan-Sd-Offset':String(off)},body:blob.slice(off,off+piece)})).json();}
+  catch(e){if(++bad>8)throw new Error('se perdió la conexión con el robot');await fNap(1500);continue;}
+  if(j.done)return j.path;
+  if(j.success){off=j.received;bad=0;}
+  else if(j.busy)await fWait(j.busy,id);
+  else if(j.error==='offset'&&++bad<9)off=j.received;
+  else throw fErr(j);
+ }}catch(e){await fetch('/sd/upload/cancel',fJson({id})).catch(()=>{});throw e;}}
+async function fGet(path){
+ const parts=[];let off=0,total=1,bad=0;
+ while(off<total){if(fStop)throw new Error('cancelado');
+  let r,b;try{r=await fetch('/sd/file?path='+encodeURIComponent(path)+'&offset='+off,{cache:'no-store'});b=await r.blob();}catch(e){if(++bad>8)throw new Error('se perdió la conexión con el robot');await fNap(1500);continue;}
+  if(!r.ok){const j=JSON.parse(await b.text());if(j.busy){await fWait(j.busy);continue;}if(j.error==='sd_busy'&&++bad<9){await fNap(1000);continue;}throw fErr(j);}
+  total=+r.headers.get('X-Stackchan-Sd-Size');if(!b.size&&off<total)throw new Error('la tarjeta no responde');parts.push(b);off+=b.size;bad=0;
+  $('#fpr').value=total?off/total:1;fSay('Bajando '+path.split('/').pop()+': '+(total?Math.floor(off/total*100):100)+' % de '+fKB(total));}
+ return new Blob(parts,{type:/\.jpe?g$/i.test(path)?'image/jpeg':/\.mp3$/i.test(path)?'audio/mpeg':'application/octet-stream'});}
+// One job at a time; the page's own polling stops meanwhile.
+async function fJob(run){if(filB)return;filB=true;fStop=false;$('#fpr').value=0;$('#fpr').hidden=$('#fst').hidden=false;$('#fin').disabled=true;document.querySelectorAll('#fil .fl button').forEach(b=>b.disabled=true);
+ try{await run();}catch(e){fSay('No se ha podido: '+e.message);}
+ finally{$('#fpr').hidden=$('#fst').hidden=true;$('#fin').disabled=false;$('#fin').value='';document.querySelectorAll('#fil .fl button').forEach(b=>b.disabled=false);filB=false;tick();}}
+$('#fst').onclick=()=>{fStop=true;};
+$('#fin').onchange=()=>{const fs=[...$('#fin').files];if(fs.length)fJob(async()=>{const ok=[],ko=[];
+ for(const f of fs){if(fStop)break;
+  try{const mp3=/\.mp3$/i.test(f.name);if(!mp3&&!/^image\//.test(f.type)&&!/\.(jpe?g|png|webp|gif|bmp|heic)$/i.test(f.name))throw new Error(FERR.bad_type);
+   if(!mp3)fSay('Preparando '+f.name+'…');
+   ok.push(await fSend(mp3?f:await fPhoto(f),fName(f.name,mp3?'.mp3':'.jpg')));}catch(e){ko.push(f.name+': '+e.message);}}
+ for(const i of [0,1])if(ok.some(p=>p.startsWith(FROOT[i]))){fdir[i]=FROOT[i];await fList(i);}
+ fSay((ok.length?'Subido: '+ok.join(', ')+'. ':'')+(ko.length?'Sin subir: '+ko.join('; ')+'.':'')||'cancelado');});};
+function fBtn(t,fn){const b=document.createElement('button');b.textContent=t;b.onclick=fn;b.disabled=filB;return b;}
+function fRow(i,o){const r=document.createElement('div'),n=document.createElement('span'),path=fdir[i]+'/'+o.name;r.className='fr';n.textContent=(o.dir?'📁 ':'')+o.name;r.append(n);
+ if(o.dir){r.append(fBtn('Abrir',()=>{fdir[i]=path;fList(i);}));return r;}
+ const s=document.createElement('small');s.textContent=fKB(o.size);
+ const get=fBtn('Bajar',()=>fJob(async()=>{const b=await fGet(path),a=document.createElement('a'),u=URL.createObjectURL(b);a.href=u;a.download=o.name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000);fSay('Bajado: '+o.name);}));
+ const del=fBtn('Borrar',()=>{const no=fBtn('No',()=>r.replaceWith(fRow(i,o)));r.replaceChildren(n,document.createTextNode('¿Borrar?'),fBtn('Sí, borrar',()=>fJob(async()=>{
+   try{const j=await(await fetch('/sd/delete',fJson({path}))).json();if(!j.success)throw fErr(j);}catch(e){r.replaceWith(fRow(i,o));throw e;}
+   await fList(i);fSay('Borrado: '+o.name);})),no);no.focus();});
+ r.append(s,get,del);return r;}
+async function fList(i){const box=$('#fl'+i),dir=fdir[i];$('#fp'+i).textContent=dir;
+ try{const r=await fetch('/sd/list?dir='+encodeURIComponent(dir),{cache:'no-store'}),j=await r.json();if(dir!==fdir[i])return;
+  if(!j.success&&r.status!==404)throw new Error(/no SD/.test(j.error)?FERR.no_card:FERR.sd_busy);
+  const fs=(j.files||[]).filter(o=>!o.name.startsWith('.')).sort((a,b)=>(b.dir-a.dir)||a.name.localeCompare(b.name));
+  box.replaceChildren(...fs.map(o=>fRow(i,o)));
+  if(dir!==FROOT[i])box.prepend(fBtn('← Volver',()=>{fdir[i]=dir.slice(0,dir.lastIndexOf('/'));fList(i);}));
+  if(!fs.length)box.append('Vacía.');
+  if((j.files||[]).length>=200)box.append('Solo se ven los primeros 200.');
+ }catch(e){box.replaceChildren(e.message+' ',fBtn('Reintentar',()=>fList(i)));}}
+// The card is read only when the section comes into view.
+new IntersectionObserver((es,ob)=>{if(es.some(e=>e.isIntersecting)){ob.disconnect();fList(0).then(()=>fList(1));}}).observe($('#fil'));
 </script></body></html>)HTML";

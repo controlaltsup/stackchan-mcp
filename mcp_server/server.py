@@ -23,6 +23,7 @@ from .mcp_tools import register_tools
 from .radio import register_radio_tools
 from .stackchan_client import StackchanClient
 from .stackchan_config import StackchanConfig, config_summary, load_config
+from .video import register_video_tools
 
 
 def parse_args(argv: list[str]) -> tuple[bool, str, int]:
@@ -76,6 +77,7 @@ def create_mcp(
     register_tools(mcp, client, config, Image)
     register_radio_tools(mcp, client, config)
     register_firmware_tools(mcp)
+    register_video_tools(mcp)
     return mcp
 
 

@@ -3299,7 +3299,7 @@ class Autopilot:
             self.last_find = time.monotonic()
             return self.play_find()
         if kind == "juego":
-            return self.play_each_other()
+            return self.play_each_other(asked=False)
         if kind == "coreografia":
             self.last_choreo = time.monotonic()
             name = random.choice(list(CHOREOGRAPHIES))
@@ -3350,12 +3350,12 @@ class Autopilot:
                       led_a=led_pick("A"), led_b=led_pick("B"))
         return "caras y luces"
 
-    def play_each_other(self, game: str = "") -> str:
+    def play_each_other(self, game: str = "", asked: bool = True) -> str:
         """The robots play between them; game "raya", "piedra" or "" (take turns)."""
         name = {"raya": "robots_three", "piedra": "robots_rps"}.get(game, self.next_game)
         self.last_game = time.monotonic()
         self.next_game = "robots_rps" if name == "robots_three" else "robots_three"
-        return self.tools[name]().splitlines()[0]
+        return self.tools[name](asked=asked).splitlines()[0]
 
     # ---- mood and memories (23-dic) ------------------------------------------
 

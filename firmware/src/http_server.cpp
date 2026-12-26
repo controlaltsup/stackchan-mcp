@@ -34,9 +34,11 @@
 #include "status_service.h"
 #include "guide_page.h"
 #include "sd_service.h"
+#include "sd_files.h"
 #include "music_player.h"
 #include "ir_service.h"
 #include "ota_service.h"
+#include "video_service.h"
 #if STACKCHAN_SR_ENABLED
 #include "sr_service.h"
 #endif
@@ -112,6 +114,8 @@ static const char* PCM_HEADER_SEQ = "X-Stackchan-Pcm-Seq";
 static const char* PCM_HEADER_FINAL = "X-Stackchan-Pcm-Final";
 static const char* PCM_HEADER_MODE = "X-Stackchan-Pcm-Mode";
 static const char* OTA_HEADER_OFFSET = "X-Stackchan-Ota-Offset";
+static const char* SD_HEADER_ID = "X-Stackchan-Sd-Id";
+static const char* SD_HEADER_OFFSET = "X-Stackchan-Sd-Offset";
 
 // ────────────────────────────────────────────
 // POST /play
@@ -2053,6 +2057,134 @@ static void handleOtaRaw() {
 }
 
 // ────────────────────────────────────────────
+// Short silent videos, see video_service.h
+// ────────────────────────────────────────────
+static void handleVideoRaw() {
+    // The server also calls this for multipart forms, and then raw() is null.
+    if (httpServer.header("Content-Type").startsWith("multipart/")) return;
+    HTTPRaw& raw = httpServer.raw();
+    VideoRequest request;
+    switch (raw.status) {
+        case RAW_START: {
+            request.size = strtoul(httpServer.header("Content-Length").c_str(), nullptr, 10);
+            const String fps = httpServer.header(VIDEO_HEADER_FPS);
+            const String loops = httpServer.header(VIDEO_HEADER_LOOPS);
+            if (fps.length()) request.fps = fps.toInt();
+            if (loops.length()) request.loops = loops.toInt();
+            request.direct = httpServer.header(VIDEO_HEADER_MODE) == "direct";
+            // A page of another site cannot send this type without asking first (CORS).
+            if (!httpServer.header("Content-Type").startsWith("application/octet-stream")) request.size = 0;
+            videoRaw(VIDEO_RAW_START, request, nullptr, 0);
+            break;
+        }
+        case RAW_WRITE:   videoRaw(VIDEO_RAW_WRITE, request, raw.buf, raw.currentSize); break;
+        case RAW_END:     videoRaw(VIDEO_RAW_END, request, nullptr, 0); break;
+        case RAW_ABORTED: videoRaw(VIDEO_RAW_ABORTED, request, nullptr, 0); break;
+    }
+}
+
+static void handleVideoPlay() {
+    if (videoReceived()) {  // a refused one changes nothing
+        wakeForCommand();
+        noteActivity(0);
+        closeSlideshow("video");
+    }
+    String body;
+    const int status = videoStart(body);
+    httpServer.send(status, "application/json", body);
+}
+
+static void handleVideoStatus() {
+    String body;
+    videoStatus(body);
+    httpServer.send(200, "application/json", body);
+}
+
+static void handleVideoStop() {
+    const bool stopped = stopVideo("POST stop");
+    httpServer.send(200, "application/json",
+                    stopped ? "{\"success\":true,\"stopped\":true}" : "{\"success\":true,\"stopped\":false}");
+}
+
+// ────────────────────────────────────────────
+// Files of the microSD from /status, see sd_files.h
+// ────────────────────────────────────────────
+static void handleSdFile() {
+    uint8_t* data = nullptr;
+    size_t len = 0;
+    uint32_t total = 0;
+    String body;
+    const uint32_t offset = strtoul(httpServer.arg("offset").c_str(), nullptr, 10);
+    const int status = sdFileRead(httpServer.arg("path"), offset, &data, &len, &total, body);
+    if (status != 200) {
+        httpServer.send(status, "application/json", body);
+        return;
+    }
+    httpServer.sendHeader("X-Stackchan-Sd-Size", String(total));
+    httpServer.sendHeader("Cache-Control", "no-store");
+    httpServer.send_P(200, "application/octet-stream", (const char*)data, len);
+    free(data);
+}
+
+// A page of another site can only send JSON after asking the robot (CORS),
+// which never says yes.
+static bool sdJsonRequest() {
+    if (httpServer.header("Content-Type").startsWith("application/json")) return true;
+    httpServer.send(415, "application/json", "{\"success\":false,\"error\":\"send application/json\"}");
+    return false;
+}
+
+static void handleSdDelete() {
+    if (!sdJsonRequest()) return;
+    String body;
+    const int status = sdFileDelete(httpServer.arg("plain"), body);
+    httpServer.send(status, "application/json", body);
+}
+
+static void handleSdUploadBegin() {
+    if (!sdJsonRequest()) return;
+    String body;
+    const int status = sdUploadBegin(httpServer.arg("plain"), body);
+    httpServer.send(status, "application/json", body);
+}
+
+static void handleSdUploadData() {
+    String body;
+    const int status = sdUploadPieceDone(body);
+    httpServer.send(status, "application/json", body);
+}
+
+static void handleSdUploadRaw() {
+    // The server also calls this for multipart forms, and then raw() is null.
+    if (httpServer.header("Content-Type").startsWith("multipart/")) return;
+    HTTPRaw& raw = httpServer.raw();
+    switch (raw.status) {
+        case RAW_START: {
+            const String offset = httpServer.header(SD_HEADER_OFFSET);
+            sdUploadRaw(SD_UPLOAD_RAW_START, httpServer.header(SD_HEADER_ID),
+                        offset.length() ? offset.toInt() : -1, nullptr, 0);
+            break;
+        }
+        case RAW_WRITE:   sdUploadRaw(SD_UPLOAD_RAW_WRITE, "", 0, raw.buf, raw.currentSize); break;
+        case RAW_END:     sdUploadRaw(SD_UPLOAD_RAW_END, "", 0, nullptr, 0); break;
+        case RAW_ABORTED: sdUploadRaw(SD_UPLOAD_RAW_ABORTED, "", 0, nullptr, 0); break;
+    }
+}
+
+static void handleSdUploadCancel() {
+    if (!sdJsonRequest()) return;
+    String body;
+    const int status = sdUploadCancel(httpServer.arg("plain"), body);
+    httpServer.send(status, "application/json", body);
+}
+
+static void handleSdUploadStatus() {
+    String body;
+    const int status = sdUploadStatus(httpServer.arg("id"), body);
+    httpServer.send(status, "application/json", body);
+}
+
+// ────────────────────────────────────────────
 // 公開関数
 // ────────────────────────────────────────────
 
@@ -2063,6 +2195,12 @@ void initHttpServer() {
         PCM_HEADER_FINAL,
         PCM_HEADER_MODE,
         OTA_HEADER_OFFSET,
+        VIDEO_HEADER_FPS,
+        VIDEO_HEADER_MODE,
+        VIDEO_HEADER_LOOPS,
+        "Content-Length",
+        SD_HEADER_ID,
+        SD_HEADER_OFFSET,
         "Content-Type",
     };
     httpServer.collectHeaders(headerKeys, sizeof(headerKeys) / sizeof(headerKeys[0]));
@@ -2136,6 +2274,16 @@ void initHttpServer() {
     httpServer.on("/ota/status",   HTTP_GET,  handleOtaStatus);
     httpServer.on("/ota/begin",    HTTP_POST, handleOtaBegin);
     httpServer.on("/ota/data",     HTTP_POST, handleOtaData, handleOtaRaw);
+    httpServer.on("/video/play",   HTTP_POST, handleVideoPlay, handleVideoRaw);
+    httpServer.on("/video/status", HTTP_GET,  handleVideoStatus);
+    httpServer.on("/video/stop",   HTTP_POST, handleVideoStop);
+    // Files of the card from /status (sd_files.h). Local network only, like /ota.
+    httpServer.on("/sd/file",      HTTP_GET,  handleSdFile);
+    httpServer.on("/sd/delete",    HTTP_POST, handleSdDelete);
+    httpServer.on("/sd/upload/begin",  HTTP_POST, handleSdUploadBegin);
+    httpServer.on("/sd/upload/data",   HTTP_POST, handleSdUploadData, handleSdUploadRaw);
+    httpServer.on("/sd/upload/cancel", HTTP_POST, handleSdUploadCancel);
+    httpServer.on("/sd/upload/status", HTTP_GET,  handleSdUploadStatus);
     httpServer.on("/sd/list",      HTTP_GET,  handleSdList);
     httpServer.on("/sd/status",    HTTP_GET,  handleSdStatus);
     httpServer.on("/sd/diag",      HTTP_GET,  handleSdDiag);
@@ -2310,6 +2458,7 @@ static void handleSlideshow() {
 void handleHttpServer() {
     httpServer.handleClient();
     updateSlideshow();
+    serviceSdUpload();
 }
 
 void executeFirmwareCommand(FirmwareCommand& command) {

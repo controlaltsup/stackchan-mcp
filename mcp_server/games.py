@@ -57,6 +57,7 @@ ANSWER_START_S = 10.0  # time to start answering
 ANSWER_MAX_S = 22.0    # hard limit until the recording is ready
 MIC_BACK_S = 5.0       # the mic takes 1-2 s to come back after the robot talks
 # Below the autopilot lease (240 s): after this, no new question or round.
+GIVE_WAY_MAX_S = 30.0  # how long a game waits for another use of the robots
 GAME_LAST_START_S = 120.0
 HAND_PHOTOS = 10
 HAND_MAX_S = 8.0
@@ -245,12 +246,28 @@ class Games:
         self._say = say
         self._lights = lights
         self._sound = sound
+        self.asked = True  # False while the robots play on their own initiative
 
     # ---- helpers
 
+    def give_way(self) -> None:
+        """Let another use of the robots go first. A game the person asked for
+        waits and goes on (26-dic: any quick call from another chat, even one
+        that only reads the status, ended it without a word); one that the
+        robots started by themselves ends."""
+        if not is_autopilot_thread() or not person_busy():
+            return
+        if self.asked:
+            voice_log("juego: espero, alguien más está usando los robots")
+            deadline = time.monotonic() + GIVE_WAY_MAX_S
+            while time.monotonic() < deadline:
+                time.sleep(0.3)
+                if not person_busy(0.5):
+                    return
+        raise Stopped("alguien más está usando los robots")
+
     def say(self, robot: str, text: str, mood: str) -> None:
-        if is_autopilot_thread() and person_busy():
-            raise Stopped("la persona pidió otra cosa")
+        self.give_way()
         # Mics off while talking (crackle fix of 19-dic), also so the robots
         # never record each other as if it were the person's answer.
         with self.duo.mics_paused(("A", "B")):

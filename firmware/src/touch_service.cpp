@@ -16,6 +16,7 @@
 #include "idle_face.h"
 #include "led_service.h"
 #include "music_player.h"
+#include "video_service.h"
 #include "reminder_service.h"
 
 namespace {
@@ -207,6 +208,12 @@ void updateTouchService() {
             musicStop();
             recordEvent("music_stop", nowMs);
             lastClickZone = -2;  // a second tap must not become a double tap
+            return;
+        }
+        // A video too.
+        if (stopVideo("head touch")) {
+            recordEvent("video_stop", nowMs);
+            lastClickZone = -2;
             return;
         }
         // The photo slideshow too: the tap only ends it.

@@ -1,0 +1,27 @@
+Actualizacion de M5Unified - estado a 2026-12-26 12:17. NADA instalado en los robots.
+
+HECHO
+- firmware/platformio.ini y firmware/sr/platformio.ini: M5Unified 0.2.15 -> 0.2.20, M5GFX 0.2.21 -> 0.2.27 (SHA 93b480b). Sin cambios en src/.
+- m5stack-cores3 compila: RAM 102676 (31,3 %), flash 3053721 (46,6 %).
+  Mismo codigo con las versiones viejas: RAM 102132, flash 3031281.
+- Arreglo #308 (orden de las parejas de muestras) presente en Speaker_Class.cpp.
+- _speaker_enabled_cb_cores3 identica a la 0.2.15: rearmSpeakerAmpIfStarted sigue valiendo.
+- M5Unified 0.2.29 no compila con el StackChan-BSP fijado (0addef4): IOExpander_Base cambio en la 0.2.21.
+
+EN MARCHA (se pierde si se corta la sesion)
+- Compilacion de sr:                log C:/Users/David/AppData/Local/Temp/claude/s/151115721710/scratchpad/sr.log
+- Prueba 0.2.29 + M5GFX 0.2.36 + BSP e2f3b02 en copia aparte: C:/Users/David/AppData/Local/Temp/claude/s/151115721710/scratchpad/exp , log C:/Users/David/AppData/Local/Temp/claude/s/151115721710/scratchpad/exp.log
+- Revisor (subagente) sobre el cambio a 0.2.20: si se corta, hay que repetirlo.
+
+FALTA
+- Leer esos tres resultados, decidir version, mandar informe con md5.
+
+VOLVER ATRAS
+- tools_tmp/platformio.ini.bak-m5u -> firmware/platformio.ini
+- tools_tmp/platformio-sr.ini.bak-m5u -> firmware/sr/platformio.ini
+- Binarios de antes: tools_tmp/firmware-1140.bin.bak-m5u (y .elf), tools_tmp/firmware-sr.bin.bak-m5u
+- Revisor TERMINADO: sin bloqueantes (0.2.20).
+- Prueba 0.2.29+GFX 0.2.36+BSP e2f3b02: m5stack-cores3  SUCCESS   00:05:22.607
+- sr: ======================== [SUCCESS] Took 438.24 seconds ========================
+- Todo terminado. Queda decidir: 0.2.20 (preparada) o 0.2.29 (exige subir StackChan-BSP a e2f3b02 y otra revision).
+- Binarios preparados, sin instalar: tools_tmp/firmware-m5u0220.bin y tools_tmp/firmware-sr-m5u0220.bin

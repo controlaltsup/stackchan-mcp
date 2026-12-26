@@ -236,7 +236,86 @@ bool sdRemoveFile(const String& path) {
     BusLock lock;
     if (!lock.ok) return false;
     if (!SD.exists(path)) return true;
+    s_spaceValid = false;  // free space changed
     return SD.remove(path);
+}
+
+bool sdMakeDir(const char* dir) {
+    if (!sdAvailable()) return false;
+    BusLock lock;
+    if (!lock.ok) return false;
+    if (SD.exists(dir) || SD.mkdir(dir)) return true;
+    checkLostLocked();
+    return false;
+}
+
+bool sdIsFile(const String& path) {
+    if (!sdAvailable()) return false;
+    BusLock lock;
+    if (!lock.ok) return false;
+    struct stat st;
+    return stat((String("/sd") + path).c_str(), &st) == 0 && S_ISREG(st.st_mode);
+}
+
+bool sdWriteAt(const String& path, uint32_t offset, const uint8_t* data, size_t len) {
+    if (!sdAvailable()) return false;
+    BusLock lock;
+    if (!lock.ok) return false;
+    File f = SD.open(path, offset == 0 ? "w" : "r+");
+    if (!f) {
+        checkLostLocked();
+        return false;
+    }
+    const bool ok = f.size() >= offset && f.seek(offset) && f.write(data, len) == len;
+    f.close();
+    s_spaceValid = false;  // free space changed
+    if (!ok) checkLostLocked();
+    return ok;
+}
+
+int sdReadAt(const String& path, uint32_t offset, uint8_t* buf, size_t len, uint32_t* total) {
+    *total = 0;
+    if (!sdAvailable()) return SD_READ_FAILED;
+    BusLock lock;
+    if (!lock.ok) return SD_READ_BUSY;
+    File f = SD.open(path, FILE_READ);
+    if (!f || f.isDirectory()) {
+        if (f) f.close();
+        else checkLostLocked();
+        return SD_READ_FAILED;
+    }
+    const uint32_t size = f.size();
+    *total = size;
+    int got = 0;
+    if (offset < size) {
+        const size_t want = size - offset < len ? size - offset : len;
+        got = f.seek(offset) && f.read(buf, want) == want ? (int)want : SD_READ_FAILED;
+    }
+    f.close();
+    if (got < 0) checkLostLocked();
+    return got;
+}
+
+String sdFinishFile(const String& part, const String& dir, const String& name, uint32_t size) {
+    if (!sdAvailable()) return String();
+    BusLock lock;
+    if (!lock.ok) return String();
+    struct stat st;
+    if (stat((String("/sd") + part).c_str(), &st) != 0 || (uint32_t)st.st_size != size) {
+        checkLostLocked();
+        return String();
+    }
+    const int dot = name.lastIndexOf('.');
+    for (int i = 1; i <= 99; ++i) {
+        String path = dir + "/" + name;
+        if (i > 1) path = dir + "/" + name.substring(0, dot) + " (" + i + ")" + name.substring(dot);
+        if (SD.exists(path)) continue;
+        if (path.equalsIgnoreCase("/fotos/ultima.jpg")) continue;  // sdSaveLastPhoto() overwrites it
+        if (SD.rename(part, path)) return path;
+        break;
+    }
+    checkLostLocked();
+    return String();
 }
 
 bool sdExists(const String& path) {

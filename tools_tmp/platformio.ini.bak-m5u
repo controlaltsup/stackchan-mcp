@@ -1,0 +1,91 @@
+; PlatformIO Project Configuration File
+;
+;   Build options: build flags, source filter
+;   Upload options: custom upload port, speed and extra flags
+;   Library options: dependencies, extra library storages
+;   Advanced options: extra scripting
+;
+; Please visit documentation for the other options and examples
+; https://docs.platformio.org/page/projectconf.html
+
+[platformio]
+; Adding or removing a source file, or editing this file, makes PlatformIO wipe
+; .pio/build and compile everything again; the cache gives the unchanged objects back.
+build_cache_dir = .pio/cache
+
+[env:m5stack-cores3]
+platform = espressif32@7.0.0
+board = m5stack-cores3
+framework = arduino
+upload_speed = 1500000
+monitor_speed = 115200
+board_build.f_flash = 80000000L
+board_build.filesystem = spiffs
+board_build.partitions = default_16MB.csv
+extra_scripts =
+	pre:scripts/websocket_limits.py
+	pre:scripts/fw_version.py
+	pre:scripts/ota_key.py
+	post:scripts/build_cache.py
+build_unflags = 
+	-std=gnu++11
+build_flags = 
+	-O2
+	-std=gnu++17
+	-DCORE_DEBUG_LEVEL=0
+	-DUART_SCLK_DEFAULT=UART_SCLK_APB
+	-DBOARD_HAS_PSRAM
+	-mfix-esp32-psram-cache-issue
+	-DNODEBUG_WEBSOCKETS
+	-DWEBSOCKETS_TCP_TIMEOUT=2000
+	-DWEBSOCKETS_MAX_DATA_SIZE=131108
+lib_deps =
+	m5stack/M5Unified@0.2.15
+	bblanchon/ArduinoJson@7.4.3
+	; M5GFX 0.2.21 (pinned to the tag's commit SHA)
+	https://github.com/m5stack/M5GFX.git#5268353cffabd2925b87ed9bcc05ded4e22cc3d1
+	https://github.com/m5stack/StackChan-BSP.git#0addef4cf51d9f26c86ac553f0fdd2832d19a5e5
+	bitbank2/AnimatedGIF@2.2.3
+	links2004/WebSockets@2.7.2
+	adafruit/DHT sensor library@1.4.6
+	adafruit/Adafruit Unified Sensor@1.1.14
+	; Pulled in by StackChan-BSP with "*"; pinned to the installed versions
+	; because unit_service.cpp uses the NFC library directly.
+	m5stack/M5Unit-NFC@0.1.2
+	m5stack/M5UnitUnified@0.6.5
+	m5stack/M5Utility@0.3.1
+	m5stack/M5HAL@0.1.4
+	crankyoldgit/IRremoteESP8266@2.9.0
+	; MP3 decoder for SD music (arduino-esp32 3.x bundles libhelix; 2.0.x
+	; does not). v0.9.4 pinned to the tag's commit SHA.
+	https://github.com/pschatzmann/arduino-libhelix.git#6183305de92c6c8e445aa95116319b64963a6ad3
+lib_ldf_mode = deep
+check_tool = cppcheck
+check_skip_packages = yes
+check_flags = 
+	cppcheck: --enable=warning,style,performance,portability
+	cppcheck: --suppress=*:*/.pio/libdeps/*
+	cppcheck: --suppress=*:src/drivers/*
+
+[env:m5stack-cores3-public]
+extends = env:m5stack-cores3
+build_flags =
+	${env:m5stack-cores3.build_flags}
+	-DSTACKCHAN_USE_PUBLIC_CONFIG
+
+[env:native]
+platform = native@1.2.1
+test_framework = unity
+test_build_src = yes
+build_flags = 
+	-std=gnu++17
+	-Isrc
+	-Itest/support
+	-DSTACKCHAN_USE_PUBLIC_CONFIG
+build_src_filter = 
+	+<wav_parser.cpp>
+	+<face_names.cpp>
+	+<outbound_protocol.cpp>
+lib_deps =
+	bitbank2/AnimatedGIF@2.2.3
+	bblanchon/ArduinoJson@7.4.3

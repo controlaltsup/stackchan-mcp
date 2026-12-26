@@ -25,6 +25,20 @@ bool sdExists(const String& path);
 bool sdAppendFile(const String& path, const uint8_t* data, size_t len);
 // Deletes a file. True if it is gone (or was not there).
 bool sdRemoveFile(const String& path);
+
+// File manager (sd_files.cpp). Each call opens and closes the file under one
+// lock, so nothing stays open between the pieces of an upload or a download.
+bool sdMakeDir(const char* dir);         // creates the folder if it is missing
+bool sdIsFile(const String& path);       // exists and is not a folder
+// Writes at that byte of the file; offset 0 starts the file again.
+bool sdWriteAt(const String& path, uint32_t offset, const uint8_t* data, size_t len);
+// Bytes read (0 at the end), SD_READ_BUSY, or SD_READ_FAILED if it is not a file.
+static constexpr int SD_READ_FAILED = -1;
+static constexpr int SD_READ_BUSY = -2;
+int sdReadAt(const String& path, uint32_t offset, uint8_t* buf, size_t len, uint32_t* total);
+// Moves a finished upload to dir/name, or "name (2).ext" if it is taken.
+// Returns the final path; empty if the size is wrong or the card fails.
+String sdFinishFile(const String& part, const String& dir, const String& name, uint32_t size);
 // Keeps the last real photo on the card as /fotos/ultima.jpg (overwritten
 // each time). Written to /fotos/ultima.tmp first, so a failed write leaves
 // the previous photo intact. False without a card or with the bus busy.

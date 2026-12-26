@@ -12,10 +12,10 @@ from __future__ import annotations
 
 import random
 import time
+from collections.abc import Callable
 from contextlib import suppress
 
-from .activity import is_autopilot_thread, person_busy
-from .games import BEATS, Games, Stopped, voice_log
+from .games import BEATS, Games, voice_log
 
 SHOW_S = 2.0           # each board or choice stays this long
 WINS_NEEDED = 2
@@ -126,8 +126,7 @@ class RobotGames:
     def show(self, title: str, texts: dict[str, str]) -> None:
         """A text on each robot's screen for SHOW_S. Decoration: a robot whose
         screen is busy does not stop the game."""
-        if is_autopilot_thread() and person_busy():
-            raise Stopped("la persona pidió otra cosa")
+        self.games.give_way()
         for r, text in texts.items():
             with suppress(Exception):
                 self.duo.client(r).show_message(text, title, round(SHOW_S), retro=True)
@@ -135,8 +134,19 @@ class RobotGames:
 
     # ---- piedra, papel o tijera
 
-    def rps(self) -> str:
-        return self.games._play("Piedra, papel o tijera entre ellos", self._rps, ("A", "B"))
+    def _start(self, name: str, game: Callable[[], str], asked: bool) -> str:
+        self.games.asked = asked
+        try:
+            result = self.games._play(name, game, ("A", "B"))
+        finally:
+            self.games.asked = True
+        if "terminado antes" in result:
+            voice_log(f"juego: {result}")
+        return result
+
+    def rps(self, asked: bool = True) -> str:
+        """asked: the person wants it now; False = the autopilot's own idea."""
+        return self._start("Piedra, papel o tijera entre ellos", self._rps, asked)
 
     def _rps(self) -> str:
         say, name = self.games.say, self.names
@@ -171,8 +181,8 @@ class RobotGames:
 
     # ---- tres en raya
 
-    def three(self) -> str:
-        return self.games._play("Tres en raya entre ellos", self._three, ("A", "B"))
+    def three(self, asked: bool = True) -> str:
+        return self._start("Tres en raya entre ellos", self._three, asked)
 
     def _three(self) -> str:
         say, name = self.games.say, self.names

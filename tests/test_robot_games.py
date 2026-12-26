@@ -18,6 +18,9 @@ class FakeClient:
     def __init__(self, shown, robot):
         self.shown, self.robot = shown, robot
 
+    def audio_status(self, timeout):
+        return {}
+
     def show_message(self, text, title, seconds, retro):
         assert retro  # black screen, green letters
         self.shown.append((self.robot, title, text, seconds))
@@ -108,11 +111,19 @@ def test_end_phrases_do_not_repeat():
     assert all(line.count("{}") == 1 for line in rg.WIN_LINES)
 
 
-def test_stops_if_the_person_wants_something(monkeypatch):
+def test_a_game_asked_for_waits_and_their_own_ends(monkeypatch):
+    """26-dic: a quick call from another chat ended the game that the person had asked for."""
     robots, shown, _, _ = make(monkeypatch)
-    monkeypatch.setattr(rg, "is_autopilot_thread", lambda: True)
-    monkeypatch.setattr(rg, "person_busy", lambda: True)
-    assert "terminado antes" in robots.three() and not shown
+    monkeypatch.setattr(g, "voice_log", lambda m: None)
+    monkeypatch.setattr(g, "is_autopilot_thread", lambda: True)
+    busy = iter([False, False, True, True, True])
+    monkeypatch.setattr(g, "person_busy", lambda recent_s=3.0: next(busy, False))
+    assert "terminado antes" not in robots.rps() and shown
+    shown.clear()
+    monkeypatch.setattr(g, "person_busy", lambda recent_s=3.0: True)
+    assert "terminado antes" in robots.three(asked=False) and not shown
+    monkeypatch.setattr(g, "GIVE_WAY_MAX_S", 0.05)
+    assert "terminado antes" in robots.three() and not shown  # busy for too long
     assert g._game_lock.acquire(blocking=False)
     g._game_lock.release()
 
@@ -140,7 +151,7 @@ def test_spoken_order():
 def test_spoken_order_plays(monkeypatch):
     monkeypatch.setenv("STACKCHAN_VOICE_COMMANDS", "0")
     played = []
-    tools = {k: (lambda k=k: played.append(k) or f"{k}\nlog") for k in ("robots_rps", "robots_three")}
+    tools = {k: (lambda k=k, asked=True: played.append(k) or f"{k}\nlog") for k in ("robots_rps", "robots_three")}
     auto = duo_mod.Autopilot(FakeDuo(), tools)
     for text in ("Chicos, jugad a tres en raya", "Chicos, jugad", "Chicos, jugad"):
         auto.run_order(parse_order(text), "A")
@@ -151,7 +162,7 @@ def test_spoken_order_plays(monkeypatch):
 def test_autopilot_alternates_the_two_games(monkeypatch, first):
     monkeypatch.setenv("STACKCHAN_VOICE_COMMANDS", "0")
     played = []
-    tools = {k: (lambda k=k: played.append(k) or f"{k}\nlog") for k in ("robots_rps", "robots_three")}
+    tools = {k: (lambda k=k, asked=True: played.append(k) or f"{k}\nlog") for k in ("robots_rps", "robots_three")}
     tools["look"] = lambda **k: "ok"
     auto = duo_mod.Autopilot(FakeDuo(), tools)
     monkeypatch.setattr(duo_mod.time, "sleep", lambda s: None)

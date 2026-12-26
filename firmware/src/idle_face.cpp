@@ -10,6 +10,7 @@
 #include "brightness_service.h"
 #include "led_service.h"
 #include "time_service.h"
+#include "video_service.h"
 #include <Preferences.h>
 
 static uint32_t s_lastActivityMs = 0;
@@ -135,6 +136,7 @@ static void setAutoFace(WhaleFace face) {
 
 void enterSleepMode() {
     if (s_sleepMode) return;
+    stopVideo("sleep");
     WhaleFace current = WHALE_CALM;
     if (whaleFaceFromName(getCurrentFaceName(), &current)) {
         // Automatic or short-lived faces come back as calm.

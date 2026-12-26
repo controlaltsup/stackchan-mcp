@@ -61,6 +61,14 @@ bool showJpegFullScreen(const uint8_t* jpegData, size_t jpegLen, uint32_t durati
 bool isProgressiveJpeg(const uint8_t* jpegData, size_t jpegLen);
 // PSRAM a photo may use: what is free now minus 3 MB kept for voice, music and camera.
 size_t photoSparePsram();
+// Hands the whole screen to someone who draws by themselves (video_service):
+// the face and its overlays stay off for up to durationMs. Returns an id
+// (0 = not available). Before each drawing, under lockDisplayBus(), ask
+// ownsScreen(id): it is false once the time is over or something else (a card,
+// a message, a photo) took the screen.
+uint32_t holdScreen(uint32_t durationMs);
+bool ownsScreen(uint32_t id);
+void releaseScreen(uint32_t id);  // the face comes back, unless someone else has the screen
 bool showColourScreen(uint8_t r, uint8_t g, uint8_t b, uint32_t durationMs);
 // Boot only (before Wi-Fi): show title/body in the overlay style plus a
 // small footer line for durationMs, blocking. Stays on screen afterwards

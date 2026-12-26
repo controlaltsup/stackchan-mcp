@@ -857,6 +857,27 @@ bool showJpegFullScreen(const uint8_t* jpegData, size_t jpegLen, uint32_t durati
     return true;
 }
 
+uint32_t holdScreen(uint32_t durationMs) {
+    if (display_mutex == nullptr || bootSplashHolding()) return 0;
+    uint32_t id = overlay_gen.fetch_add(1) + 1;
+    if (id == 0) id = overlay_gen.fetch_add(1) + 1;  // 0 means "none"
+    camera_preview_until_ms.store(millis() + durationMs);
+    camera_preview_active.store(true);
+    return id;
+}
+
+bool ownsScreen(uint32_t id) {
+    return id != 0 && camera_preview_active.load() && overlay_gen.load() == id &&
+           !previewDeadlineReached(millis(), camera_preview_until_ms.load());
+}
+
+void releaseScreen(uint32_t id) {
+    // Whoever takes the screen changes the id first and the deadline later: if
+    // the deadline moved since it was read here, it is theirs and stays.
+    uint32_t until = camera_preview_until_ms.load();
+    if (ownsScreen(id)) camera_preview_until_ms.compare_exchange_strong(until, millis());
+}
+
 bool showColourScreen(uint8_t r, uint8_t g, uint8_t b, uint32_t durationMs) {
     if (display_mutex == nullptr || bootSplashHolding()) {
         return false;

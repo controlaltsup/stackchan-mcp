@@ -203,10 +203,11 @@ def is_hallucination(transcript: str) -> bool:
 
 # Hint for Whisper with the words of the orders, so it writes "baila" and not
 # "maila" (19-dic). STACKCHAN_VOICE_PROMPT overrides it; "0" turns it off.
+# "¿qué recuerdas?" is not in it: "¿qué hora es?" was written that way (25-dic).
 WHISPER_HINT = ("David, Leti, chicos: baila, bailad, hablad entre vosotros, cuéntame un chiste, "
-                "una noticia, saca una foto, miraos, mírame, qué hora es, jugamos al trivial, "
-                "piedra, papel o tijera, silencio, despertad, cantad un villancico, "
-                "recuerda que, ¿qué recuerdas?, olvida eso, ¿cómo estás?")
+                "una noticia, saca una foto, miraos, mírame, ¿qué hora es?, jugamos al trivial, "
+                "piedra, papel o tijera, jugad entre vosotros, tres en raya, silencio, despertad, cantad un villancico, "
+                "recuerda que, olvida eso, ¿cómo estás?")
 
 
 def whisper_hint() -> str | None:
@@ -231,8 +232,29 @@ def find_name(text: str) -> tuple[str | None, str]:
     return best[2], text[best[1]:].strip()
 
 
+# "Jugad" (you two) is for them to play against each other (26-dic); "jugamos"
+# or "jugad conmigo" is with the person. "Jugad a tres en raya" was heard as
+# "Juga, está interesante", so "juga" counts too.
+_THREE_RE = re.compile(r"\b(?:tres|3) en (?:raya|rayas|ralla|rallas|linea)\b")
+_YOU_PLAY_RE = re.compile(r"\b(?:jugad|juga|jugat|jugaz)\b|\bj(?:ug|ueg)\w* .*\bentre (?:vosotros|vosotras|ustedes|ellos|los dos)\b"
+                          r"|\bjueg(?:uen|an) (?:los dos|juntos)\b")
+_WITH_ME_RE = re.compile(r"\b(?:conmigo|trivial\w*|preguntas)\b")
+
+
+def parse_robot_game(text: str) -> str | None:
+    """"raya", "piedra" or "" (any) if they are told to play between them, else None."""
+    if _THREE_RE.search(text):
+        return "raya"
+    if _YOU_PLAY_RE.search(text) and not _WITH_ME_RE.search(text):
+        return "piedra" if re.search(r"\b(?:piedra|papel|tijera)", text) else ""
+    return None
+
+
 def parse_command(text: str) -> tuple[str | None, str]:
     """(command, arg) for normalized text without the name."""
+    game = parse_robot_game(text)
+    if game is not None:
+        return "juegan", game
     for cmd, regex in _COMMAND_RE:
         if regex.search(text):
             if cmd == "volumen":

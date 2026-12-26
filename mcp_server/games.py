@@ -549,21 +549,26 @@ class Games:
                 + "\n".join(log))
 
 
-def register_games(mcp: Any, games: Games, safe: Callable[[Callable[[], str]], str]) -> None:
+def register_games(mcp: Any, games: Games, safe: Callable[[Callable[[], str]], str], robots: Any) -> None:
     from .trivial_week import start
     start(voice_log)  # this week's new questions, checked at every start
 
     @mcp.tool()
     def stackchan_duo_play(game: str = "trivial", robot: str = "A", rounds: int = 3) -> str:
-        """Juega con la persona, que está delante de los robots.
+        """Juega con la persona, que está delante de los robots, o que jueguen ellos solos.
         game: "trivial" (Leti hace preguntas frikis, David da pistas malas y la persona
         contesta de viva voz a Leti) o "piedra" (piedra, papel o tijera: la persona enseña
         la mano a la cámara de robot, A = David o B = Leti, y los dos reaccionan).
+        Entre ellos, sin la persona: "tres en raya" (tablero en las pantallas) o "piedra" con robot="both".
         rounds: preguntas o rondas, 1-5. Tarda de uno a tres minutos y devuelve el resultado.
         Por voz: «Leti, jugamos al trivial» / «David, piedra, papel o tijera»."""
         key = normalize(game)
         if key.startswith("trivia"):
             return safe(lambda: games.trivial(rounds))
         if key.startswith(("piedra", "papel", "tijera")):
+            if robot.strip().lower() in ("both", "ambos", "los dos"):
+                return safe(robots.rps)
             return safe(lambda: games.rps(robot, rounds))
-        return "❌ game: trivial o piedra"
+        if "raya" in key:
+            return safe(robots.three)
+        return "❌ game: trivial, piedra o tres en raya"

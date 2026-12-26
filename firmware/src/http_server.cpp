@@ -1424,7 +1424,11 @@ static void handleMessage() {
     if (seconds > 60) seconds = 60;
     wakeForCommand();
     noteActivity(0);
-    const bool shown = showTextOverlay(title, text, (uint32_t)seconds * 1000UL);
+    // {"style":"retro"}: black screen and green letters, like the boot greeting.
+    const bool retro = strcmp(doc["style"] | "", "retro") == 0;
+    const uint32_t shownMs = (uint32_t)seconds * 1000UL;
+    const bool shown = retro ? showRetroOverlay(title, text, shownMs) != 0
+                             : showTextOverlay(title, text, shownMs);
     Serial.printf("[HTTP] POST /message (%d s) %s\n", seconds, shown ? "shown" : "screen busy");
     if (!shown) {
         sendJsonError(503, "screen busy");

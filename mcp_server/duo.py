@@ -70,6 +70,7 @@ from .news import (DEFAULT_NEWS_RSS, fetch_all_headlines, fetch_random_headline,
                    parse_answer, remember_told)
 from .notices import Notices, register_notices
 from .radio import set_dance_buttons
+from .robot_games import RobotGames
 from .stackchan_client import StackchanClient
 from .stackchan_config import PCM_SAMPLE_RATE, VALID_FACES, StackchanConfig
 from .voice_commands import Order, VoiceListener, find_name, has_s_sound, time_in_words, voice_log, whisper_hint
@@ -863,6 +864,7 @@ CHOREOGRAPHIES = {
     "duelo": "duelo de baile: reto y respuesta cada vez más rápidos y más agudos, y al final hacen las paces",
     "marea": "marea: una ola de luz y de cabeza que pasa de un robot al otro, ida y vuelta",
 }
+GAME_MIN_INTERVAL = 1500.0    # they play against each other at most every 25 min
 CHOREO_MIN_INTERVAL = 1200.0  # the autopilot plays one at most every 20 min
 BUTTON_WAIT_S = 15.0          # a button in /status waits this long for a running scene
 FIND_MIN_INTERVAL = 1800.0    # the infrared "buscarse" scene at most every 30 min
@@ -2160,7 +2162,8 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
         return safe(lambda: "🖼️ " + each(robot, "/sd/slideshow", one, None if act == "status" else "carrusel"))
 
     games = Games(duo, stackchan_duo_say, stackchan_duo_lights, stackchan_duo_sound)
-    register_games(mcp, games, safe)
+    robot_games = RobotGames(games, ROBOT_NAMES)
+    register_games(mcp, games, safe, robot_games)
     cats = CatWatch(duo, stackchan_duo_dialogue, ROBOT_NAMES)
     register_cats(mcp, cats, safe, image_cls)
 
@@ -2192,6 +2195,8 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
     auto = Autopilot(duo, {
         "trivial": games.trivial,
         "rps": games.rps,
+        "robots_rps": robot_games.rps,
+        "robots_three": robot_games.three,
         "find_me": stackchan_duo_find_me,
         "seek": stackchan_duo_seek,
         "dialogue": stackchan_duo_dialogue,
@@ -2291,7 +2296,7 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
     @mcp.tool()
     def stackchan_duo_autopilot(enabled: bool | None = None) -> str:
         """Modo automático: si nadie usa los robots, cada 1-3 minutos hacen solos
-        una escena al azar (diálogo, baile, efecto en cadena, miradas...).
+        una escena al azar (diálogo, baile, efecto en cadena, miradas, una partida entre ellos...).
         enabled=True lo enciende, False lo apaga, vacío solo muestra el estado."""
         try:
             if enabled is True:
@@ -2890,6 +2895,8 @@ class Autopilot:
         self.last = "ninguna todavía"
         self.last_titular = -TITULAR_MIN_INTERVAL  # monotonic time of the last "titular" question
         self.last_choreo = time.monotonic()  # first choreography no sooner than 20 min after start
+        self.last_game = time.monotonic() - GAME_MIN_INTERVAL + 300.0  # first game 5 min after start
+        self.next_game = random.choice(["robots_rps", "robots_three"])  # then they take turns
         self.last_find = time.monotonic()  # first infrared search no sooner than 30 min after start
         self.last_seek = time.monotonic()  # camera search ("verse") no sooner than 30 min after start
         self.last_find_me = time.monotonic()  # looking for the person ("buscarte"), at most every 20 min
@@ -3235,6 +3242,9 @@ class Autopilot:
         if time.monotonic() - self.last_choreo >= CHOREO_MIN_INTERVAL:
             kinds.append("coreografia")
             weights.append(2)
+        if "robots_three" in self.tools and time.monotonic() - self.last_game >= GAME_MIN_INTERVAL:
+            kinds.append("juego")  # against each other (person asked 25-dic)
+            weights.append(2)
         if (self.auto_find and "find" in self.tools
                 and time.monotonic() - self.last_find >= FIND_MIN_INTERVAL):
             kinds.append("buscarse")
@@ -3288,6 +3298,8 @@ class Autopilot:
         if kind == "buscarse":
             self.last_find = time.monotonic()
             return self.play_find()
+        if kind == "juego":
+            return self.play_each_other()
         if kind == "coreografia":
             self.last_choreo = time.monotonic()
             name = random.choice(list(CHOREOGRAPHIES))
@@ -3337,6 +3349,13 @@ class Autopilot:
         tools["pose"](face_a=random.choice(faces), face_b=random.choice(faces),
                       led_a=led_pick("A"), led_b=led_pick("B"))
         return "caras y luces"
+
+    def play_each_other(self, game: str = "") -> str:
+        """The robots play between them; game "raya", "piedra" or "" (take turns)."""
+        name = {"raya": "robots_three", "piedra": "robots_rps"}.get(game, self.next_game)
+        self.last_game = time.monotonic()
+        self.next_game = "robots_rps" if name == "robots_three" else "robots_three"
+        return self.tools[name]().splitlines()[0]
 
     # ---- mood and memories (23-dic) ------------------------------------------
 
@@ -3930,6 +3949,11 @@ class Autopilot:
             self._speak(duo.other(speaker), "¡Ha quedado genial!", "contento")
             self._speak(speaker, "Te la he guardado en la carpeta de fotos.", "contento")
             return f"foto ({saved or 'sin guardar'})"
+        if cmd == "juegan":  # "jugad": between them (26-dic)
+            result = self.play_each_other(order.arg)
+            if result.startswith("❌"):
+                self._speak(speaker, "Uy, ahora no podemos jugar.", "triste")
+            return f"juegan entre ellos: {result}"
         if cmd == "juego":  # "¿jugamos?": one of the two games
             cmd = random.choice(["trivial", "piedra"])
         if cmd in ("trivial", "piedra"):

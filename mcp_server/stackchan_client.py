@@ -381,8 +381,13 @@ class StackchanClient:
             kwargs["json_body"] = body
         return self.request(method, f"{self.base_url}{path}", **kwargs).json()
 
-    def show_message(self, text: str, title: str = "Aviso", seconds: int = 5) -> dict:
-        return self._json("post", "/message", {"text": text, "title": title, "seconds": int(seconds)})
+    def show_message(self, text: str, title: str = "Aviso", seconds: int = 5, retro: bool = False) -> dict:
+        """retro: black screen and green letters, like the boot greeting (firmware
+        before 26-dic ignores it and shows the usual blue card)."""
+        body: dict = {"text": text, "title": title, "seconds": int(seconds)}
+        if retro:
+            body["style"] = "retro"
+        return self._json("post", "/message", body)
 
     def subtitles(self, enabled: bool | None = None, size_pct: int | None = None) -> dict:
         if enabled is None and size_pct is None:

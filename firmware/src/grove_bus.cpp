@@ -16,7 +16,7 @@ static bool s_isGpio[GROVE_PORT_COUNT] = { false, false, false };
 
 static void floatPins(GrovePort port) {
     if (port == GROVE_NONE) return;
-#if STACKCHAN_SR_ENABLED
+#if GROVE_I2C_USES_WIRE
     // GroveI2C.release() already left the pins as floating inputs; pinMode()
     // here would make the peripheral manager free Wire's I2C bus.
     return;

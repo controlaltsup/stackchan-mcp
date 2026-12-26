@@ -3,17 +3,23 @@
 #include <Arduino.h>
 #include <driver/i2c.h>
 
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+#define GROVE_I2C_USES_WIRE 1
+#else
+#define GROVE_I2C_USES_WIRE 0
+#endif
+
 // I2C master on the Grove ports, with the same calls as M5.Ex_I2C.
 //
-// Normal firmware (arduino-esp32 2.0.x): forwards to M5.Ex_I2C, as before.
-// Voice firmware (arduino-esp32 3.x, STACKCHAN_SR_ENABLED): M5GFX's
-// register-level I2C code gets no ACK from any Grove unit on that core, so
-// the ports are driven through Arduino's Wire (I2C0) instead.
+// arduino-esp32 2.0.x: forwards to M5.Ex_I2C.
+// arduino-esp32 3.x (both firmwares): M5GFX's register-level I2C code got no
+// ACK from any Grove unit on that core (seen in the voice build with M5GFX
+// 0.2.21), so the ports are driven through Arduino's Wire (I2C0) instead.
 //
 // Pattern support: start(addr,false) + write()* + stop()  (write; with no
 // write it is a probe), start(addr,true) + read() + stop(), readRegister(),
 // writeRegister8(). stop() returns whether the device ACKed.
-// Every start() must be closed by stop(): in the voice build an open write
+// Every start() must be closed by stop(): with Wire an open write
 // keeps Wire's lock and the next bus call would wait forever.
 class GroveI2cBus {
 public:

@@ -2,8 +2,8 @@
 
 GroveI2cBus GroveI2C;
 
-#if STACKCHAN_SR_ENABLED
-// ── Voice firmware: Arduino Wire on I2C0 ────────────────────────────────────
+#if GROVE_I2C_USES_WIRE
+// ── arduino-esp32 3.x: Arduino Wire on I2C0 ─────────────────────────────────
 #include <Wire.h>
 #include <driver/gpio.h>
 #include <esp_rom_gpio.h>
@@ -171,7 +171,7 @@ bool GroveI2cBus::writeRegister8(uint8_t addr, uint8_t reg, uint8_t val, uint32_
 }
 
 #else
-// ── Normal firmware: M5.Ex_I2C (unchanged behaviour) ────────────────────────
+// ── arduino-esp32 2.0.x: M5.Ex_I2C ──────────────────────────────────────────
 #include <M5Unified.h>
 
 bool GroveI2cBus::begin(i2c_port_t port, int sda, int scl) { return M5.Ex_I2C.begin(port, sda, scl); }

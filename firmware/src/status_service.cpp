@@ -116,6 +116,8 @@ void buildStatusJson(JsonDocument& doc) {
     fw["built"] = __DATE__ " " __TIME__;
 #if STACKCHAN_SR_ENABLED
     fw["variant"] = "voz (ESP-SR, arduino-esp32 3.x)";
+#elif ESP_ARDUINO_VERSION_MAJOR >= 3
+    fw["variant"] = "normal (arduino-esp32 3.x)";
 #else
     fw["variant"] = "normal (arduino-esp32 2.0.x)";
 #endif

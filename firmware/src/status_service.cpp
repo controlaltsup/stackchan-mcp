@@ -363,8 +363,9 @@ button[data-p="/led"]{color:#fff;border-color:transparent;text-shadow:0 1px 1px 
 code{font-size:12px;font-family:var(--mono)}small{color:var(--mute)}
 select,input{font:inherit;font-size:13px;padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:var(--card2);color:var(--fg)}input:focus,select:focus{outline:2px solid var(--acc);outline-offset:-1px}
 #acc,#bai,#fil{margin:16px 20px 14px}#acc>h2,#bai>h2,#fil>h2{font-size:12px}
-.fl{max-height:300px;overflow:auto}.fr{display:flex;gap:6px;align-items:center;padding:5px 0;border-top:1px solid var(--line);font-size:13px}.fr span{flex:1;min-width:0;overflow-wrap:anywhere}.fr small{white-space:nowrap}.fr button{padding:3px 9px}
+.fl{max-height:300px;overflow:auto}.fr{display:flex;gap:6px;align-items:center;padding:5px 0;border-top:1px solid var(--line);font-size:13px}.fr{flex-wrap:wrap}.fb{display:flex;gap:6px;margin-left:auto}#fil .ag{grid-template-columns:repeat(auto-fill,minmax(min(480px,100%),1fr))}.fr span{flex:1 1 130px;min-width:0;overflow-wrap:anywhere}.fr small{white-space:nowrap}.fr button{padding:3px 9px}
 #fpr{width:200px;accent-color:var(--acc)}#fres{color:var(--mute);font-size:12px;margin-top:10px}
+#fdl{background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:var(--r);padding:14px;max-width:min(94vw,900px)}#fdl::backdrop{background:rgba(0,0,0,.6)}#fdl img{display:block;max-width:100%;max-height:70vh;margin:0 auto 10px;border-radius:6px}#fdl p{margin:0 0 8px;overflow-wrap:anywhere}
 .ag{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(330px,1fr))}
 .ac{background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
 .ac h3{display:flex;align-items:baseline;gap:8px;font-size:13px;margin:0 0 6px;color:var(--fg);font-weight:700}.ac h3 small{font-weight:400;font-size:12px}
@@ -374,6 +375,32 @@ select,input{font:inherit;font-size:13px;padding:5px 8px;border:1px solid var(--
 .vg{margin-bottom:10px}.vg .sl{width:220px;flex:0 1 220px}.sl{accent-color:var(--acc);width:120px;flex:0 1 120px;min-width:80px}.slv{min-width:44px;font-variant-numeric:tabular-nums}
 #ares,#bres{font-family:var(--mono)}#bres{color:var(--mute);font-size:12px;margin-top:10px}
 section.new{animation:hl 1.8s ease-out}@keyframes hl{from{box-shadow:0 0 0 3px var(--acc)}to{box-shadow:var(--sh)}}
+/* Button layout (26-dic): full rows without holes, a label column, and labels on
+   top when the card is narrow (phone, or three cards side by side). */
+.ac{container-type:inline-size;min-width:0}
+#acc>.ag,#bai>.ag,#fil>.ag{grid-template-columns:minmax(0,1fr)}.ac.full{grid-column:1/-1}
+@media(min-width:760px){#acc>.ag,#bai>.ag,#fil>.ag{grid-template-columns:repeat(2,minmax(0,1fr))}#bai .ac:first-child{grid-row:span 2}}
+@media(min-width:1100px){#acc>.ag{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.ab{position:relative;padding-left:104px;min-height:44px}.ab b{position:absolute;left:0;top:6px;width:98px;line-height:32px}
+.ab:has(>b:empty){border-top:0;padding-top:0}.ab:has(>#rmsg:empty){display:none}.ab>small:empty{display:none}.ab:not(:has(>b)){padding-left:0}
+.bg{display:flex;flex-wrap:wrap;gap:6px;flex:1 1 100%;min-width:0}.bg>button{flex:1 1 22%;padding-left:4px;padding-right:4px}.bg.c3>button{flex-basis:30%}.bg+small{flex:1 1 100%}
+.pad{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;flex:1 1 100%}.pad>button{padding-left:4px;padding-right:4px}.pad>:first-child,.pad>:last-child{grid-column:2}.pad>:nth-child(2){grid-column:1}
+.ac .ab>select,.ac .ab>button,.ac .ab>input:not([type=number]){flex:1 1 auto;min-width:0}.ac .ab>input[type=range]{flex:1 1 70px;width:70px!important;min-width:0}.ab>input[type=file]{max-width:100%}
+#fin,#amsg,#arem{flex:1 1 120px!important;min-width:0;width:120px}#rrm{flex:0 0 auto!important}
+.ac h3 button{margin-left:auto;flex:0 0 auto;padding:3px 10px;font-weight:400}
+@container (max-width:460px){.ab:not(:has(>.tg)){padding-left:0}.ab:not(:has(>.tg)) b{position:static;flex:1 1 100%;width:auto;line-height:1.4}.ab b:empty{display:none}}
+@container (max-width:340px){.ab:has(>.tg){padding-left:0}.ab:has(>.tg) b{position:static;flex:1 1 100%;width:auto;line-height:1.4}}
+@container (min-width:700px){.two{display:grid;grid-template-columns:1fr 1fr;column-gap:24px}.two .ab{border-top:0}.two .ab:has(>b:empty){padding-top:6px}}
+h2+.ab{border-top:0;padding-top:0}h2+.ab b{top:0}.vg .sl{flex:1 1 160px}
+.fr{flex-wrap:wrap;justify-content:flex-end}.fr span{flex:1 1 150px}
+@media(pointer:coarse){button,select,.ab input:not([type=range],[type=checkbox]),.fr button{min-height:40px}}
+@media(max-width:599px){header{position:static;padding:10px 12px}#acc,#bai,#fil{margin:10px 10px;padding:12px 10px}main{padding:0 10px 20px;grid-template-columns:minmax(0,1fr)}.ac{padding:10px}select,input{font-size:16px}.fr span{flex-basis:100%}header .hd{flex-wrap:wrap;min-width:0}.vg>small{flex:1 1 100%}#gvol{flex:1 1 90px}}
+@container (max-width:285px){.bg:not(.c3)>button{flex-basis:45%}}@container (max-width:330px){[data-theme=retro] .bg:not(.c3)>button{flex-basis:45%}}
+/* Data cards: the 24 h graph takes two columns and the photo what is left of the last row. */
+#ph{max-width:640px}
+@media(min-width:600px){main{grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-flow:dense}main .wide{grid-column:span 2}.gr{display:grid;grid-template-columns:1fr 1fr;column-gap:20px}}
+@media(min-width:900px){main{grid-template-columns:repeat(3,minmax(0,1fr))}main:has(.wide)>:last-child{grid-column:span 2}}
+@media(min-width:1200px){main{grid-template-columns:repeat(4,minmax(0,1fr))}main:has(.wide)>:last-child{grid-column:span 3}}
 /* Retro: 80s green phosphor terminal */
 [data-theme=retro]{--bg:#020a02;--card:#041204;--card2:#031003;--fg:#39ff6a;--mute:#1fae45;--line:#145c25;--ok:#7dff9b;--bad:#ff5f3a;--acc:#39ff6a;--acc2:#a8ffbd;--btn:#041204;--btnfg:#39ff6a;--r:0;--sh:none;--font:"Courier New",ui-monospace,Consolas,monospace;--mono:var(--font)}
 [data-theme=retro] body{text-shadow:0 0 4px rgba(57,255,106,.55);text-transform:uppercase;letter-spacing:.03em}
@@ -392,21 +419,13 @@ section.new{animation:hl 1.8s ease-out}@keyframes hl{from{box-shadow:0 0 0 3px v
 <div class="ab vg"><b>🔊 Volumen</b><input id="gvol" class="sl" type="range" min="5" max="100" step="1" value="78" title="Volumen de todo: voz, radio, música SD y sonidos"><span id="gvolv" class="slv">—</span><small>voz, radio, música SD y sonidos</small></div>
 <div class="ag">
 <div class="ac"><h3>Cara y reposo</h3>
-<div class="ab"><b>Cara</b><button data-p="/face" data-b='{"face":"happy"}'>Feliz</button><button data-p="/face" data-b='{"face":"calm"}'>Tranquila</button><button data-p="/face" data-b='{"face":"shy"}'>Tímida</button><button data-p="/face" data-b='{"face":"smug"}'>Pícara</button><button data-p="/face" data-b='{"face":"pouty"}'>Enfado</button><button data-p="/face" data-b='{"face":"sad"}'>Triste</button><button data-p="/face" data-b='{"face":"sleepy"}'>Sueño</button><button data-p="/face" data-b='{"face":"dizzy"}'>Mareo</button></div>
-<div class="ab"><b>Reposo</b><button data-p="/standby" data-b='{"level":"off"}'>Quieto</button><button data-p="/standby" data-b='{"level":"calm"}'>Tranquilo</button><button data-p="/standby" data-b='{"level":"normal"}'>Normal</button><button data-p="/standby" data-b='{"level":"lively"}'>Animado</button></div>
+<div class="ab g"><b>Cara</b><div class="bg"><button data-p="/face" data-b='{"face":"happy"}'>Feliz</button><button data-p="/face" data-b='{"face":"calm"}'>Tranquila</button><button data-p="/face" data-b='{"face":"shy"}'>Tímida</button><button data-p="/face" data-b='{"face":"smug"}'>Pícara</button><button data-p="/face" data-b='{"face":"pouty"}'>Enfado</button><button data-p="/face" data-b='{"face":"sad"}'>Triste</button><button data-p="/face" data-b='{"face":"sleepy"}'>Sueño</button><button data-p="/face" data-b='{"face":"dizzy"}'>Mareo</button></div></div>
+<div class="ab g"><b>Reposo</b><div class="bg"><button data-p="/standby" data-b='{"level":"off"}'>Quieto</button><button data-p="/standby" data-b='{"level":"calm"}'>Tranquilo</button><button data-p="/standby" data-b='{"level":"normal"}'>Normal</button><button data-p="/standby" data-b='{"level":"lively"}'>Animado</button></div></div>
 <div class="ab"><b>Estado</b><label class="tg"><input type="checkbox" id="tsl" checked><span></span></label><small id="tsll">despierto</small></div>
 </div>
-<div class="ac"><h3>Luces y pantalla</h3>
-<div class="ab"><b>Luces</b><button data-p="/led" data-b='{"r":255,"g":0,"b":0}' style="background:#c0392b">Rojo</button><button data-p="/led" data-b='{"r":0,"g":200,"b":0}' style="background:#1f8a4c">Verde</button><button data-p="/led" data-b='{"r":0,"g":80,"b":255}' style="background:#2f6fdf">Azul</button><button data-p="/led" data-b='{"r":255,"g":120,"b":0}' style="background:#d97a00">Naranja</button><button data-p="/led" data-b='{"r":200,"g":0,"b":255}' style="background:#8e44ad">Morado</button><button data-p="/led" data-b='{"r":255,"g":255,"b":255}' style="background:#888">Blanco</button><button data-p="/led" data-b='{"rainbow":true}' style="background:linear-gradient(90deg,#e74c3c,#f39c12,#f1c40f,#2ecc71,#3498db,#9b59b6)">Arcoíris</button><button data-p="/led" data-b='{"r":0,"g":0,"b":0}' style="background:#333">Apagar</button></div>
-<div class="ab"><b>Efectos</b><button data-p="/led" data-b='{"effect":"breathe"}' style="background:radial-gradient(circle,#7fb2ff,#1c3f8a)">Respirar</button><button data-p="/led" data-b='{"effect":"wave"}' style="background:linear-gradient(90deg,#111,#2f6fdf,#9fd0ff)">Ola</button><button data-p="/led" data-b='{"effect":"rainbow"}' style="background:conic-gradient(#e74c3c,#f1c40f,#2ecc71,#3498db,#9b59b6,#e74c3c)">Arcoíris girando</button><button data-p="/led" data-b='{"effect":"random"}' style="background:linear-gradient(135deg,#e84393,#f39c12,#00b894,#0984e3)">Aleatorio</button><button data-p="/led" data-b='{"effect":"none"}' style="background:#555">Parar efecto</button><small>Respirar y Ola usan el color puesto (con las luces apagadas, el de cada robot: David azul, Leti rosa).</small></div>
-<div class="ab"><b>Brillo auto</b><label class="tg"><input type="checkbox" id="tab"><span></span></label><input id="abr" type="range" min="10" max="255" value="65" style="width:120px"><button id="abrb">Fijar brillo</button></div>
-<div class="ab"><b>Subtítulos</b><label class="tg"><input type="checkbox" id="tsu"><span></span></label><small>Letra</small><input id="asz" class="sl" type="range" min="80" max="150" step="5" value="105" title="Tamaño de letra"><span id="aszv" class="slv">105 %</span></div>
-<div class="ab"><b>Mensaje</b><input id="amsg" maxlength="90" placeholder="Texto para la pantalla"><button id="amsgb">Mostrar 10 s</button></div>
-</div>
-<div class="ac"><h3>Tiempo</h3>
-<div class="ab"><b>Recordatorio</b><input id="arem" maxlength="60" placeholder="Qué recordar"><input id="aremm" type="number" min="1" max="1440" value="10" style="width:64px"> min<button id="aremb">Crear</button></div>
-<div class="ab"><b>Pomodoro</b><button data-p="/pomodoro" data-b='{"work":25,"break":5,"cycles":4}'>25/5 ×4</button><button data-p="/pomodoro" data-b='{"work":50,"break":10,"cycles":2}'>50/10 ×2</button><button data-p="/pomodoro" data-b='{"stop":true}'>Parar</button></div>
-<div class="ab"><b>Alarma</b><button data-p="/reminders/stop">Parar alarma</button></div>
+<div class="ac"><h3>Luces</h3>
+<div class="ab g"><b>Luces</b><div class="bg"><button data-p="/led" data-b='{"r":255,"g":0,"b":0}' style="background:#c0392b">Rojo</button><button data-p="/led" data-b='{"r":0,"g":200,"b":0}' style="background:#1f8a4c">Verde</button><button data-p="/led" data-b='{"r":0,"g":80,"b":255}' style="background:#2f6fdf">Azul</button><button data-p="/led" data-b='{"r":255,"g":120,"b":0}' style="background:#d97a00">Naranja</button><button data-p="/led" data-b='{"r":200,"g":0,"b":255}' style="background:#8e44ad">Morado</button><button data-p="/led" data-b='{"r":255,"g":255,"b":255}' style="background:#888">Blanco</button><button data-p="/led" data-b='{"rainbow":true}' style="background:linear-gradient(90deg,#e74c3c,#f39c12,#f1c40f,#2ecc71,#3498db,#9b59b6)">Arcoíris</button><button data-p="/led" data-b='{"r":0,"g":0,"b":0}' style="background:#333">Apagar</button></div></div>
+<div class="ab g"><b>Efectos</b><div class="bg c3"><button data-p="/led" data-b='{"effect":"breathe"}' style="background:radial-gradient(circle,#7fb2ff,#1c3f8a)">Respirar</button><button data-p="/led" data-b='{"effect":"wave"}' style="background:linear-gradient(90deg,#111,#2f6fdf,#9fd0ff)">Ola</button><button data-p="/led" data-b='{"effect":"rainbow"}' style="background:conic-gradient(#e74c3c,#f1c40f,#2ecc71,#3498db,#9b59b6,#e74c3c)">Arcoíris girando</button><button data-p="/led" data-b='{"effect":"random"}' style="background:linear-gradient(135deg,#e84393,#f39c12,#00b894,#0984e3)">Aleatorio</button><button data-p="/led" data-b='{"effect":"none"}' style="background:#555">Parar efecto</button></div><small>Respirar y Ola usan el color puesto (con las luces apagadas, el de cada robot: David azul, Leti rosa).</small></div>
 </div>
 <div class="ac"><h3>Radio <small id="rst">—</small></h3>
 <div class="ab"><b>Encendida</b><label class="tg"><input type="checkbox" id="tra"><span></span></label><button data-r="prev">⏮</button><button data-r="next">⏭</button></div>
@@ -415,36 +434,47 @@ section.new{animation:hl 1.8s ease-out}@keyframes hl{from{box-shadow:0 0 0 3px v
 <div class="ab"><b></b><button id="rplay">▶ Probar</button><button id="radd">➕ Guardar</button></div>
 <div class="ab"><b></b><small id="rmsg"></small></div>
 </div>
+<div class="ac"><h3>Pantalla</h3>
+<div class="ab"><b>Brillo auto</b><label class="tg"><input type="checkbox" id="tab"><span></span></label><input id="abr" type="range" min="10" max="255" value="65" style="width:120px"><button id="abrb">Fijar brillo</button></div>
+<div class="ab"><b>Subtítulos</b><label class="tg"><input type="checkbox" id="tsu"><span></span></label><small>Letra</small><input id="asz" class="sl" type="range" min="80" max="150" step="5" value="105" title="Tamaño de letra"><span id="aszv" class="slv">105 %</span></div>
+<div class="ab"><b>Mensaje</b><input id="amsg" maxlength="90" placeholder="Texto para la pantalla"><button id="amsgb">Mostrar 10 s</button></div>
+</div>
+<div class="ac"><h3>Tiempo</h3>
+<div class="ab"><b>Recordatorio</b><input id="arem" maxlength="60" placeholder="Qué recordar"><input id="aremm" type="number" min="1" max="1440" value="10" style="width:64px"> min<button id="aremb">Crear</button></div>
+<div class="ab g"><b>Pomodoro</b><div class="bg c3"><button data-p="/pomodoro" data-b='{"work":25,"break":5,"cycles":4}'>25/5 ×4</button><button data-p="/pomodoro" data-b='{"work":50,"break":10,"cycles":2}'>50/10 ×2</button><button data-p="/pomodoro" data-b='{"stop":true}'>Parar</button></div></div>
+<div class="ab"><b>Alarma</b><button data-p="/reminders/stop">Parar alarma</button></div>
+</div>
 <div class="ac"><h3>Música SD y cámara</h3>
-<div class="ab"><b>Música SD</b><button data-p="/sd/play" data-b='{"path":""}'>Poner</button><button data-p="/sd/next">Siguiente</button><button data-p="/sd/stop">Parar</button><button data-p="/sd/show">Ver la SD</button></div>
+<div class="ab g"><b>Música SD</b><div class="bg"><button data-p="/sd/play" data-b='{"path":""}'>Poner</button><button data-p="/sd/next">Siguiente</button><button data-p="/sd/stop">Parar</button><button data-p="/sd/show">Ver la SD</button></div></div>
 <div class="ab"><b>Fotos SD</b><button data-p="/sd/slideshow" data-b='{"dir":"/fotos","seconds":5}'>▶ Carrusel</button><button data-p="/sd/slideshow" data-b='{"stop":true}'>⏹ Parar</button></div>
 <div class="ab"><b>Cámara</b><button id="aph">Hacer foto</button></div>
 </div>
-<div class="ac"><h3>Vídeo <small>corto y sin sonido</small></h3>
+<div class="ac full"><h3>Vídeo <small>corto y sin sonido</small></h3>
+<div class="two">
 <div class="ab"><b>Archivo</b><input id="vidf" type="file" accept="video/*" style="flex:1;min-width:160px"></div>
 <div class="ab"><b>Trozo</b><small>desde</small><input id="vid0" type="number" min="0" step="0.5" value="0" style="width:70px"><small>s, durante</small><input id="vids" type="number" min="1" max="30" value="10" style="width:60px"><small>s</small></div>
 <div class="ab"><b>Fluidez</b><select id="vidr"><option value="10">10 imágenes/s</option><option value="15" selected>15 imágenes/s</option><option value="20">20 imágenes/s</option></select><small>veces</small><input id="vidn" type="number" min="1" max="20" value="1" style="width:56px"></div>
-<div class="ab"><b></b><button id="vidb">▶ Ver en el robot</button><button id="vidx">⏹ Parar</button></div>
+<div class="ab"><b></b><button id="vidb">▶ Ver en el robot</button><button id="vidt" title="6 segundos de barras de color y un fractal, sin elegir archivo">🎬 Vídeo de prueba</button><button id="vidx">⏹ Parar</button></div>
 <div class="ab"><b></b><small id="vidm">Elige un vídeo de este ordenador o móvil.</small></div>
+</div>
 </div>
 </div>
 <div id="ares" style="color:var(--mute);font-size:12px;margin-top:10px"></div>
 </section>
 <section id="bai"><h2>Bailes y movimientos</h2>
 <div class="ag">
-<div class="ac"><h3>Este robot <small id="sst">—</small></h3>
-<div class="ab"><b>Bailar solo</b><button data-p="/dance" data-b='{"name":"mezcla"}'>Mezcla</button><button data-p="/dance" data-b='{"name":"ola"}'>Ola</button><button data-p="/dance" data-b='{"name":"remolino"}'>Remolino</button><button data-p="/dance" data-b='{"name":"paseo"}'>Paseo</button><button data-p="/dance" data-b='{"name":"saludo"}'>Saludo</button><button data-p="/dance" data-b='{"name":"parar"}'>⏹ Parar</button></div>
+<div class="ac"><h3>Este robot <small id="sst">—</small><button data-p="/dance" data-b='{"name":"parar"}'>⏹ Parar</button></h3>
+<div class="ab g"><b>Bailar solo</b><div class="bg c3"><button data-p="/dance" data-b='{"name":"mezcla"}'>Mezcla</button><button data-p="/dance" data-b='{"name":"ola"}'>Ola</button><button data-p="/dance" data-b='{"name":"remolino"}'>Remolino</button><button data-p="/dance" data-b='{"name":"paseo"}'>Paseo</button><button data-p="/dance" data-b='{"name":"saludo"}'>Saludo</button></div></div>
 <div class="ab"><b>Figura</b><select id="sfig"><option value="balanceo">Balanceo</option><option value="cabeceo">Cabeceo</option><option value="diagonal">Diagonal</option><option value="zigzag">Zigzag</option><option value="cuadro">Cuadrado</option><option value="reverencia">Reverencia</option><option value="miradita">Miradita</option><option value="circulo">Círculo</option><option value="ocho">Ocho</option><option value="serpiente">Serpiente</option><option value="espiral">Espiral</option></select><button id="sgo">▶ Hacer</button></div>
-<div class="ab"><b>Mirar</b><button data-p="/move" data-b='{"x":35,"y":30,"glide":true}'>← Su izquierda</button><button data-p="/move" data-b='{"x":-35,"y":30,"glide":true}'>Su derecha →</button><button data-p="/move" data-b='{"x":0,"y":65,"glide":true}'>↑ Arriba</button><button data-p="/move" data-b='{"x":0,"y":10,"glide":true}'>↓ Abajo</button><button data-p="/home">Al frente</button></div>
-<div class="ab"><b>Gestos</b><button data-p="/nod">Asentir</button><button data-p="/shake">Negar</button></div>
+<div class="ab g"><b>Mirar</b><div class="pad"><button data-p="/move" data-b='{"x":0,"y":65,"glide":true}'>↑ Arriba</button><button data-p="/move" data-b='{"x":35,"y":30,"glide":true}'>← Su izquierda</button><button data-p="/home">Al frente</button><button data-p="/move" data-b='{"x":-35,"y":30,"glide":true}'>Su derecha →</button><button data-p="/move" data-b='{"x":0,"y":10,"glide":true}'>↓ Abajo</button></div></div>
+<div class="ab g"><b>Gestos</b><div class="bg"><button data-p="/nod">Asentir</button><button data-p="/shake">Negar</button></div></div>
 </div>
-<div class="ac"><h3>Bailes de los dos <small id="bst">—</small></h3>
-<div class="ab"><b>Al azar</b><button data-d="aleatorio">Mezcla</button><button data-d="gemelos">A la vez</button><button data-d="reflejo">En espejo</button><button data-d="contrarios">Al revés</button></div>
-<div class="ab"><b>Coreografías</b><button data-d="vals">Vals</button><button data-d="disco">Disco</button><button data-d="canon">Canon</button><button data-d="duelo">Duelo</button><button data-d="marea">Marea</button></div>
-<div class="ab"><b></b><button data-d="parar">⏹ Parar</button></div>
+<div class="ac"><h3>Bailes de los dos <small id="bst">—</small><button data-d="parar">⏹ Parar</button></h3>
+<div class="ab g"><b>Al azar</b><div class="bg"><button data-d="aleatorio">Mezcla</button><button data-d="gemelos">A la vez</button><button data-d="reflejo">En espejo</button><button data-d="contrarios">Al revés</button></div></div>
+<div class="ab g"><b>Coreografías</b><div class="bg c3"><button data-d="vals">Vals</button><button data-d="disco">Disco</button><button data-d="canon">Canon</button><button data-d="duelo">Duelo</button><button data-d="marea">Marea</button></div></div>
 </div>
 <div class="ac"><h3>Movimientos de los dos</h3>
-<div class="ab"><b>Cabezas</b><button data-d="mirarse">Mirarse</button><button data-d="frente">Al frente</button><button data-d="asentir">Asentir</button><button data-d="negar">Negar</button></div>
+<div class="ab g"><b>Cabezas</b><div class="bg"><button data-d="mirarse">Mirarse</button><button data-d="frente">Al frente</button><button data-d="asentir">Asentir</button><button data-d="negar">Negar</button></div></div>
 <div class="ab"><b>Figura</b><select id="bfig"><option value="balanceo">Balanceo</option><option value="cabeceo">Cabeceo</option><option value="diagonal">Diagonal</option><option value="zigzag">Zigzag</option><option value="cuadro">Cuadrado</option><option value="reverencia">Reverencia</option><option value="miradita">Miradita</option><option value="circulo">Círculo</option><option value="ocho">Ocho</option><option value="serpiente">Serpiente</option><option value="espiral">Espiral</option></select><select id="bmod"><option value="igual">a la vez</option><option value="espejo">en espejo</option><option value="inverso">al revés</option></select><button id="bgo">▶ Hacer</button></div>
 </div>
 </div>
@@ -453,8 +483,9 @@ section.new{animation:hl 1.8s ease-out}@keyframes hl{from{box-shadow:0 0 0 3px v
 <section id="fil"><h2>Archivos de la tarjeta SD</h2>
 <div class="ab vg"><b>Subir</b><input id="fin" type="file" multiple accept="image/*,.mp3,audio/mpeg"><progress id="fpr" max="1" value="0" hidden></progress><button id="fst" hidden>Cancelar</button></div>
 <small>Las fotos van a /fotos y los mp3 a /music. Las fotos se guardan en JPG, de 1280 píxeles como mucho. Mientras el robot suena o graba, la subida espera.</small>
-<div class="ag" style="margin-top:10px"><div class="ac"><h3>Fotos <small id="fp0"></small></h3><div class="fl" id="fl0"></div></div><div class="ac"><h3>Música <small id="fp1"></small></h3><div class="fl" id="fl1"></div></div></div>
+<div class="ag" style="margin-top:10px"><div class="ac"><h3>Fotos <small id="fp0"></small></h3><div class="fl" id="fl0"></div></div><div class="ac"><h3>Música <small id="fp1"></small></h3><div class="ab"><button id="fsp">⏹ Parar</button><small id="fnow"></small></div><div class="fl" id="fl1"></div></div></div>
 <div id="fres"></div>
+<dialog id="fdl"><p id="fdn"></p><img id="fdi" alt=""><div class="ab"><button id="fdr">Mostrar en el robot</button><button id="fdc">Cerrar</button><small id="fdm"></small></div></dialog>
 </section>
 <main id="m"></main>
 <script>
@@ -488,8 +519,8 @@ function histCard(){
  let b;
  if(!hist)b='<small>Cargando…</small>';
  else if(hist.t.length<2)b='<small>Recogiendo datos… (un punto cada 4 min)</small>';
- else b=SER.map(s=>spark(...s)).join('');
- return `<section><h2>Evolución (24 h)</h2>${b}</section>`;
+ else b='<div class="gr">'+SER.map(s=>spark(...s)).join('')+'</div>';
+ return `<section class="wide"><h2>Evolución (24 h)</h2>${b}</section>`;
 }
 async function loadHist(){try{const r=await fetch('/env/history',{cache:'no-store'});if(r.ok){hist=await r.json();if(lastD)render(lastD);}}catch(e){}}
 function render(d){
@@ -534,7 +565,7 @@ function render(d){
  $('#m').innerHTML=h;
 }
 let filB=false,busy=false,lastSeq=-1,hist=null,lastD=null;
-async function tick(){if(busy||filB)return;busy=true;try{const r=await fetch('/status.json',{cache:'no-store'});{const d=await r.json();render(d);try{radioInfo(d)}catch(e){}try{danceInfo(d)}catch(e){}try{soloInfo(d)}catch(e){}try{tgSync(d)}catch(e){}try{szSync(d)}catch(e){}}$('#st').textContent='actualizado '+new Date().toLocaleTimeString();}catch(e){$('#st').textContent='sin conexión: '+e.message}busy=false}
+async function tick(){if(busy||filB)return;busy=true;try{const r=await fetch('/status.json',{cache:'no-store'});{const d=await r.json();render(d);try{radioInfo(d)}catch(e){}try{danceInfo(d)}catch(e){}try{soloInfo(d)}catch(e){}try{fNow(d)}catch(e){}try{tgSync(d)}catch(e){}try{szSync(d)}catch(e){}}$('#st').textContent='actualizado '+new Date().toLocaleTimeString();}catch(e){$('#st').textContent='sin conexión: '+e.message}busy=false}
 $('#rs').onclick=async()=>{const b=$('#rs');b.disabled=true;try{const r=await fetch('/status/rescan-grove',{method:'POST'});if(!r.ok)$('#st').textContent='revisión rechazada ('+r.status+')';await tick();}finally{b.disabled=false}};
 tick();setInterval(tick,2000);loadHist();setInterval(loadHist,60000);
 // Action buttons (18-dic): POST to the robot's own endpoints.
@@ -590,19 +621,16 @@ const vidErr={'busy':'el robot está hablando, escuchando, bailando o con músic
 const vidWait=(el,ev,go)=>new Promise((ok,no)=>{const end=f=>x=>{clearTimeout(t);el.removeEventListener(ev,y);el.removeEventListener('error',n);f(x);},y=end(ok),n=end(()=>no(Error('este navegador no puede abrir ese vídeo (prueba con un mp4)'))),t=setTimeout(end(()=>no(Error('el vídeo no responde'))),15000);el.addEventListener(ev,y);el.addEventListener('error',n);go();});
 const vidJpg=(c,q)=>new Promise((ok,no)=>c.toBlob(b=>b?ok(b):no(Error('no se puede convertir')),'image/jpeg',q));
 const vidNum=(id,lo,hi)=>Math.min(hi,Math.max(lo,parseFloat($(id).value)||lo));
-$('#vidb').onclick=async()=>{const m=$('#vidm'),b=$('#vidb'),f=$('#vidf').files[0];if(!f){m.textContent='primero elige un vídeo';return;}
- const me=++vidGo,fps=+$('#vidr').value,from=vidNum('#vid0',0,1e6),secs=vidNum('#vids',1,30),loops=Math.round(vidNum('#vidn',1,20));
- const v=document.createElement('video'),url=URL.createObjectURL(f);b.disabled=true;v.muted=true;v.playsInline=true;v.preload='auto';
- try{m.textContent='abriendo el vídeo…';
+// open() gives {n,draw(g,i),close}: how many pictures, and how to paint each one.
+async function vidRun(open){const m=$('#vidm'),bs=[$('#vidb'),$('#vidt')],me=++vidGo,fps=+$('#vidr').value,loops=Math.round(vidNum('#vidn',1,20));let src=null;
+ bs.forEach(b=>b.disabled=true);
+ try{m.textContent='preparando el vídeo…';
   const s=await(await fetch('/video/status',{cache:'no-store'})).json();if(s.playing)throw Error(vidErr['a video is already playing']);
-  await vidWait(v,'loadeddata',()=>{v.src=url;});
-  const len=Math.min(secs,(isFinite(v.duration)?v.duration:1e9)-from);if(!(len>0)||!v.videoWidth)throw Error('el vídeo no llega a ese segundo');
-  const n=Math.max(1,Math.floor(len*fps)),c=document.createElement('canvas');c.width=320;c.height=240;
-  const g=c.getContext('2d'),z=Math.max(320/v.videoWidth,240/v.videoHeight),w=v.videoWidth*z,h=v.videoHeight*z;
+  src=await open(fps);
+  const n=src.n,c=document.createElement('canvas');c.width=320;c.height=240;const g=c.getContext('2d');
   let q=.75,parts=[],size=0;
   for(let i=0;i<n;i++){if(me!==vidGo)throw Error('cancelado');
-   await vidWait(v,'seeked',()=>{v.currentTime=from+(i+.5)/fps;});
-   g.drawImage(v,(320-w)/2,(240-h)/2,w,h);
+   await src.draw(g,i);
    let p=await vidJpg(c,q);
    // Too heavy at this pace: the pictures left get a lower quality.
    while(q>.3&&size+p.size*(n-i)>s.max_bytes){q-=.1;p=await vidJpg(c,q);}
@@ -613,12 +641,33 @@ $('#vidb').onclick=async()=>{const m=$('#vidm'),b=$('#vidb'),f=$('#vidf').files[
   if(!r.ok)throw Error(vidErr[j.error]||j.error||('error '+r.status));
   m.textContent='en pantalla ('+Math.round(j.duration_ms/1000)+' s). Un toque en la cabeza lo para.';
   setTimeout(async()=>{try{const l=(await(await fetch('/video/status',{cache:'no-store'})).json()).last;if(l&&me===vidGo)m.textContent=(l.end==='finished'?'terminado':'cortado')+': '+(l.fps_shown||0).toFixed(1)+' imágenes por segundo de '+l.fps_asked;}catch(e){}},j.duration_ms+1500);
- }catch(e){m.textContent=e.message;}finally{b.disabled=false;v.removeAttribute('src');v.load();URL.revokeObjectURL(url);}};
+ }catch(e){m.textContent=e.message;}finally{bs.forEach(b=>b.disabled=false);if(src&&src.close)src.close();}}
+$('#vidb').onclick=()=>{const f=$('#vidf').files[0];if(!f){$('#vidm').textContent='primero elige un vídeo';return;}
+ vidRun(async fps=>{const from=vidNum('#vid0',0,1e6),secs=vidNum('#vids',1,30),v=document.createElement('video'),url=URL.createObjectURL(f);
+  const close=()=>{v.removeAttribute('src');v.load();URL.revokeObjectURL(url);};
+  try{v.muted=true;v.playsInline=true;v.preload='auto';
+   await vidWait(v,'loadeddata',()=>{v.src=url;});
+   const len=Math.min(secs,(isFinite(v.duration)?v.duration:1e9)-from);if(!(len>0)||!v.videoWidth)throw Error('el vídeo no llega a ese segundo');
+   const z=Math.max(320/v.videoWidth,240/v.videoHeight),w=v.videoWidth*z,h=v.videoHeight*z;
+   return{n:Math.max(1,Math.floor(len*fps)),close,draw:async(g,i)=>{await vidWait(v,'seeked',()=>{v.currentTime=from+(i+.5)/fps;});g.drawImage(v,(320-w)/2,(240-h)/2,w,h);}};
+  }catch(e){close();throw e;}});};
+// Test video, painted here so that it takes no room in the robot: 4 s of
+// colour bars with moving squares and a clock, then 2 s flying into a fractal.
+$('#vidt').onclick=()=>vidRun(async fps=>{const o=document.createElement('canvas');o.width=160;o.height=120;const k=o.getContext('2d'),im=k.createImageData(160,120);
+ return{n:6*fps,draw:async(g,i)=>{const t=i/fps;
+  if(t<4){['#fff','#ff0','#0ff','#0f0','#f0f','#f00','#00f','#000'].forEach((x,b)=>{g.fillStyle=x;g.fillRect(b*40,0,40,170);});
+   for(let x=0;x<320;x+=4){g.fillStyle='hsl('+(x*1.125+t*90)%360+',100%,50%)';g.fillRect(x,170,4,70);}
+   g.fillStyle='#fff';g.fillRect(t*70,30+Math.abs(Math.sin(t*3))*90,36,36);g.fillStyle='#000';g.fillRect(284-t*70,40+Math.abs(Math.cos(t*2))*80,30,30);
+   g.fillRect(96,186,128,40);g.fillStyle='#fff';g.font='bold 28px monospace';g.textAlign='center';g.fillText(t.toFixed(2)+' s',160,216);return;}
+  const z=.016*Math.pow(.25,t-4);let a=0;
+  for(let y=0;y<120;y++)for(let x=0;x<160;x++){const cx=-.7436+(x-80)*z,cy=.1318+(y-60)*z;let u=0,w=0,e=0;for(;e<120&&u*u+w*w<4;e++){const r=u*u-w*w+cx;w=2*u*w+cy;u=r;}
+   const l=e<120?1:0;im.data[a++]=l*(128+127*Math.sin(e*.2));im.data[a++]=l*(128+127*Math.sin(e*.2+2));im.data[a++]=l*(128+127*Math.sin(e*.2+4));im.data[a++]=255;}
+  k.putImageData(im,0,0);g.drawImage(o,0,0,320,240);}};});
 $('#vidx').onclick=()=>{vidGo++;act('/video/stop','{}',$('#vidx'));$('#vidm').textContent='parado';};
 // Files of the SD card (26-dic): see sd_files.h. They travel in small pieces, so
 // the robot goes on with the rest; while it sounds or records, this page waits.
 const FROOT=['/fotos','/music'],fdir=[...FROOT];let fStop=false;
-const FERR={no_card:'no hay tarjeta SD',sd_busy:'la tarjeta está ocupada, prueba otra vez',write_failed:'no se pudo escribir: la tarjeta está llena o falla',bad_name:'nombre no válido',bad_type:'solo se pueden subir fotos y mp3',bad_size:'está vacío o pasa de 200 MB',other_upload:'ya hay otra subida en marcha; espera tres minutos y prueba otra vez',not_found:'ya no está en la tarjeta',forbidden:'ese archivo no se puede tocar',memory:'al robot le falta memoria, prueba otra vez',gone:'la subida se interrumpió, empieza otra vez',delete_failed:'no se pudo borrar'};
+const FERR={no_card:'no hay tarjeta SD',sd_busy:'la tarjeta está ocupada, prueba otra vez',write_failed:'no se pudo escribir: la tarjeta está llena o falla',bad_name:'nombre no válido',bad_type:'solo se pueden subir fotos y mp3',bad_size:'está vacío o pasa de 200 MB',other_upload:'ya hay otra subida en marcha; espera tres minutos y prueba otra vez',not_found:'ya no está en la tarjeta',forbidden:'ese archivo no se puede tocar',memory:'al robot le falta memoria, prueba otra vez',gone:'la subida se interrumpió, empieza otra vez',delete_failed:'no se pudo borrar',screen_busy:'ahora no puede: está bailando, usando la cámara o actualizándose',photo_big:'pesa más de 2 MB y no cabe en el robot; bájala y vuelve a subirla, que se guardará más pequeña',photo_later:'esa foto es pesada: espera a que el robot termine de sonar o escuchar',photo_bad:'el robot no puede leer esa foto'};
 const FBUSY={sound:'el robot está sonando (voz, música o radio)',mic:'el robot está escuchando',camera:'el robot usa la cámara',dance:'el robot está bailando',update:'el robot se está actualizando'};
 const fErr=j=>new Error(j.busy?FBUSY[j.busy]||j.busy:FERR[j.error]||j.error||'error');
 const fSay=t=>{$('#fres').textContent=t;};
@@ -674,15 +723,31 @@ $('#fin').onchange=()=>{const fs=[...$('#fin').files];if(fs.length)fJob(async()=
    ok.push(await fSend(mp3?f:await fPhoto(f),fName(f.name,mp3?'.mp3':'.jpg')));}catch(e){ko.push(f.name+': '+e.message);}}
  for(const i of [0,1])if(ok.some(p=>p.startsWith(FROOT[i]))){fdir[i]=FROOT[i];await fList(i);}
  fSay((ok.length?'Subido: '+ok.join(', ')+'. ':'')+(ko.length?'Sin subir: '+ko.join('; ')+'.':'')||'cancelado');});};
+const fJpg=n=>/\.jpe?g$/i.test(n),fMp3=n=>/\.mp3$/i.test(n);
+// Orders for the robot: a photo on its screen, a song or a whole folder.
+async function fShow(path){const n=path.split('/').pop();fSay('Enviando '+n+'…');let t;
+ try{const j=await(await fetch('/sd/photo',fJson({path}))).json();if(!j.success)throw fErr(j);t='En la pantalla del robot: '+n+'. Se quita en 30 s o tocándole la cabeza.';}catch(e){t='No se ha podido: '+e.message;}
+ fSay(t);$('#fdm').textContent=t;}
+async function fPlay(path){const n=path.replace(/\/$/,'').split('/').pop();
+ try{const r=await fetch('/sd/play',fJson({path})),j=await r.json();if(!j.success)throw new Error(r.status===409?'no hay mp3 ahí, o el robot está hablando o escuchando':r.status===404?FERR.not_found:r.status===503?FERR.no_card:j.error);fSay('Sonando en el robot: '+n);}catch(e){fSay('No se ha podido: '+e.message);}
+ tick();}
+$('#fsp').onclick=async()=>{try{await fetch('/sd/stop',fJson({}));fSay('Música parada');}catch(e){fSay('No se ha podido: '+e.message);}tick();};
+function fNow(d){const m=d.audio&&d.audio.music;$('#fnow').textContent=m&&m!=='off'?'suena '+m.split('/').pop():'';}
+let fUrl=null;
+const fView=path=>fJob(async()=>{const b=await fGet(path);if(fUrl)URL.revokeObjectURL(fUrl);fUrl=URL.createObjectURL(b);
+ $('#fdi').src=fUrl;$('#fdn').textContent=path.split('/').pop()+' · '+fKB(b.size);$('#fdm').textContent='';$('#fdr').onclick=()=>fShow(path);fSay('');$('#fdl').showModal();});
+$('#fdc').onclick=()=>$('#fdl').close();
+$('#fdl').onclick=e=>{if(e.target===$('#fdl'))$('#fdl').close();};
+$('#fdl').onclose=()=>{$('#fdi').removeAttribute('src');if(fUrl)URL.revokeObjectURL(fUrl);fUrl=null;};
 function fBtn(t,fn){const b=document.createElement('button');b.textContent=t;b.onclick=fn;b.disabled=filB;return b;}
 function fRow(i,o){const r=document.createElement('div'),n=document.createElement('span'),path=fdir[i]+'/'+o.name;r.className='fr';n.textContent=(o.dir?'📁 ':'')+o.name;r.append(n);
- if(o.dir){r.append(fBtn('Abrir',()=>{fdir[i]=path;fList(i);}));return r;}
+ if(o.dir){const g=document.createElement('div');g.className='fb';g.append(fBtn('Abrir',()=>{fdir[i]=path;fList(i);}));if(i===1)g.append(fBtn('▶ Poner',()=>fPlay(path+'/')));r.append(g);return r;}
  const s=document.createElement('small');s.textContent=fKB(o.size);
  const get=fBtn('Bajar',()=>fJob(async()=>{const b=await fGet(path),a=document.createElement('a'),u=URL.createObjectURL(b);a.href=u;a.download=o.name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000);fSay('Bajado: '+o.name);}));
  const del=fBtn('Borrar',()=>{const no=fBtn('No',()=>r.replaceWith(fRow(i,o)));r.replaceChildren(n,document.createTextNode('¿Borrar?'),fBtn('Sí, borrar',()=>fJob(async()=>{
    try{const j=await(await fetch('/sd/delete',fJson({path}))).json();if(!j.success)throw fErr(j);}catch(e){r.replaceWith(fRow(i,o));throw e;}
    await fList(i);fSay('Borrado: '+o.name);})),no);no.focus();});
- r.append(s,get,del);return r;}
+ const g=document.createElement('div');g.className='fb';if(i===0&&fJpg(o.name))g.append(fBtn('Ver',()=>fView(path)),fBtn('En el robot',()=>fShow(path)));if(i===1&&fMp3(o.name))g.append(fBtn('▶ Poner',()=>fPlay(path)));g.append(get,del);r.append(s,g);return r;}
 async function fList(i){const box=$('#fl'+i),dir=fdir[i];$('#fp'+i).textContent=dir;
  try{const r=await fetch('/sd/list?dir='+encodeURIComponent(dir),{cache:'no-store'}),j=await r.json();if(dir!==fdir[i])return;
   if(!j.success&&r.status!==404)throw new Error(/no SD/.test(j.error)?FERR.no_card:FERR.sd_busy);

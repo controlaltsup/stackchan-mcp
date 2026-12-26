@@ -68,6 +68,7 @@ size_t photoSparePsram();
 // a message, a photo) took the screen.
 uint32_t holdScreen(uint32_t durationMs);
 bool ownsScreen(uint32_t id);
+uint32_t currentScreenId();  // id of what was put on the screen last
 void releaseScreen(uint32_t id);  // the face comes back, unless someone else has the screen
 bool showColourScreen(uint8_t r, uint8_t g, uint8_t b, uint32_t durationMs);
 // Boot only (before Wi-Fi): show title/body in the overlay style plus a

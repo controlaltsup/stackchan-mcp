@@ -84,6 +84,27 @@ main ul{margin:8px 0;padding-left:22px}main li{margin:5px 0}
 [data-theme=retro] .hero .bot,[data-theme=retro] main section>h2 .ico{display:none}
 [data-theme=retro] main section{border-left:1px solid var(--fg)}
 [data-theme=retro] nav a:hover{background:var(--fg);color:var(--bg)}
+
+/* Responsive: móviles y pantallas estrechas */
+@media (max-width:640px){
+header{padding:10px 14px}
+h1{font-size:16px}
+.hero{padding:18px 14px 14px}.hero h1{font-size:19px}.hero .bot{font-size:28px}.hero p{font-size:13px}
+nav{padding:8px 12px;flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch}
+nav a{white-space:nowrap;flex:0 0 auto}
+main{padding:10px 14px 24px}
+section{padding:12px 13px}
+pre{font-size:11px}
+}
+@media (max-width:440px){
+main table,main tbody,main tr,main td{display:block;width:100%}
+main th{display:none}
+main tr{border-bottom:1px solid var(--line);padding:6px 0}
+main tr:last-child{border-bottom:0}
+main td{border-bottom:0;padding:2px 0}
+main td:first-child{font-weight:600;color:var(--fg);padding-top:0}
+main tr.me td{color:var(--ok)}
+}
 </style></head><body>
 <header><div class="hd"><a href="/status">← /status</a></div><select id="thm" title="Estilo"><option value="">Estilo normal</option><option value="retro">Estilo retro 80s</option></select></header>
 <div class="hero"><span class="bot">🤖</span><h1>Guía de uso de los Stack-chan</h1><p>David y Leti, tus dos robots: todo lo que pueden hacer y cómo pedírselo.</p></div>
@@ -237,7 +258,7 @@ main ul{margin:8px 0;padding-left:22px}main li{margin:5px 0}
 <tr><td><code>stackchan_duo_pose</code></td><td>Caras y LEDs de los dos a la vez; en vez de un color puedes poner un efecto («ola azul», «respirar rosa», «aleatorio»)</td><td>«Pon a David cara de chulo en verde y a Leti tímida en rosa»</td></tr>
 <tr><td><code>stackchan_duo_gesture</code></td><td>Asentir, negar o centro, a la vez o en eco</td><td>«Que asientan, primero David y luego Leti»</td></tr>
 <tr><td><code>stackchan_duo_dance</code></td><td>Baile de los dos: mezcla, a la vez, en espejo (izq./dcha. cambiadas), al revés (también arriba/abajo), ola, turnos, o coreografías (vals, disco, canon, duelo, marea); también una figura suelta a la vez, en espejo o al revés</td><td>«Que bailen en espejo» / «Haced un círculo al revés»</td></tr>
-<tr><td><code>stackchan_duo_photo</code></td><td>Uno hace una foto y el otro reacciona</td><td>«Que Leti haga una foto y David la comente»</td></tr>
+<tr><td><code>stackchan_duo_photo</code></td><td>Uno hace una foto y el otro reacciona</td><td>«Que Leti haga una foto y David la comente». Con «auto_comment» lo hacen ellos solos, igual que en el modo automático</td></tr>
 <tr><td><code>stackchan_duo_chain</code></td><td>Efectos en cadena: pingpong, luces, ola, respirar, fiesta, contagio, susto, eco</td><td>«Haz el efecto susto empezando por Leti»</td></tr>
 <tr><td><code>stackchan_duo_lights</code></td><td>Efectos de luz animados en los dos (o en uno): respirar, ola, arcoíris girando, aleatorio o parar; con color y duración opcionales</td><td>«Pon los LEDs en ola azul» / «Luces aleatorias en los dos robots 30 segundos»</td></tr>
 <tr><td><code>stackchan_duo_sound</code></td><td>Pitidos: ping, pong, subida, bajada, susto, flash, ta-da</td><td>«Que los dos hagan ta-da»</td></tr>
@@ -291,6 +312,8 @@ main ul{margin:8px 0;padding-left:22px}main li{margin:5px 0}
 <p>Si los micros de los robots oyen música en la habitación, los dos se ponen a bailar solos, sin pitidos. Tardan unos 10-20 segundos en darse cuenta, hacen hasta 3 bailes mientras suena la música y luego descansan 10 minutos. Las órdenes por voz siguen funcionando con la música puesta. «Parar» en /status corta el baile y empieza ese descanso. No bailan de 23 a 8 h, ni en silencio, dormidos, con el modo automático apagado, ni cuando suena la radio o la SD de los propios robots. Vía Claude (<code>stackchan_duo_music</code>): «¿está encendido lo de bailar con la música?», «apaga el baile con música», «enciende el baile con música». Necesita el PC encendido y Claude Desktop abierto; con música muy baja o gente hablando por encima puede que no bailen. Si uno de los dos se desconecta o está apagado, el otro baila solo y el que falta se une al volver. El sonido se analiza en el PC y no se guarda.</p>
 <h3>Juegan entre ellos</h3>
 <p>David y Leti también juegan solos entre ellos a piedra, papel o tijera y al tres en raya, como mucho una partida cada 25 minutos. En el tres en raya el tablero sale en las dos pantallas tras cada jugada. También puedes pedirlo por voz: «Chicos, jugad» (alternan los dos juegos), «Chicos, jugad a tres en raya» o «Chicos, jugad a piedra, papel o tijera». Con «jugamos» (en vez de «jugad») juegan contigo, como antes.</p>
+<h3>Se hacen fotos y las comentan</h3>
+<p>De vez en cuando, como mucho una vez cada hora, uno de los dos gira despacio la cabeza, hace una foto y el otro comenta lo que sale (una taza, el sofá, un gato, una persona…). Se turnan. La foto se analiza en el ordenador de casa y no sale a internet. Cada foto sustituye a la anterior en /fotos/ultima.jpg, en la SD del robot que la hace, así que no se llena. Si no reconocen nada, lo dicen con humor. Se ajusta en el <code>.env</code> con <code>STACKCHAN_PHOTO_EVERY_MIN</code> (minutos mínimos entre fotos; 60 por defecto, 0 = nunca).</p>
 <h3>Cumpleaños</h3>
 <p>El día que pongas en <code>STACKCHAN_BIRTHDAY</code> (formato «1 de enero», en el <code>.env</code> o en <code>.env.cumple</code>, que git ignora), los dos robots te felicitan la primera vez que te ven o les hablas: diálogo, canción a dúo, baile y luces, justo antes de los buenos días si es por la mañana. Si a las 20:00 no te han visto, te felicitan igual con la canción y guardan el baile para cuando aparezcas. Solo de 8:00 a 22:55; si el PC estaba apagado, al encenderlo ese día. Vía Claude: <code>stackchan_duo_birthday</code> (estado o ensayo, la fiesta entera de unos dos minutos).</p>
 </section>

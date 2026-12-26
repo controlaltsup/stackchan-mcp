@@ -866,6 +866,8 @@ uint32_t holdScreen(uint32_t durationMs) {
     return id;
 }
 
+uint32_t currentScreenId() { return overlay_gen.load(); }
+
 bool ownsScreen(uint32_t id) {
     return id != 0 && camera_preview_active.load() && overlay_gen.load() == id &&
            !previewDeadlineReached(millis(), camera_preview_until_ms.load());

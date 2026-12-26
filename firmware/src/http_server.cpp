@@ -2188,6 +2188,8 @@ static void handleSdUploadStatus() {
 // 公開関数
 // ────────────────────────────────────────────
 
+static void handleSdPhoto();  // next to the slideshow, below
+
 void initHttpServer() {
     static const char* headerKeys[] = {
         PCM_HEADER_SESSION,
@@ -2279,6 +2281,7 @@ void initHttpServer() {
     httpServer.on("/video/stop",   HTTP_POST, handleVideoStop);
     // Files of the card from /status (sd_files.h). Local network only, like /ota.
     httpServer.on("/sd/file",      HTTP_GET,  handleSdFile);
+    httpServer.on("/sd/photo",     HTTP_POST, handleSdPhoto);
     httpServer.on("/sd/delete",    HTTP_POST, handleSdDelete);
     httpServer.on("/sd/upload/begin",  HTTP_POST, handleSdUploadBegin);
     httpServer.on("/sd/upload/data",   HTTP_POST, handleSdUploadData, handleSdUploadRaw);
@@ -2331,10 +2334,36 @@ static void stopSlideshow(const char* why) {
     Serial.printf("[SLIDES] stopped (%s)\n", why);
 }
 
+// A single photo from /sd/photo: a tap on the head ends it like the slideshow.
+static constexpr uint32_t PHOTO_SHOW_MS = 30000;
+static uint32_t s_photoId = 0;  // 0: none
+
 bool closeSlideshow(const char* why) {
-    if (!s_slideActive) return false;
+    const uint32_t photo = s_photoId;
+    s_photoId = 0;
+    bool closed = false;
+    if (ownsScreen(photo)) {
+        releaseScreen(photo);
+        Serial.printf("[SLIDES] photo closed (%s)\n", why);
+        closed = true;
+    }
+    if (!s_slideActive) return closed;
     stopSlideshow(why);
     return true;
+}
+
+// Up to 2 MB per photo (owner, 24-dic), as long as 3 MB of PSRAM stay free
+// for voice, music and camera. While anything sounds or the mic records only
+// the quick ones: up to 400 KB and not progressive (the rest hold up loop()).
+static constexpr size_t PHOTO_SMALL = 400 * 1024;
+static constexpr size_t PHOTO_MAX = 2 * 1024 * 1024;
+
+static bool photoMustBeQuick() {
+    return isMusicPlaying() || isMicRecordingActive() || isPlaybackBusy() || isPcmStreamActive();
+}
+
+static size_t photoMaxBytes(bool quick) {
+    return quick ? PHOTO_SMALL : constrain(photoSparePsram(), PHOTO_SMALL, PHOTO_MAX);
 }
 
 static void updateSlideshow() {
@@ -2361,17 +2390,8 @@ static void updateSlideshow() {
     }
     const String path = (s_slideDir.endsWith("/") ? s_slideDir : s_slideDir + "/") + s_slides[s_slideIndex++];
     size_t len = 0;
-    // Up to 2 MB per photo (owner, 24-dic), as long as 3 MB of PSRAM stay free
-    // for voice, music and camera. While anything sounds or the mic records only
-    // the quick ones: up to 400 KB and not progressive (the rest hold up loop()).
-    static constexpr size_t PHOTO_SMALL = 400 * 1024;
-    static constexpr size_t PHOTO_MAX = 2 * 1024 * 1024;
-    size_t maxLen = PHOTO_SMALL;
-    const bool busy = isMusicPlaying() || isMicRecordingActive() || isPlaybackBusy() || isPcmStreamActive();
-    if (!busy) {
-        maxLen = constrain(photoSparePsram(), PHOTO_SMALL, PHOTO_MAX);
-    }
-    uint8_t* jpg = sdReadFile(path, &len, maxLen);
+    const bool busy = photoMustBeQuick();
+    uint8_t* jpg = sdReadFile(path, &len, photoMaxBytes(busy));
     bool shown = false;
     if (jpg) {
         // The margin covers reading and decoding the next photo.
@@ -2453,6 +2473,66 @@ static void handleSlideshow() {
     Serial.printf("[SLIDES] %d photos in %s, %d s each\n", s_slideCount, dir.c_str(), seconds);
     String body = String("{\"success\":true,\"count\":") + s_slideCount + "}";
     server.send(200, "application/json", body);
+}
+
+// POST /sd/photo {"path":"/fotos/a.jpg"} -> that photo on the screen for 30 s;
+// a tap on the head ends it. Same size limits as the slideshow.
+static void handleSdPhoto() {
+    if (!sdJsonRequest()) return;
+    JsonDocument doc;
+    if (deserializeJson(doc, server.arg("plain")) != DeserializationError::Ok) {
+        sendJsonError(400, "bad_request");
+        return;
+    }
+    String path = doc["path"] | "";
+    if (!sdCleanPath(path) || !path.startsWith("/fotos/") || !isJpgName(path)) {
+        sendJsonError(403, "forbidden");
+        return;
+    }
+    if (isOtaActive() || isDancing() || isCameraSessionActive()) {  // loading holds up loop()
+        sendJsonError(409, "screen_busy");
+        return;
+    }
+    if (!sdAvailable()) {
+        sendJsonError(503, "no_card");
+        return;
+    }
+    uint8_t head[4];
+    uint32_t total = 0;
+    const int got = sdReadAt(path, 0, head, sizeof(head), &total);
+    if (got < 0) {
+        sendJsonError(got == SD_READ_BUSY ? 503 : 404, got == SD_READ_BUSY ? "sd_busy" : "not_found");
+        return;
+    }
+    const bool busy = photoMustBeQuick();
+    const size_t maxLen = photoMaxBytes(busy);
+    if (total > maxLen) {
+        sendJsonError(413, total > PHOTO_MAX ? "photo_big" : busy ? "photo_later" : "memory");
+        return;
+    }
+    size_t len = 0;
+    uint8_t* jpg = sdReadFile(path, &len, maxLen);
+    if (!jpg) {
+        sendJsonError(503, "sd_busy");
+        return;
+    }
+    if (busy && isProgressiveJpeg(jpg, len)) {
+        free(jpg);
+        sendJsonError(409, "photo_later");
+        return;
+    }
+    wakeForCommand();
+    noteActivity(0);
+    closeSlideshow("photo");
+    stopVideo("photo");
+    const bool shown = showJpegFullScreen(jpg, len, PHOTO_SHOW_MS);
+    free(jpg);
+    s_photoId = shown ? currentScreenId() : 0;
+    if (!shown) {
+        sendJsonError(422, "photo_bad");
+        return;
+    }
+    server.send(200, "application/json", "{\"success\":true}");
 }
 
 void handleHttpServer() {

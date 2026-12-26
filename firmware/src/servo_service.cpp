@@ -57,6 +57,40 @@ static int lastPitchAngle = 0;
 static int lastSpeed = 0;
 static unsigned long lastCommandMs = 0;
 
+// StackChan-BSP 1.1.x hides a failed position read: it answers with the last
+// commanded angle (0/0 at boot), which looks like a real pose. The linker flag
+// -Wl,--wrap=_ZN5SCSCL7ReadPosEi (platformio.ini) sends the BSP's raw reads
+// through here, so the raw value (-1 = no answer) tells them apart.
+static constexpr int YAW_SERVO_ID = 1;
+static constexpr int PITCH_SERVO_ID = 2;
+static constexpr int RAW_POS_MAX = 1000;  // as in the BSP
+static int s_rawPos[3] = {-1, -1, -1};
+static bool s_rawPosSeen = false;  // false in a build without the flag
+
+// Weak: a build without the flag links too, and never calls the wrapper.
+extern "C" int __real__ZN5SCSCL7ReadPosEi(void* bus, int id) __attribute__((weak));
+extern "C" int __wrap__ZN5SCSCL7ReadPosEi(void* bus, int id) {
+    const int raw = __real__ZN5SCSCL7ReadPosEi(bus, id);
+    s_rawPosSeen = true;
+    if (id == YAW_SERVO_ID || id == PITCH_SERVO_ID) s_rawPos[id] = raw;
+    return raw;
+}
+
+// Where the head really is (0.1 degree units). False if a servo did not answer:
+// a move from a guessed start could whip the head. A yaw at +/-1280 or a pitch
+// at 900 is not trusted either; a pitch of 0 is real (the head resting down).
+static bool readHeadAngles(int& yaw, int& pitch) {
+    s_rawPos[YAW_SERVO_ID] = s_rawPos[PITCH_SERVO_ID] = -1;
+    yaw = M5StackChan.Motion.getCurrentYawAngle();
+    pitch = M5StackChan.Motion.getCurrentPitchAngle();
+    if (s_rawPosSeen) {
+        for (int id : {YAW_SERVO_ID, PITCH_SERVO_ID}) {
+            if (s_rawPos[id] < 0 || s_rawPos[id] > RAW_POS_MAX) return false;
+        }
+    }
+    return yaw > -1280 && yaw < 1280 && pitch >= 0 && pitch < 900;
+}
+
 enum GestureKind {
     GESTURE_NONE = 0,
     GESTURE_NOD,
@@ -229,23 +263,16 @@ bool initServo() {
     // M5StackChan.begin() performs the official hardware initialization,
     // including servo VM_EN power control through the IO expander.
     M5StackChan.Motion.setAutoTorqueReleaseEnabled(true);
-    // Read where the head really is (0.1 degree units; works with torque off).
-    // A failed UART read gives raw -1, which the BSP turns into exactly
-    // yaw -1280 / pitch 0, so a yaw at +/-1280 (or a pitch at 900) is not
-    // trusted. A pitch of 0 with a good yaw is real: the head resting down.
-    // Right after power-on the servos can take a moment to answer, so keep
-    // asking for up to ~1 s before giving up.
-    auto plausible = [](int yaw, int pitch) {
-        return yaw > -1280 && yaw < 1280 && pitch >= 0 && pitch < 900;
-    };
-    int yaw0 = M5StackChan.Motion.getCurrentYawAngle();
-    int pitch0 = M5StackChan.Motion.getCurrentPitchAngle();
-    for (int retry = 0; retry < 10 && !plausible(yaw0, pitch0); ++retry) {
+    // Read where the head really is (works with torque off). Right after
+    // power-on the servos can take a moment to answer, so keep asking for up
+    // to ~1 s before giving up.
+    int yaw0 = 0;
+    int pitch0 = 0;
+    bool readOk = readHeadAngles(yaw0, pitch0);
+    for (int retry = 0; retry < 10 && !readOk; ++retry) {
         delay(100);
-        yaw0 = M5StackChan.Motion.getCurrentYawAngle();
-        pitch0 = M5StackChan.Motion.getCurrentPitchAngle();
+        readOk = readHeadAngles(yaw0, pitch0);
     }
-    const bool readOk = plausible(yaw0, pitch0);
     servoReady = true;
     if (!readOk) {
         // Unknown pose: do not move at boot. The BSP's own start value came
@@ -345,16 +372,14 @@ static bool glideThenFollow(float yawDeg, float pitchDeg, ServoPathFn pathFn) {
         Serial.println("[SERVO] Glide skipped: previous glide still ending");
         return false;
     }
-    int yaw0 = M5StackChan.Motion.getCurrentYawAngle();
-    int pitch0 = M5StackChan.Motion.getCurrentPitchAngle();
-    // A failed read looks like yaw -1280 or pitch 0, and 0 is also a real pose
-    // (head resting down): believe it only if it repeats.
-    for (int retry = 0; retry < 3 && !(yaw0 > -1280 && yaw0 < 1280 && pitch0 > 0 && pitch0 < 900); ++retry) {
+    int yaw0 = 0;
+    int pitch0 = 0;
+    bool readOk = readHeadAngles(yaw0, pitch0);
+    for (int retry = 0; retry < 3 && !readOk; ++retry) {
         delay(5);
-        yaw0 = M5StackChan.Motion.getCurrentYawAngle();
-        pitch0 = M5StackChan.Motion.getCurrentPitchAngle();
+        readOk = readHeadAngles(yaw0, pitch0);
     }
-    if (!(yaw0 > -1280 && yaw0 < 1280 && pitch0 >= 0 && pitch0 < 900)) {
+    if (!readOk) {
         // Read failed: any move from a guessed start could whip the head,
         // so do not move at all (like initServo()).
         Serial.printf("[SERVO] Glide skipped: position read failed (yaw=%d pitch=%d)\n", yaw0, pitch0);

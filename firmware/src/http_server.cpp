@@ -2071,7 +2071,7 @@ static void handleVideoRaw() {
             const String loops = httpServer.header(VIDEO_HEADER_LOOPS);
             if (fps.length()) request.fps = fps.toInt();
             if (loops.length()) request.loops = loops.toInt();
-            request.direct = httpServer.header(VIDEO_HEADER_MODE) == "direct";
+            request.direct = httpServer.header(VIDEO_HEADER_MODE) != "sprite";
             // A page of another site cannot send this type without asking first (CORS).
             if (!httpServer.header("Content-Type").startsWith("application/octet-stream")) request.size = 0;
             videoRaw(VIDEO_RAW_START, request, nullptr, 0);

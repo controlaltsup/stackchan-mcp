@@ -66,12 +66,31 @@ tr.me td{font-weight:700;color:var(--ok)}
 pre{background:var(--card2);border:1px solid var(--line);border-radius:8px;padding:8px 10px;overflow-x:auto;margin:6px 0;font:12px/1.4 var(--mono)}
 .hd a{color:var(--acc);text-decoration:none;font-weight:600}
 [data-theme=retro] nav a{border:1px solid var(--fg)}
+
+/* Rediseño guía: cabecera hero, acentos de color por sección e iconos */
+.hero{background:linear-gradient(135deg,var(--acc),var(--acc2));color:#fff;padding:24px 20px 20px;margin:0 0 6px;text-align:center}
+.hero .bot{font-size:34px;line-height:1;display:block;margin-bottom:4px}
+.hero h1{font-size:23px;margin:0;color:#fff;letter-spacing:.01em}
+.hero h1:before{display:none}
+.hero p{margin:6px auto 0;max-width:640px;color:rgba(255,255,255,.93);font-size:14px}
+main section>h2 .ico{margin-right:6px;font-size:16px}
+main section{border-left:4px solid var(--sa,var(--acc));transition:box-shadow .15s}
+main section:hover{box-shadow:0 5px 16px rgba(16,24,40,.12)}
+#robots{--sa:#2563eb}#controlar{--sa:#0891b2}#robot{--sa:#7c3aed}#status{--sa:#0d9488}#voz{--sa:#db2777}#claude-uno{--sa:#4f46e5}#claude-dos{--sa:#9333ea}#musica{--sa:#e11d48}#rutinas{--sa:#f59e0b}#extra{--sa:#16a34a}#web{--sa:#0284c7}#wifi{--sa:#059669}#pc{--sa:#64748b}#otropc{--sa:#c2410c}
+nav a{transition:background .15s,border-color .15s,color .15s}nav a:hover{border-color:var(--acc);background:var(--acc);color:#fff}
+main ul{margin:8px 0;padding-left:22px}main li{margin:5px 0}
+[data-theme=retro] .hero{background:var(--card);color:var(--fg);border-bottom:1px solid var(--fg)}
+[data-theme=retro] .hero h1,[data-theme=retro] .hero p{color:var(--fg)}
+[data-theme=retro] .hero .bot,[data-theme=retro] main section>h2 .ico{display:none}
+[data-theme=retro] main section{border-left:1px solid var(--fg)}
+[data-theme=retro] nav a:hover{background:var(--fg);color:var(--bg)}
 </style></head><body>
-<header><h1>Stack-chan: guía de uso</h1><div class="hd"><a href="/status">← /status</a><select id="thm" title="Estilo"><option value="">Estilo normal</option><option value="retro">Estilo retro 80s</option></select></div></header>
+<header><div class="hd"><a href="/status">← /status</a></div><select id="thm" title="Estilo"><option value="">Estilo normal</option><option value="retro">Estilo retro 80s</option></select></header>
+<div class="hero"><span class="bot">🤖</span><h1>Guía de uso de los Stack-chan</h1><p>David y Leti, tus dos robots: todo lo que pueden hacer y cómo pedírselo.</p></div>
 <nav><a href="#robots">Robots</a><a href="#controlar">Cómo controlarlos</a><a href="#robot">El robot solo</a><a href="#status">Página /status</a><a href="#voz">Órdenes de voz</a><a href="#claude-uno">Claude: un robot</a><a href="#claude-dos">Claude: los dos</a><a href="#musica">Música y radio</a><a href="#rutinas">Rutinas solas</a><a href="#extra">Recuerdos y juegos</a><a href="#web">Páginas web</a><a href="#wifi">Wi-Fi y estado</a><a href="#pc">PC y grabar</a><a href="#otropc">Otro PC</a></nav>
 <main>
 
-<section id="robots"><h2>Los dos robots</h2>
+<section id="robots"><h2><span class="ico">🤖</span>Los dos robots</h2>
 <table><tr><th>Robot</th><th>Letra</th><th>IP</th><th>Voz</th></tr>
 <tr data-ip="192.168.1.235"><td>David</td><td>A</td><td><a href="http://192.168.1.235/status">192.168.1.235</a></td><td>Hombre (Álvaro)</td></tr>
 <tr data-ip="192.168.1.243"><td>Leti</td><td>B</td><td><a href="http://192.168.1.243/status">192.168.1.243</a></td><td>Mujer (Elvira)</td></tr></table>
@@ -79,7 +98,7 @@ pre{background:var(--card2);border:1px solid var(--line);border-radius:8px;paddi
 <p>Las herramientas de un solo robot (<code>stackchan_…</code> sin <code>duo</code>) van siempre a David (A). Para Leti o para los dos, las de <code>stackchan_duo_…</code>. Al pedir cosas vale decir «David» o «A», «Leti» o «B», o «los dos». Los nombres de antes (Claudio, Claudia, Claude) se siguen entendiendo por un tiempo.</p>
 </section>
 
-<section id="controlar"><h2>Cómo controlarlos</h2>
+<section id="controlar"><h2><span class="ico">🎛️</span>Cómo controlarlos</h2>
 <p>Esta guía está ordenada por lo que quieres hacer. Hay cuatro maneras de manejar a David y Leti:</p>
 <table><tr><th>Forma</th><th>Para qué</th></tr>
 <tr><td>Tocar el robot o sus botones</td><td>Lo básico, aunque el PC esté apagado (ver «El robot solo»)</td></tr>
@@ -88,7 +107,7 @@ pre{background:var(--card2);border:1px solid var(--line);border-radius:8px;paddi
 <tr><td>Escribir a Claude en Claude Desktop</td><td>Lo más completo: maneja uno o los dos robots (ver «Claude: …»)</td></tr></table>
 </section>
 
-<section id="robot"><h2>El robot por sí mismo (sin Claude)</h2>
+<section id="robot"><h2><span class="ico">🙌</span>El robot por sí mismo (sin Claude)</h2>
 <p>Funciona siempre, aunque el PC esté apagado.</p>
 <h3 id="toques">Tocar y mover</h3>
 <table><tr><th>Qué haces</th><th>Qué hace el robot</th></tr>
@@ -119,7 +138,7 @@ pre{background:var(--card2);border:1px solid var(--line);border-radius:8px;paddi
 <p>De día, si el <b>brillo automático</b> está encendido, la pantalla baja sola cuando hay poca luz (sensor de luz de la CoreS3). Nunca sube por encima del brillo que hayas guardado.</p>
 </section>
 
-<section id="status"><h2>La página /status (sin Claude)</h2>
+<section id="status"><h2><span class="ico">📟</span>La página /status (sin Claude)</h2>
 <p>En <a href="/status">/status</a>, desde el móvil o el ordenador, manejas el robot sin escribir a Claude. Arriba a la derecha está el enlace a esta guía y el selector de estilo (normal o retro). Tiene dos partes de mandos, <b>Acciones</b> y <b>Bailes y movimientos</b>, y debajo unas tarjetas de información.</p>
 <h3>Acciones</h3>
 <p>Arriba del todo, la fila <b>🔊 Volumen</b>: un deslizador único (de 5 a 100 %, 78 % por defecto) para todo lo que suena —voz, radio, música SD y sonidos—; se guarda en el robot y se mantiene al reiniciar. Por encima del 78 % solo suben la música SD y los sonidos. Debajo están las cajas:</p>
@@ -137,9 +156,20 @@ pre{background:var(--card2);border:1px solid var(--line);border-radius:8px;paddi
 <p>Con Claude Desktop abierto, en <b>Bailes de los dos</b> bailan juntos unos 20-40 s, distintos cada vez: <b>Mezcla</b>, <b>A la vez</b>, <b>En espejo</b> (izquierda y derecha cambiadas), <b>Al revés</b> (también arriba y abajo) y las coreografías <b>Vals</b>, <b>Disco</b>, <b>Canon</b>, <b>Duelo</b> y <b>Marea</b>. En <b>Movimientos de los dos</b>: Mirarse, Al frente, Asentir, Negar y una figura suelta (balanceo, cabeceo, diagonal, zigzag, cuadrado, reverencia, miradita, círculo, ocho, serpiente o espiral), a la vez, en espejo o al revés. «Parar» corta cualquier baile; si pulsas otro, lo sustituye. Los gestos de la cabeza se apagan mientras bailan.</p>
 <p><small>Debajo hay tarjetas de información (Ambiente, Tarjetas NFC, Modos, Cara, Wi-Fi, Firmware, Última foto…): ver «Páginas web» y «Wi-Fi y estado».</small></p>
 <p><small>La tarjeta «Evolución (24 h)» dibuja temperatura, humedad, presión y, solo en David (el que lleva el ENV Pro), una línea de gases. El historial del día se guarda en la microSD (o en la memoria interna si no hay tarjeta) y sigue ahí tras reiniciar o actualizar; a medianoche empieza uno nuevo y el rato que el robot está apagado sale como un hueco.</small></p>
+<h3>Archivos de la tarjeta SD</h3>
+<p>En <code>/status</code> de cada robot hay una sección «Archivos de la tarjeta SD» que muestra la tarjeta de ese robot (cada uno la suya). Se ven los archivos de <code>/fotos</code> y <code>/music</code> y puedes entrar en las subcarpetas de <code>/music</code>.</p>
+<ul>
+<li><b>Subir:</b> una o varias fotos y mp3 a la vez. Las fotos van a <code>/fotos</code> y los mp3 a <code>/music</code>. Las fotos se guardan en JPG, de 1280 píxeles como mucho y ya derechas, así que también sirven las que pesaban demasiado para el carrusel. Un mp3 puede pesar hasta 200 MB. Si el nombre ya existe, se guarda como «nombre (2)» y no se pisa nada.</li>
+<li><b>Bajar:</b> guarda el archivo en el ordenador o el móvil.</li>
+<li><b>Borrar:</b> pide confirmación y no se puede deshacer. Con música de la SD sonando no deja borrar; hay que pararla antes.</li>
+</ul>
+<p>Mientras el robot suena, escucha, baila o usa la cámara, la subida o la bajada espera y sigue sola; si pasan unos 3 minutos, avisa y hay que repetirla. Va por la red de casa y no necesita el PC ni Claude Desktop: cualquiera conectado a esa Wi-Fi puede usarlo.</p>
+<h3>Vídeo</h3>
+<p>En <code>/status</code> de cada robot hay una tarjeta «Vídeo»: eliges un vídeo de ese ordenador o móvil, desde qué segundo empieza, cuántos segundos dura (hasta 30), cuántas imágenes por segundo (10, 15 o 20) y cuántas veces se repite, y pulsas «Ver en el robot». Se ve a pantalla completa y sin sonido, recortando lo que sobra. El navegador tarda unos segundos en prepararlo. No necesita el PC ni Claude Desktop.</p>
+<p>Se para con «Parar» o tocándole la cabeza. No empieza si el robot está hablando, escuchando, bailando o con música. Pidiéndoselo a Claude: la herramienta <code>stackchan_video</code> (poner, parar, estado y medir) con la ruta del vídeo en el PC.</p>
 </section>
 
-<section id="voz"><h2>Órdenes de voz (las entiende el PC)</h2>
+<section id="voz"><h2><span class="ico">🎤</span>Órdenes de voz (las entiende el PC)</h2>
 <p>Solo con Claude Desktop abierto y el modo automático encendido, y nunca de 23:00 a 8:00. Dos formas:</p>
 <p>1. El nombre al principio: «Oye David, baila», «Leti, cuéntame un chiste», «Chicos, hablad entre vosotros». Empezar con «Oye» ayuda, porque el micro a veces se come la primera palabra.<br>
 2. Doble toque o pulsación larga en la cabeza y luego la orden, sin nombre.</p>
@@ -166,7 +196,7 @@ pre{background:var(--card2);border:1px solid var(--line);border-radius:8px;paddi
 <p><small>Cuando te lee los cinco titulares del día, al acabar te pregunta «¿Quieres cinco titulares más? Dime: sí, sí. O: no, no.» con las luces en verde. Contesta en cuanto se pongan verdes; si se te pasa, «David, sí, sí» o «David, no, no» vale durante 60 segundos. Si dices que sí, te cuenta los cinco siguientes de la portada («Ahí van cinco más»), sin repetir ninguno, y vuelve a preguntar, hasta que no queden (dice «Y esos son todos los de la portada»), con un máximo de 30. Si no te oye, dice «No te he oído. Si quieres más, dime: David, dame cinco titulares más»; si dices que no, «Vale. Si luego quieres más, dime: David, dame cinco titulares más». También puedes pedir «David, dame cinco titulares más» (o «más noticias», «otros cinco titulares») como orden suelta: sigue por donde se quedó la última tanda si fue hace menos de media hora.</small></p>
 </section>
 
-<section id="claude-uno"><h2>Pidiéndoselo a Claude: un solo robot (David, el A)</h2>
+<section id="claude-uno"><h2><span class="ico">💬</span>Pidiéndoselo a Claude: un solo robot (David, el A)</h2>
 <p>Escribe en Claude Desktop con frases normales. Para que hable en castellano, añade «en español».</p>
 <table><tr><th>Herramienta</th><th>Para qué</th><th>Frase de ejemplo</th></tr>
 <tr><td><code>stackchan_say</code></td><td>Hablar</td><td>«Haz que Stack-chan diga en español: buenos días»</td></tr>
@@ -196,7 +226,7 @@ pre{background:var(--card2);border:1px solid var(--line);border-radius:8px;paddi
 <tr><td><code>stackchan_booth_mode</code></td><td>Modo salida: apaga del todo el micro</td><td>«Activa el modo salida» / «¿Está en modo salida?»</td></tr>
 </table></section>
 
-<section id="claude-dos"><h2>Pidiéndoselo a Claude: los dos robots</h2>
+<section id="claude-dos"><h2><span class="ico">👥</span>Pidiéndoselo a Claude: los dos robots</h2>
 <p>Hablan siempre en castellano, cada uno con su voz.</p>
 <table><tr><th>Herramienta</th><th>Para qué</th><th>Frase de ejemplo</th></tr>
 <tr><td><code>stackchan_duo_status</code></td><td>Ver si los dos responden</td><td>«¿Están conectados David y Leti?»</td></tr>
@@ -231,7 +261,7 @@ pre{background:var(--card2);border:1px solid var(--line);border-radius:8px;paddi
 <p><small>Para recuerdos, estado de ánimo, juegos, aviso por voz al terminar, buenos días, aire, vigilante de gatos, modo Navidad y bailar con música, mira «Rutinas solas» y «Recuerdos y juegos».</small></p>
 </section>
 
-<section id="musica"><h2>Música y radio</h2>
+<section id="musica"><h2><span class="ico">🎵</span>Música y radio</h2>
 <p>La <b>música de la tarjeta SD</b> se maneja con los botones de /status («Música SD y cámara») o pidiéndoselo a Claude (<code>stackchan_sd_play</code>, <code>_next</code>, <code>_stop</code>, <code>_list</code>, en la lista de herramientas). El volumen, en la fila 🔊 Volumen de /status.</p>
 <p>La <b>radio por internet</b> la descodifica el PC y la manda al robot, así que necesita Claude Desktop abierto. Herramienta <code>stackchan_radio</code>: poner, parar, volumen, qué suena, lista de emisoras y prueba de emisoras.</p>
 <table><tr><th>Emisora</th><th>Nombre para pedirla</th></tr>
@@ -246,7 +276,7 @@ pre{background:var(--card2);border:1px solid var(--line);border-radius:8px;paddi
 <p><small>Si el robot habla o escucha, la radio se pausa sola y vuelve unos 6 s después. Mientras suena, el micro no oye (las órdenes de voz esperan), el modo automático no hace escenas y las fotos pueden dar «ocupado». Altavoz mono y pequeño (24 kHz). Kiss FM tarda unos 5 s en empezar y suena peor (56 kbps).</small></p>
 </section>
 
-<section id="rutinas"><h2>Rutinas: lo que hacen por su cuenta</h2>
+<section id="rutinas"><h2><span class="ico">✨</span>Rutinas: lo que hacen por su cuenta</h2>
 <p>Pasan con Claude Desktop abierto y el modo automático encendido. Callan de 23 a 8 h. Son funciones nuevas; puede que aún no las hayas probado con los robots.</p>
 <h3>Buenos días</h3>
 <p>Entre las 8 y las 13 h, un robot mira despacio alrededor cada 5 min (cada 15 tras una hora sin ver a nadie). La primera vez que te ve, entre los dos te cuentan el día, el tiempo, tu agenda y un titular, una vez al día. También si les dices «buenos días» (la primera vez del día sin nombre; después «David, buenos días», hasta las 14 h). Vía Claude: «que me den los buenos días» (<code>stackchan_duo_morning</code>). El tiempo y la agenda necesitan una línea cada uno en el <code>.env</code>: <code>STACKCHAN_WEATHER_PLACE</code> y <code>STACKCHAN_AGENDA_ICS</code>.</p>
@@ -259,11 +289,13 @@ pre{background:var(--card2);border:1px solid var(--line);border-radius:8px;paddi
 <p><b>Nochevieja:</b> avisos a las 20, 21, 22, 23, 23:30, 23:45 y 23:55; cuenta atrás de 10 a 1 y doce campanadas, una cada 3 s, desde las 00:00. Es la única noche con excepción al silencio de 23 a 8 (hasta las 00:30), y solo para esto y las órdenes de voz. No cantan de verdad: recitan la letra sobre la melodía. Si dices «silencio», también callan los avisos de Nochevieja. Necesita el PC encendido y sin suspender, Claude Desktop abierto y los dos robots conectados.</p>
 <h3>Bailar al oír música</h3>
 <p>Si los micros de los robots oyen música en la habitación, los dos se ponen a bailar solos, sin pitidos. Tardan unos 10-20 segundos en darse cuenta, hacen hasta 3 bailes mientras suena la música y luego descansan 10 minutos. Las órdenes por voz siguen funcionando con la música puesta. «Parar» en /status corta el baile y empieza ese descanso. No bailan de 23 a 8 h, ni en silencio, dormidos, con el modo automático apagado, ni cuando suena la radio o la SD de los propios robots. Vía Claude (<code>stackchan_duo_music</code>): «¿está encendido lo de bailar con la música?», «apaga el baile con música», «enciende el baile con música». Necesita el PC encendido y Claude Desktop abierto; con música muy baja o gente hablando por encima puede que no bailen. Si uno de los dos se desconecta o está apagado, el otro baila solo y el que falta se une al volver. El sonido se analiza en el PC y no se guarda.</p>
+<h3>Juegan entre ellos</h3>
+<p>David y Leti también juegan solos entre ellos a piedra, papel o tijera y al tres en raya, como mucho una partida cada 25 minutos. En el tres en raya el tablero sale en las dos pantallas tras cada jugada. También puedes pedirlo por voz: «Chicos, jugad» (alternan los dos juegos), «Chicos, jugad a tres en raya» o «Chicos, jugad a piedra, papel o tijera». Con «jugamos» (en vez de «jugad») juegan contigo, como antes.</p>
 <h3>Cumpleaños</h3>
 <p>El día que pongas en <code>STACKCHAN_BIRTHDAY</code> (formato «1 de enero», en el <code>.env</code> o en <code>.env.cumple</code>, que git ignora), los dos robots te felicitan la primera vez que te ven o les hablas: diálogo, canción a dúo, baile y luces, justo antes de los buenos días si es por la mañana. Si a las 20:00 no te han visto, te felicitan igual con la canción y guardan el baile para cuando aparezcas. Solo de 8:00 a 22:55; si el PC estaba apagado, al encenderlo ese día. Vía Claude: <code>stackchan_duo_birthday</code> (estado o ensayo, la fiesta entera de unos dos minutos).</p>
 </section>
 
-<section id="extra"><h2>Recuerdos, juegos y otras cosas de Claude</h2>
+<section id="extra"><h2><span class="ico">🎲</span>Recuerdos, juegos y otras cosas de Claude</h2>
 <h3>Recuerdos y estado de ánimo</h3>
 <p>Puedes pedirles que recuerden cosas: «David, recuerda que el jueves hay médico», «¿qué recuerdas?», «olvida eso». Y preguntarles cómo están: «David, ¿cómo estás?» o acariciándole la cabeza. Vía Claude: <code>stackchan_duo_memory</code> (recuerdos) y <code>stackchan_duo_mood</code> (estado de ánimo).</p>
 <h3>Juegos</h3>
@@ -276,7 +308,7 @@ pre{background:var(--card2);border:1px solid var(--line);border-radius:8px;paddi
 <p>Cuando Claude termina una tarea o un hilo, uno de los robots lo dice en voz alta; se turnan y nunca hablan los dos a la vez. Pídelo con «avísame por voz cuando termines». Ahora también avisa en los cambios importantes de progreso. Vía Claude: <code>stackchan_duo_notify</code>. Solo funciona en conversaciones con el PC conectado; callan de 23 a 8 h y si están dormidos, y si llevan 40 s sonando no avisan.</p>
 </section>
 
-<section id="web"><h2>Páginas web del robot</h2>
+<section id="web"><h2><span class="ico">🌐</span>Páginas web del robot</h2>
 <p>Cambia la IP según el robot (.235 David, .243 Leti). Los enlaces abren las de este robot. Basta con abrir <code>http://192.168.1.235</code> (David) o <code>http://192.168.1.243</code> (Leti), sin <code>/status</code>: la página principal lleva sola a /status.</p>
 <table><tr><th>Dirección</th><th>Qué muestra</th></tr>
 <tr><td><a href="/status">/status</a></td><td>Estado: ambiente, tarjetas NFC, gráfica de 24 h, modos (noche, reposo, brillo, recordatorios, pomodoro), servos, batería, Wi-Fi, última foto</td></tr>
@@ -296,12 +328,12 @@ pre{background:var(--card2);border:1px solid var(--line);border-radius:8px;paddi
 <tr><td><a href="/ayuda">/ayuda</a></td><td>Esta guía</td></tr></table>
 </section>
 
-<section id="wifi"><h2>Wi-Fi y estado del robot</h2>
+<section id="wifi"><h2><span class="ico">📶</span>Wi-Fi y estado del robot</h2>
 <p>En <a href="/status">/status</a>, la tarjeta <b>Wi-Fi</b> muestra: Conectado, Red, Señal, IP, <b>Punto Wi-Fi</b> (a qué punto del mesh está conectado —un código tipo AA:BB:CC:DD:EE:FF— y el canal), <b>Conectado desde hace</b>, <b>Cortes desde el arranque</b> (con cuánto hace del último y un número de motivo) y <b>Cambios por señal floja</b>. La tarjeta <b>Firmware</b> muestra Versión, Compilado, Encendido desde hace, <b>Último reinicio</b> (el motivo, en inglés: power-on, brownout, panic…), Memoria libre y PSRAM libre. También enseña el nombre del robot (fila «Robot»; sale «Stack-chan» hasta que el PC se lo dice) y, en el firmware normal, pone «normal».</p>
 <p>Sin tocar nada, el robot elige el punto del mesh con mejor señal y, si baja de −70 dBm, mira más o menos cada minuto si hay otro punto claramente más fuerte (10 dB o más) y salta a él cuando no está hablando, grabando, bailando ni usando la cámara. Si tras 10 intentos no encuentra ninguno mejor, pasa a mirar cada 5 minutos.</p>
 </section>
 
-<section id="pc"><h2>El PC: PowerShell y grabar</h2>
+<section id="pc"><h2><span class="ico">💻</span>El PC: PowerShell y grabar</h2>
 <p>Grabar el firmware normal (rama dos-robots). Con los dos robots por USB, pon el puerto de cada uno:</p>
 <pre>cd C:\Users\David\stackchan-mcp\firmware
 pio run -e m5stack-cores3 -t upload --upload-port COM5</pre>
@@ -323,7 +355,7 @@ Start-Process http://192.168.1.243/status</pre>
 <p><small>El firmware «voz» (ESP-SR, «Hi ESP», órdenes en inglés) está en la rama esp-sr; mira <code>docs/esp-sr-voice-commands.md</code> en esa rama. Los cambios se suben con GitHub Desktop.</small></p>
 </section>
 
-<section id="otropc"><h2>Pasar todo a otro PC</h2>
+<section id="otropc"><h2><span class="ico">📦</span>Pasar todo a otro PC</h2>
 <p>El servidor vive en la carpeta <code>stackchan-mcp</code> del PC. Para llevarlo a otro PC: copia la carpeta entera (no la clones de GitHub, porque allí faltan a propósito los archivos con claves <code>.env</code> y <code>firmware/src/config.h</code>); copia también los recuerdos (<code>C:\Users\David\.stackchan\recuerdos.json</code>, si ya hay alguno guardado) y la entrada «stackchan» de la configuración de Claude Desktop; instala <code>uv</code> y ejecuta <code>uv sync</code>; cambia <code>MAC_IP</code> en el <code>.env</code> por la IP del PC nuevo y abre el puerto 5099 en el firewall. Los robots no hace falta volver a grabarlos (su firmware solo lleva la Wi-Fi), salvo que cambies de red Wi-Fi. La carpeta copiada debe incluir también <code>firmware/src/ota_key.inc</code> (la clave para actualizar por Wi-Fi, que no se publica en GitHub); si se pierde, hay que grabar una vez por cable. No tengas el servidor encendido en dos PC a la vez.</p></section>
 
 </main>

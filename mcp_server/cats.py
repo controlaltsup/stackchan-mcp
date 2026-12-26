@@ -122,7 +122,8 @@ class CatDetector:
         self.grid = np.concatenate(grids).astype(np.float32)
         self.stride = np.concatenate(strides).astype(np.float32)
 
-    def _forward(self, image: Any) -> tuple[float, tuple[float, float, float, float]]:
+    def _network(self, image: Any) -> tuple[Any, float]:
+        """The network's raw answer (one row per candidate box) and the scale used."""
         cv2, np = self.cv2, self.np
         h, w = image.shape[:2]
         ratio = MODEL_SIZE / max(h, w)
@@ -130,8 +131,14 @@ class CatDetector:
         canvas = np.full((MODEL_SIZE, MODEL_SIZE, 3), 114, np.uint8)
         canvas[:small.shape[0], :small.shape[1]] = small
         self.net.setInput(cv2.dnn.blobFromImage(canvas))
-        out = self.net.forward()[0]
-        scores = out[:, 4] * out[:, 5 + COCO_CAT]
+        return self.net.forward()[0], ratio
+
+    def _best(self, out: Any, ratio: float, shape: Any,
+              coco_class: int) -> tuple[float, tuple[float, float, float, float]]:
+        """The clearest thing of a class: score and box (0-1 of the photo)."""
+        np = self.np
+        h, w = shape[:2]
+        scores = out[:, 4] * out[:, 5 + coco_class]
         best = int(scores.argmax())
         centre = (out[best, :2] + self.grid[best]) * self.stride[best] / ratio
         size = np.exp(out[best, 2:4]) * self.stride[best] / ratio
@@ -139,12 +146,41 @@ class CatDetector:
         x1, y1 = min(w, float(centre[0] + size[0] / 2)), min(h, float(centre[1] + size[1] / 2))
         return float(scores[best]), (x0 / w, y0 / h, max(0.0, x1 - x0) / w, max(0.0, y1 - y0) / h)
 
+    def _forward(self, image: Any) -> tuple[float, tuple[float, float, float, float]]:
+        out, ratio = self._network(image)
+        return self._best(out, ratio, image.shape, COCO_CAT)
+
+    def _decode(self, jpeg: bytes) -> Any:
+        return self.cv2.imdecode(self.np.frombuffer(jpeg, dtype=self.np.uint8), self.cv2.IMREAD_COLOR)
+
+    def objects(self, jpeg: bytes) -> list[tuple[int, float, tuple[float, float, float, float]]]:
+        """The clearest thing of each COCO class: (class, score, box), any score above
+        0.1. Same score as detect(): mean of the photo and its mirror image."""
+        with self.lock:
+            image = self._decode(jpeg)
+            if image is None:
+                return []
+            out, ratio = self._network(image)
+            mirrored, _ = self._network(self.cv2.flip(image, 1))
+            found = []
+            for coco_class in range(out.shape[1] - 5):
+                score, box = self._best(out, ratio, image.shape, coco_class)
+                again = float((mirrored[:, 4] * mirrored[:, 5 + coco_class]).max())
+                if (score + again) / 2 > 0.1:
+                    found.append((coco_class, (score + again) / 2, box))
+            return found
+
+    def brightness(self, jpeg: bytes) -> float:
+        """Mean brightness of the photo, 0-255."""
+        image = self._decode(jpeg)
+        return 0.0 if image is None else float(image.mean())
+
     def detect(self, jpeg: bytes) -> Cat | None:
         """The clearest cat of the photo with its score (any score), or None for a bad
         JPEG. The score is the mean of the photo and its mirror image: fewer false alarms."""
-        cv2, np = self.cv2, self.np
+        cv2 = self.cv2
         with self.lock:
-            image = cv2.imdecode(np.frombuffer(jpeg, dtype=np.uint8), cv2.IMREAD_COLOR)
+            image = self._decode(jpeg)
             if image is None:
                 return None
             score, box = self._forward(image)
@@ -259,7 +295,7 @@ class CatWatch:
     def _is_cat(self, cat: Cat | None) -> bool:
         return cat is not None and cat.score >= self.min_score
 
-    def _free(self, robot: str) -> bool:
+    def free(self, robot: str) -> bool:
         """May this robot's camera be used now? It cuts SD music and, for a second,
         the touch sensor; and in outing mode or asleep the robot is left alone."""
         client = self.duo.client(robot)
@@ -409,7 +445,7 @@ class CatWatch:
         if now < self.offline_until[robot] or not self.duo.lock.acquire(blocking=False):
             return None
         try:
-            if not self._free(robot):
+            if not self.free(robot):
                 return None
             seen = self.look(robot)
             self.problem = ""
@@ -436,7 +472,7 @@ class CatWatch:
         robot = robot or random.choice("AB")  # noqa: S311
         self.last_patrol = time.monotonic()
         with self.duo.lock:
-            if not self._free(robot):
+            if not self.free(robot):
                 return f"{self.names[robot]} no puede mirar ahora (está ocupado, dormido o en modo salida)"
             seen = self.patrol(robot, keep_going)
         if seen is None:

@@ -81,7 +81,7 @@ def video_status(url: str) -> dict[str, Any]:
     return response.json()
 
 
-def send(url: str, clip: bytes, fps: int, loops: int = 1, mode: str = "sprite") -> dict[str, Any]:
+def send(url: str, clip: bytes, fps: int, loops: int = 1, mode: str = "direct") -> dict[str, Any]:
     response = requests.post(
         f"{url}/video/play", data=clip, timeout=SEND_TIMEOUT_S,
         headers={

@@ -69,6 +69,7 @@ from .navidad import SCENE_WEIGHT as NAVIDAD_WEIGHT, Navidad, duo_colours
 from .news import (DEFAULT_NEWS_RSS, fetch_all_headlines, fetch_random_headline, normalize,
                    parse_answer, remember_told)
 from .notices import Notices, register_notices
+from .photo_talk import PhotoTalk
 from .radio import set_dance_buttons
 from .robot_games import RobotGames
 from .stackchan_client import StackchanClient
@@ -1554,11 +1555,17 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
         return safe(run)
 
     @mcp.tool(structured_output=False)
-    def stackchan_duo_photo(photographer: str = "A", announce: str = "¡Foto!") -> list[object] | str:
+    def stackchan_duo_photo(photographer: str = "A", announce: str = "¡Foto!",
+                            auto_comment: bool = False) -> list[object] | str:
         """Un robot hace una foto y el otro le mira, esperando para reaccionar.
         Devuelve la imagen: descríbela y luego usa stackchan_duo_say con el OTRO robot
         (y un mood) para que reaccione a lo que se ve. announce: lo que dice antes de la foto
-        (vacío para no decir nada)."""
+        (vacío para no decir nada).
+        auto_comment=True: la escena entera la hacen ellos solos, como en el modo automático
+        (el otro comenta lo que el PC reconoce en la foto); no devuelve la imagen."""
+        if auto_comment:
+            return safe(lambda: "📷 " + photo_talk.scene(duo.name(photographer)))
+
         def run():
             p = duo.name(photographer)
             o = duo.other(p)
@@ -2166,6 +2173,8 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
     register_games(mcp, games, safe, robot_games)
     cats = CatWatch(duo, stackchan_duo_dialogue, ROBOT_NAMES)
     register_cats(mcp, cats, safe, image_cls)
+    photo_talk = PhotoTalk(duo, {"say": stackchan_duo_say, "dialogue": stackchan_duo_dialogue},
+                           cats, ROBOT_NAMES)
 
     def run_button(order: str) -> str:
         """One button of the "Bailes y movimientos" section in /status."""
@@ -2213,6 +2222,7 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
         "sound": stackchan_duo_sound,
     })
     auto.cats = cats
+    auto.photo_talk = photo_talk
     music = MusicEar(duo, ROBOT_NAMES)
     auto.hear_music(music)
     register_music(mcp, music, safe)
@@ -2930,6 +2940,7 @@ class Autopilot:
         self.birthday = Birthday(duo, tools, self.morning, self._new_scene)  # once a year
         self.morning.birthday = self.birthday
         self.cats: CatWatch | None = None  # cushion guard (23-dic), set by register_duo_tools
+        self.photo_talk: PhotoTalk | None = None  # a photo and a comment (26-dic), set there too
         self.music: MusicEar | None = None  # dancing to music in the room, set by register_duo_tools
         self.joke_bag: list[int] = []
         self.voice_announced = False
@@ -3265,6 +3276,9 @@ class Autopilot:
         if self.cats is not None and self.cats.patrol_due():
             kinds.append("gatos")
             weights.append(2)
+        if self.photo_talk is not None and self.photo_talk.due():
+            kinds.append("foto")  # one takes a photo, the other comments (person asked 26-dic)
+            weights.append(3)
         if self.navidad is not None and self.navidad.active():
             kinds.append("navidad")
             weights.append(NAVIDAD_WEIGHT)
@@ -3273,6 +3287,8 @@ class Autopilot:
         tools = self.tools
         if kind == "gatos" and self.cats is not None:
             return "patrulla de gatos: " + self.cats.patrol_scene(keep_going=lambda: not person_busy())
+        if kind == "foto" and self.photo_talk is not None:
+            return self.photo_talk.scene(keep_going=lambda: not person_busy())
         if kind == "navidad" and self.navidad is not None:
             return self.navidad.random_scene()
         if kind == "humor":

@@ -169,7 +169,9 @@ void updateTouchService() {
             contactActive = true;
             for (auto& v : contactIntensity) v = 0;
             // Any touch ends sleep mode (the touch itself still counts).
+            const bool dozing = isSleepMode() || strcmp(getCurrentFaceName(), "sleepy") == 0;
             if (isSleepMode()) exitSleepMode("touch");
+            if (dozing) petWokenByTouch();
             petSeen();
             // A ringing reminder/pomodoro alarm: the touch only stops it.
             if (stopAlarm("head touch")) {

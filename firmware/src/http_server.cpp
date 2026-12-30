@@ -1587,10 +1587,10 @@ static void handlePhone() {
                 prefs.putUChar("on", (uint8_t)s_phoneOn);
                 prefs.end();
             }
-            if (!s_phoneOn) showPhoneNotice("", "", 0);
+            if (!s_phoneOn) showPhoneNotice("", phone::ICON_OTHER, 0);
         }
         if (hasSize) setPhoneSizePct(doc["size_pct"].as<int>());
-        if (hasSize || font[0]) showPhoneNotice("WhatsApp", "Begoña", 4000);  // to judge it on the robot
+        if (hasSize || font[0]) showPhoneNotice("WhatsApp: Begoña", phone::ICON_WHATSAPP, 4000);  // to judge it on the robot
         server.send(200, "application/json", "{\"success\":true}");
         return;
     }
@@ -1613,13 +1613,16 @@ static void handlePhone() {
     }
     last = notice;
     lastMs = now;
-    const uint32_t shownMs = notice.call ? PHONE_CALL_MS : PHONE_NOTICE_MS;
+    const bool call = notice.icon == phone::ICON_CALL;
+    const uint32_t shownMs = call ? PHONE_CALL_MS : PHONE_NOTICE_MS;
+    char text[sizeof(notice.app) + sizeof(notice.from) + 2];
+    phone::joinNotice(notice, text, sizeof(text));
     noteActivity(0);
     showFaceMoment(WHALE_SURPRISED, shownMs);
-    showPhoneNotice(notice.app, notice.from, shownMs);
+    showPhoneNotice(text, notice.icon, shownMs);
     uint8_t c[3] = {0, 80, 255};  // blue until the PC sends the own colour
     getLedOwnColour(c);
-    startLedFlash(c[0], c[1], c[2], notice.call ? 8000 : 2000, 1000);
+    startLedFlash(c[0], c[1], c[2], call ? 8000 : 2000, 1000);
     Serial.println("[HTTP] POST /phone shown");
     server.send(200, "application/json", "{\"success\":true,\"shown\":true}");
 }
@@ -1627,7 +1630,8 @@ static void handlePhone() {
 // ────────────────────────────────────────────
 // The pet (30-dic, pet_service.h): GET /pet, POST /pet
 //   {"churu":true} gives it a churu, {"wear":"gorro"} dresses it
-//   (nada/gorro/bufanda/pajarita/fiesta/corona, each with its level)
+//   (nada/gorro/bufanda/pajarita/fiesta/corona, each with its level),
+//   {"sounds":bool} turns its own sounds on or off (saved)
 // ────────────────────────────────────────────
 static void handlePet() {
     bool ate = true;
@@ -1640,17 +1644,21 @@ static void handlePet() {
         }
         const char* wear = doc["wear"] | "";
         const bool churu = doc["churu"] | false;
-        if (!wear[0] && !churu) {
-            sendJsonError(400, "give {\"churu\":true} and/or {\"wear\":\"gorro\"}");
+        const bool sounds = doc["sounds"].is<bool>();
+        if (!wear[0] && !churu && !sounds) {
+            sendJsonError(400, "give {\"churu\":true}, {\"wear\":\"gorro\"} and/or {\"sounds\":true|false}");
             return;
         }
+        if (sounds) setPetSounds(doc["sounds"].as<bool>());
         const char* error = nullptr;
         if (wear[0] && !petWear(wear, &error)) {
             sendJsonError(409, error ? error : "cannot wear that");
             return;
         }
-        wakeForCommand();
-        petSeen();
+        if (wear[0] || churu) {
+            wakeForCommand();
+            petSeen();
+        }
         if (churu) ate = petChuru();
     }
     JsonDocument out;

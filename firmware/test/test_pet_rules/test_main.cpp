@@ -1,6 +1,9 @@
 #include <unity.h>
 
+#include <vector>
+
 #include "pet_rules.h"
+#include "pet_voice.h"
 
 void setUp() {}
 void tearDown() {}
@@ -45,8 +48,40 @@ void test_missed_you() {
     TEST_ASSERT_FALSE(pet::missedYou(1800000000, 1700000000));  // clock went back
 }
 
+void test_temper() {
+    pet::Temper t;
+    TEST_ASSERT_FALSE(pet::shakenAgain(&t, 0));  // the first one, even at millis() 0
+    TEST_ASSERT_TRUE(pet::shakenAgain(&t, 14000));
+    TEST_ASSERT_FALSE(pet::shakenAgain(&t, 14000 + 15000));
+    t.shakenMs = 0xFFFFFFF0u;  // millis() starts again
+    TEST_ASSERT_TRUE(pet::shakenAgain(&t, 1000));
+    TEST_ASSERT_FALSE(pet::wokenBadly(&t, 5000, false));
+    TEST_ASSERT_TRUE(pet::wokenBadly(&t, 305000, false));
+    TEST_ASSERT_FALSE(pet::wokenBadly(&t, 305000 + 600000, false));
+    TEST_ASSERT_TRUE(pet::wokenBadly(&t, 5000000, true));
+}
+
+void test_calls() {
+    TEST_ASSERT_EQUAL(0, (int)pet::callSamples(true, pet::Call::LOVE));  // the purr is another
+    for (int cat = 0; cat < 2; ++cat) {
+        for (int i = 0; i < (int)pet::Call::COUNT; ++i) {
+            const size_t n = pet::callSamples(cat, (pet::Call)i);
+            if (!n) continue;
+            TEST_ASSERT_TRUE(n < pet::VOICE_RATE);  // under a second
+            std::vector<int16_t> pcm(n);
+            pet::renderCall(cat, (pet::Call)i, pcm.data(), n);
+            int peak = 0;
+            for (int16_t v : pcm) peak = v > peak ? v : -v > peak ? -v : peak;
+            TEST_ASSERT_TRUE(peak > 2000 && peak <= 4500);  // heard, and soft
+            TEST_ASSERT_TRUE(pcm[0] > -50 && pcm[0] < 50 && pcm[n - 1] == 0);  // no clicks
+        }
+    }
+}
+
 int main() {
     UNITY_BEGIN();
+    RUN_TEST(test_temper);
+    RUN_TEST(test_calls);
     RUN_TEST(test_levels);
     RUN_TEST(test_clothes);
     RUN_TEST(test_hunger_and_churus);

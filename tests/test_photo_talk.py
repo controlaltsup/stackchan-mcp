@@ -40,7 +40,7 @@ def make(detector=None, jpeg=b"jpeg"):
     duo.both = lambda fns: {r: fn() for r, fn in fns.items()}
     log = []
     for robot, client in duo.clients.items():
-        client.snapshot = lambda robot=robot: log.append(("photo", robot, duo.pos[robot])) or (jpeg, 4)
+        client.snapshot = lambda fit_light, robot=robot: fit_light and log.append(("photo", robot, duo.pos[robot])) or (jpeg, 4)
 
     def say(robot, text, mood):
         assert not duo.lock.locked()  # the real one takes duo.lock itself

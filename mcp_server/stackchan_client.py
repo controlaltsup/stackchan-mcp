@@ -616,9 +616,14 @@ class StackchanClient:
         *,
         preview: bool = True,
         camera_session: bool = False,
+        fit_light: bool = False,
         timeout: float | None = None,
     ) -> tuple[bytes | None, int]:
+        """fit_light: the robot first watches the light for up to 4 s and adjusts
+        the exposure for this photo (firmware 31-dic; older ones ignore it)."""
         query = f"preview={1 if preview else 0}"
+        if fit_light:
+            query += "&light=1"
         if camera_session:
             query += "&session=1"
         resp = self.request(
@@ -630,7 +635,10 @@ class StackchanClient:
             return resp.content, len(resp.content)
         return None, 0
 
-    def snapshot(self) -> tuple[bytes | None, int]:
+    def snapshot(self, fit_light: bool = False) -> tuple[bytes | None, int]:
+        if fit_light:  # it already discards the first frames
+            return self.snapshot_once(preview=True, fit_light=True,
+                                      timeout=self.config.http_snapshot_timeout + 5.0)
         with suppress(Exception):
             self.snapshot_once(
                 preview=False,

@@ -17,6 +17,19 @@ void petCaress();
 // is if nobody had for a day or more.
 void petSeen();
 
+// What is done to its body, with the owl or the cat face (motion and touch
+// services): a face, and a soft call when it may sound.
+void petLifted(bool dozing);
+void petTilted(uint32_t faceMs);
+void petLevelAgain();
+void petShaken();
+void petWokenByTouch();         // only the face: the finger may be there to talk to it
+void petHello();                // the end of the boot: its hello, or the usual chime
+
+// Its own sounds (saved, on by default). Quiet hours silence them anyway.
+bool arePetSoundsOn();
+void setPetSounds(bool on);
+
 // Gives a churu. False if it is full.
 bool petChuru();
 // Clothes by id (pet_rules.h). False with *error if unknown or not earned yet.

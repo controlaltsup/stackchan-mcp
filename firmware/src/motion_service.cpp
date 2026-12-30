@@ -4,6 +4,7 @@
 #include "camera_service.h"
 #include "face_service.h"
 #include "idle_face.h"
+#include "pet_service.h"
 #include "servo_service.h"
 #include "touch_service.h"
 #include "reminder_service.h"
@@ -44,6 +45,7 @@ static bool s_liftCooldownSet = false;   // millis() wrap-safe: no cooldown unti
 static uint32_t s_liftCooldownUntilMs = 0;
 static bool s_shakeCooldownSet = false;
 static bool s_tempFaceActive = false;    // lift or tilt face shown by us
+static bool s_petTilted = false;         // the owl or the cat shows it too (pet_service)
 static uint32_t s_tempFaceRevision = 0;
 static uint32_t s_tempFaceUntilMs = 0;   // 0: until level again (tilt)
 static bool s_restValid = false;
@@ -67,6 +69,8 @@ static void showTempFace(WhaleFace face, uint32_t holdMs, uint32_t now) {
 static void endTempFace() {
     if (!s_tempFaceActive) return;
     s_tempFaceActive = false;
+    if (s_petTilted) petLevelAgain();
+    s_petTilted = false;
     if (getFaceCommandRevision() == s_tempFaceRevision) setWhaleFace(WHALE_CALM);
 }
 
@@ -93,7 +97,9 @@ static void updateLiftTilt(uint32_t now, float ax, float ay, float az, float mag
             (!s_liftCooldownSet || (int32_t)(now - s_liftCooldownUntilMs) >= 0) &&
             (!s_shakeCooldownSet || (int32_t)(now - s_cooldownUntilMs) >= 0) && !s_tilted) {
             Serial.println("[MOTION] Lifted -> happy");
+            const bool dozing = strcmp(getCurrentFaceName(), "sleepy") == 0;
             showTempFace(WHALE_HAPPY, LIFT_HOLD_MS, now);
+            petLifted(dozing);
             s_liftCooldownUntilMs = now + LIFT_COOLDOWN_MS;
             s_liftCooldownSet = true;
             s_liftCount = 0;
@@ -137,6 +143,8 @@ static void updateLiftTilt(uint32_t now, float ax, float ay, float az, float mag
                 s_levelCandidateMs = 0;
                 Serial.printf("[MOTION] Tilted %.0f deg -> dizzy\n", angle);
                 showTempFace(WHALE_DIZZY, 0, now);
+                petTilted(TILT_ACCEPT_MS + REST_SETTLE_MS);
+                s_petTilted = true;
             }
         } else {
             s_tiltCandidateMs = 0;
@@ -253,6 +261,8 @@ void updateMotionService() {
     Serial.println("[MOTION] Shake detected -> pouty");
     noteActivity();
     s_tempFaceActive = false;  // the pouty face takes over
+    s_petTilted = false;
+    petShaken();
     s_liftCount = 0;
     setWhaleFace(WHALE_POUTY);
     s_poutyRevision = getFaceCommandRevision();

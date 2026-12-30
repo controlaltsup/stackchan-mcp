@@ -1,15 +1,22 @@
 #pragma once
-// Phone notice at the bottom of the face (30-dic): a telephone receiver in the
-// robot's colour and "WhatsApp: Ana". Big letters, on one line if they fit or
-// else the app above and the name below, cut with "…". Only drawing, no
-// Arduino: Canvas is an M5Canvas with the font already set.
+// Phone notice at the bottom of the face (30-dic): an icon and the text in big
+// letters. The text goes on to the next line by whole words, and the letters get
+// smaller until it fits in three lines without covering the face; only then is
+// the end cut with "…". Only drawing, no Arduino: Canvas is an M5Canvas with the
+// font already set.
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
+#include "phone_notice.h"
+#include "text_wrap.h"
+
 namespace phone {
 
-// Classic handset inside a square of side `s`.
+static constexpr int MAX_LINES = 3;
+static constexpr int MAX_HEIGHT = 90;  // the face stays in sight above
+static constexpr int MIN_PX = 16;
+
 template <typename Canvas>
 void drawHandset(Canvas& c, int x, int y, int s, uint16_t colour) {
     const int cx = x + s * 88 / 100, cy = y + s * 12 / 100;  // centre of the curve
@@ -21,60 +28,126 @@ void drawHandset(Canvas& c, int x, int y, int s, uint16_t colour) {
     c.drawWideLine(cx - r / 2, cy + mid + r / 2, cx - s * 14 / 100, cy + mid - s * 14 / 100, r, colour);
 }
 
-// Bytes of `text` that fit in maxWidth with whole characters; its width in *width.
+// Two banknotes, one behind the other.
 template <typename Canvas>
-size_t bytesThatFit(Canvas& c, const char* text, int maxWidth, int* width) {
-    size_t used = 0;
-    int total = 0;
-    while (text[used]) {
-        size_t n = 1;
-        while (((uint8_t)text[used + n] & 0xC0) == 0x80) ++n;
-        char one[8] = "";
-        if (n >= sizeof(one)) break;
-        memcpy(one, text + used, n);
-        total += c.textWidth(one);
-        if (total > maxWidth) break;
-        used += n;
-        *width = total;
+void drawBills(Canvas& c, int x, int y, int s) {
+    const uint16_t back = c.color565(0x1B, 0x8A, 0x4B), front = c.color565(0x3D, 0xD6, 0x7A);
+    const uint16_t ink = c.color565(0x0C, 0x4F, 0x29);
+    const int w = s * 84 / 100, h = s * 48 / 100, r = s / 12 < 2 ? 2 : s / 12;
+    c.fillRoundRect(x + s - w, y + s * 14 / 100, w, h, r, back);
+    c.fillRoundRect(x - 1, y + s * 34 / 100 - 1, w + 2, h + 2, r, (uint16_t)0);
+    c.fillRoundRect(x, y + s * 34 / 100, w, h, r, front);
+    const int cx = x + w / 2, cy = y + s * 34 / 100 + h / 2;
+    c.fillSmoothCircle(cx, cy, h * 30 / 100, ink);
+    c.fillSmoothCircle(x + w * 13 / 100, cy, s / 20 < 1 ? 1 : s / 20, ink);
+    c.fillSmoothCircle(x + w * 87 / 100, cy, s / 20 < 1 ? 1 : s / 20, ink);
+}
+
+// White envelope with a red flap.
+template <typename Canvas>
+void drawEnvelope(Canvas& c, int x, int y, int s) {
+    const uint16_t paper = c.color565(0xF6, 0xF3, 0xEE), red = c.color565(0xF0, 0x34, 0x2B);
+    const int h = s * 70 / 100, top = y + (s - h) / 2;
+    const int r = s / 10 < 2 ? 2 : s / 10, pen = s / 16 < 1 ? 1 : s / 16;
+    c.fillRoundRect(x, top, s, h, r, paper);
+    c.drawWideLine(x + pen + 1, top + pen + 1, x + s / 2, top + h * 58 / 100, pen, red);
+    c.drawWideLine(x + s - pen - 2, top + pen + 1, x + s / 2, top + h * 58 / 100, pen, red);
+}
+
+// Blue paper plane going up to the right: two wings and the fold between them.
+template <typename Canvas>
+void drawPlane(Canvas& c, int x, int y, int s) {
+    const uint16_t wing = c.color565(0x5C, 0xC8, 0xFA), fold = c.color565(0x1B, 0x7F, 0xBD);
+    const auto px = [&](int v) { return x + s * v / 100; };
+    const auto py = [&](int v) { return y + s * v / 100; };
+    c.fillTriangle(px(98), py(8), px(34), py(60), px(42), py(92), fold);
+    c.fillTriangle(px(98), py(8), px(42), py(92), px(56), py(72), fold);
+    c.fillTriangle(px(98), py(8), px(2), py(46), px(34), py(60), wing);
+    c.fillTriangle(px(98), py(8), px(48), py(66), px(80), py(88), wing);
+}
+
+template <typename Canvas>
+void drawBell(Canvas& c, int x, int y, int s, uint16_t colour) {
+    const int cx = x + s / 2, r = s * 27 / 100;
+    const int shoulder = y + s * 40 / 100, rim = y + s * 74 / 100;
+    c.fillSmoothCircle(cx, y + s * 10 / 100, s * 7 / 100 < 1 ? 1 : s * 7 / 100, colour);
+    c.fillSmoothCircle(cx, shoulder, r, colour);
+    c.fillRect(cx - r, shoulder, 2 * r + 1, rim - shoulder, colour);
+    c.fillTriangle(cx - r, shoulder + s / 10, cx - r, rim, cx - s * 40 / 100, rim, colour);
+    c.fillTriangle(cx + r, shoulder + s / 10, cx + r, rim, cx + s * 40 / 100, rim, colour);
+    c.fillRoundRect(cx - s * 42 / 100, rim - 1, s * 84 / 100 + 1, s * 9 / 100 < 2 ? 2 : s * 9 / 100, 1, colour);
+    c.fillSmoothCircle(cx, y + s * 90 / 100, s * 8 / 100 < 1 ? 1 : s * 8 / 100, colour);
+}
+
+template <typename Canvas>
+void drawIcon(Canvas& c, Icon icon, int x, int y, int s, uint16_t own) {
+    switch (icon) {
+        case ICON_CALL:     drawHandset(c, x, y, s, c.color565(0xF0, 0x34, 0x2B)); break;
+        case ICON_WHATSAPP: drawHandset(c, x, y, s, c.color565(0x25, 0xD3, 0x66)); break;
+        case ICON_BANK:     drawBills(c, x, y, s); break;
+        case ICON_MAIL:     drawEnvelope(c, x, y, s); break;
+        case ICON_TELEGRAM: drawPlane(c, x, y, s); break;
+        default:            drawBell(c, x, y, s, own); break;
     }
-    return used;
 }
 
+struct Layout {
+    wrap::Line lines[MAX_LINES];
+    int count = 0;
+    bool cut = false;
+    int px = 0;      // letter height that fits
+    int lineH = 0;
+    int icon = 0;    // side of the icon
+    int textX = 0;
+    int height = 0;  // of the whole strip
+};
+
+// `px`: the letter height asked for; `scale`: its text size in this font.
 template <typename Canvas>
-void drawLine(Canvas& c, const char* text, int x, int y, int maxWidth) {
-    char line[112];
-    int width = 0;
-    size_t n = bytesThatFit(c, text, maxWidth, &width);
-    const bool cut = text[n] != '\0';
-    if (cut) n = bytesThatFit(c, text, maxWidth - c.textWidth("…"), &width);
-    snprintf(line, sizeof(line), "%.*s%s", (int)n, text, cut ? "…" : "");
-    c.drawString(line, x, y);
+Layout fitNotice(Canvas& c, const char* text, int px, float scale) {
+    Layout l;
+    for (l.px = px;; l.px -= l.px / 12 < 1 ? 1 : l.px / 12) {
+        if (l.px < MIN_PX) l.px = MIN_PX;
+        c.setTextSize(scale * l.px / px);
+        l.lineH = l.px + l.px / 8;
+        l.icon = l.px + l.px / 4 < 30 ? 30 : l.px + l.px / 4;
+        l.textX = 8 + l.icon + 8;
+        const wrap::Result r = wrap::words(text, c.width() - l.textX - 6, [&](const char* p, size_t n) {
+            char one[8] = "";
+            if (n < sizeof(one)) memcpy(one, p, n);
+            return (int)c.textWidth(one);
+        }, l.lines, MAX_LINES);
+        l.count = r.count;
+        l.cut = r.cut;
+        const int body = l.count * l.lineH;
+        l.height = (body > l.icon ? body : l.icon) + 12;
+        if (l.px <= MIN_PX || (!r.cut && !r.broken && l.height <= MAX_HEIGHT)) return l;
+    }
 }
 
-// `px`: letter height in pixels. Returns the height of the strip.
+// Draws it at the bottom of `c`, with the text size left by fitNotice().
 template <typename Canvas>
-int drawBanner(Canvas& c, const char* app, const char* from, int px, uint16_t colour, uint16_t ink, uint16_t back) {
-    const int lineH = px + px / 8;
-    const int icon = px + px / 4;
-    const int textX = 8 + icon + 8;
-    const int maxWidth = c.width() - textX - 6;
-    char one[112];
-    snprintf(one, sizeof(one), from[0] ? "%s: %s" : "%s", app, from);
-    int width = 0;
-    const bool two = from[0] && one[bytesThatFit(c, one, maxWidth, &width)] != '\0';
-    const int h = (two ? 2 * lineH : icon) + 12;
-    const int y = c.height() - h;
-    c.fillRect(0, y, c.width(), h, back);
-    drawHandset(c, 8, y + (h - icon) / 2, icon, colour);
+void drawNotice(Canvas& c, const Layout& l, const char* text, Icon icon, uint16_t own, uint16_t ink, uint16_t back) {
+    const int y = c.height() - l.height;
+    c.fillRect(0, y, c.width(), l.height, back);
+    drawIcon(c, icon, 8, y + (l.height - l.icon) / 2, l.icon, own);
     c.setTextColor(ink);
-    const int tall = c.fontHeight();
-    if (two) {
-        drawLine(c, app, textX, y + 6 + (lineH - tall) / 2, maxWidth);
-        drawLine(c, from, textX, y + 6 + lineH + (lineH - tall) / 2, maxWidth);
-    } else {
-        drawLine(c, one, textX, y + (h - tall) / 2, maxWidth);
+    const int lineTop = y + (l.height - l.count * l.lineH) / 2 + (l.lineH - (int)c.fontHeight()) / 2;
+    for (int i = 0; i < l.count; ++i) {
+        char line[256];
+        size_t n = l.lines[i].len;
+        if (n > sizeof(line) - 4) n = sizeof(line) - 4;
+        memcpy(line, text + l.lines[i].start, n);
+        line[n] = '\0';
+        if (l.cut && i == l.count - 1) {
+            strcpy(line + n, "…");
+            while (n > 0 && (int)c.textWidth(line) > c.width() - l.textX - 6) {
+                do { --n; } while (n > 0 && ((uint8_t)line[n] & 0xC0) == 0x80);
+                strcpy(line + n, "…");
+            }
+        }
+        c.drawString(line, l.textX, lineTop + i * l.lineH);
     }
-    return h;
 }
 
 }  // namespace phone

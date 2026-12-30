@@ -161,7 +161,7 @@ void setup() {
     const bool timeOk = waitForTime(1500);
     if (!isQuietHours()) {
         ledBootRainbow(1500);
-        playHelloChime();
+        petHello();
     }
     Serial.printf("[BOOT] Ready (clock %s, quiet hours %s)\n", timeOk ? "set" : "unknown",
                   isQuietHours() ? "yes" : "no");

@@ -11,12 +11,12 @@ void test_app_and_sender() {
     TEST_ASSERT_TRUE(phone::parse("WhatsApp\nAna \"la\" Núñez", &n));
     TEST_ASSERT_EQUAL_STRING("WhatsApp", n.app);
     TEST_ASSERT_EQUAL_STRING("Ana \"la\" Núñez", n.from);
-    TEST_ASSERT_FALSE(n.call);
+    TEST_ASSERT_EQUAL(phone::ICON_WHATSAPP, n.icon);
 }
 
 void test_call_and_crlf() {
     TEST_ASSERT_TRUE(phone::parse("llamada\r\nMamá\r\nmore", &n));
-    TEST_ASSERT_TRUE(n.call);
+    TEST_ASSERT_EQUAL(phone::ICON_CALL, n.icon);
     TEST_ASSERT_EQUAL_STRING("Mamá", n.from);
 }
 
@@ -38,14 +38,38 @@ void test_emoji_and_broken_bytes() {
 
 void test_long_name_is_cut_between_characters() {
     char body[400] = "Gmail\n";
-    for (int i = 0; i < 100; ++i) strcat(body, "ñ");
+    for (int i = 0; i < 190; ++i) strcat(body, "ñ");
     TEST_ASSERT_TRUE(phone::parse(body, &n));
-    TEST_ASSERT_EQUAL(64, strlen(n.from));
+    TEST_ASSERT_EQUAL(160, strlen(n.from));
+}
+
+void test_icon_from_the_first_word() {
+    TEST_ASSERT_EQUAL(phone::ICON_BANK, phone::iconFor("BANCO: cargo"));
+    TEST_ASSERT_EQUAL(phone::ICON_MAIL, phone::iconFor("Gmail"));
+    TEST_ASSERT_EQUAL(phone::ICON_MAIL, phone::iconFor("correo de Ana"));
+    TEST_ASSERT_EQUAL(phone::ICON_WHATSAPP, phone::iconFor("whatsapp"));
+    TEST_ASSERT_EQUAL(phone::ICON_TELEGRAM, phone::iconFor("TELEGRAM: Ana"));
+    TEST_ASSERT_EQUAL(phone::ICON_OTHER, phone::iconFor("Mi banco"));
+    TEST_ASSERT_EQUAL(phone::ICON_OTHER, phone::iconFor("Ba"));
+}
+
+void test_join() {
+    char out[40];
+    TEST_ASSERT_TRUE(phone::parse("Banco:\nPago", &n));
+    phone::joinNotice(n, out, sizeof(out));
+    TEST_ASSERT_EQUAL_STRING("Banco: Pago", out);
+    TEST_ASSERT_TRUE(phone::parse("Banco\n5,20 €", &n));
+    TEST_ASSERT_EQUAL_STRING("5,20 €", n.from);
+    TEST_ASSERT_TRUE(phone::parse("Gmail\nAna", &n));
+    phone::joinNotice(n, out, sizeof(out));
+    TEST_ASSERT_EQUAL_STRING("Gmail: Ana", out);
 }
 
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_app_and_sender);
+    RUN_TEST(test_icon_from_the_first_word);
+    RUN_TEST(test_join);
     RUN_TEST(test_call_and_crlf);
     RUN_TEST(test_missing_parts);
     RUN_TEST(test_emoji_and_broken_bytes);

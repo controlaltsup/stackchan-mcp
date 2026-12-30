@@ -5,6 +5,7 @@
 // stackchan-mcp come back instead.
 
 #include "face_service.h"
+#include "text_wrap.h"
 #include "phone_letters.h"
 #include "config_loader.h"  // so config.h can set STACKCHAN_FACE_GIF
 #ifndef STACKCHAN_FACE_GIF
@@ -83,6 +84,17 @@ void endBootSplash(uint32_t delayMs) {
 // Caption strip at the bottom of the face (17-dic): subtitles of what the
 // robot says, or else a status line (pomodoro countdown). Written from the
 // loop, read by the face task: guarded by a spinlock.
+// Width of one character, for wrap::words().
+template <typename Canvas>
+struct CharWidth {
+    Canvas& canvas;
+    int operator()(const char* p, size_t n) const {
+        char one[8] = "";
+        if (n < sizeof(one)) memcpy(one, p, n);
+        return (int)canvas.textWidth(one);
+    }
+};
+
 static portMUX_TYPE s_captionMux = portMUX_INITIALIZER_UNLOCKED;
 static char s_subtitle[192] = "";
 static uint32_t s_subtitleUntilMs = 0;
@@ -146,10 +158,11 @@ void showSubtitle(const char* text, uint32_t durationMs) {
     s_captionChanged = true;
 }
 
-// The phone notice: NOTICE_MARK + app + "\n" + sender, so that it travels to the
+// The phone notice: NOTICE_MARK + icon (as a digit) + text, so that it travels to the
 // face task as one more caption.
 static constexpr char NOTICE_MARK = '\x01';
-static char s_notice[112] = "";
+static constexpr size_t CAPTION_SIZE = 332;  // the longest: a phone notice
+static char s_notice[CAPTION_SIZE] = "";
 static uint32_t s_noticeUntilMs = 0;
 static volatile uint8_t s_phoneSizePct = 0;  // 0: not read from NVS yet
 
@@ -212,12 +225,12 @@ bool setPhoneFont(const char* name) {
     return true;
 }
 
-void showPhoneNotice(const char* app, const char* from, uint32_t durationMs) {
-    char joined[sizeof(s_notice) + 8] = "";
+void showPhoneNotice(const char* text, phone::Icon icon, uint32_t durationMs) {
     char clean[sizeof(s_notice)] = "";
-    if (app[0]) {
-        snprintf(joined, sizeof(joined), "%c%s\n%s", NOTICE_MARK, app, from);
-        copyUtf8Text(clean, joined, sizeof(clean));
+    if (text[0]) {
+        clean[0] = NOTICE_MARK;
+        clean[1] = (char)('0' + icon);
+        copyUtf8Text(clean + 2, text, sizeof(clean) - 2);
     }
     portENTER_CRITICAL(&s_captionMux);
     strlcpy(s_notice, clean, sizeof(s_notice));
@@ -745,6 +758,50 @@ static void drawExtras(M5Canvas& canvas, const FaceExtras& x, const avatar::Face
     }
 }
 
+// The strip at the bottom: a phone notice, a subtitle or the status line. Drawn
+// once per text into `strip`, which is then copied under every picture, so a
+// long text does not slow the face down. No memory: no strip.
+static void drawCaption(M5Canvas& strip, int width, const char* caption) {
+    // The height depends on the text: measure on a tiny sprite as wide as the screen.
+    if (!strip.createSprite(width, 1)) return;
+    strip.setTextDatum(textdatum_t::top_left);
+    if (caption[0] == NOTICE_MARK && caption[1]) {
+        const phone::Icon icon = (phone::Icon)(caption[1] - '0');
+        const char* text = caption + 2;
+        const int px = 16 * getPhoneSizePct() / 100;
+        const phone::Letters letters = phone::letters(phoneFont(), text, px);
+        strip.setFont(letters.font);
+        const phone::Layout layout = phone::fitNotice(strip, text, px, letters.scale);
+        if (strip.createSprite(width, layout.height)) {
+            const uint32_t rgb = owlSignal();
+            phone::drawNotice(strip, layout, text, icon,
+                              strip.color565((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF),
+                              (uint16_t)TFT_WHITE, (uint16_t)TFT_BLACK);
+        }
+    } else {
+        // White on black. 16 px font scaled by the size chosen in /status (19-dic;
+        // default 105 %). The PC sends long sentences in pieces of about two
+        // lines; a third one is for words that no longer fit in them.
+        const float scale = getSubtitleSizePct() / 100.0f;
+        const int lineH = (int)(16.0f * scale + 0.99f);
+        strip.setFont(&fonts::efontJA_16);  // accents, ñ, ¿ ¡
+        strip.setTextSize(scale);
+        wrap::Line lines[3];
+        const int count = wrap::words(caption, width - 12, CharWidth<M5Canvas>{strip}, lines, 3).count;
+        if (strip.createSprite(width, (count > 2 ? count : 2) * lineH + 8)) {
+            strip.fillScreen(TFT_BLACK);
+            strip.setTextColor(TFT_WHITE, TFT_BLACK);
+            strip.setTextWrap(false, false);
+            for (int i = 0; i < count; ++i) {
+                strip.setCursor(6, 4 + i * lineH);
+                strip.write((const uint8_t*)caption + lines[i].start, lines[i].len);
+            }
+        }
+    }
+    strip.setTextSize(1);
+    strip.setFont(&fonts::Font0);  // the notice letters may be unloaded later
+}
+
 static void faceTask(void* param) {
     (void)param;
     static avatar::Face face;
@@ -764,8 +821,11 @@ static void faceTask(void* param) {
     WhaleFace shownFace = WHALE_CALM;
     bool shownTalking = false;
     bool first = true;
-    char caption[192] = "";
-    char shownCaption[192] = "";
+    char caption[CAPTION_SIZE] = "";
+    char shownCaption[CAPTION_SIZE] = "";
+    M5Canvas strip(&canvas);  // the caption already drawn
+    strip.setColorDepth(16);
+    strip.setPsram(true);
     FaceExtras shownExtras;
     getSubtitleSizePct();  // read the saved sizes once, before drawing
     getPhoneSizePct();
@@ -836,6 +896,8 @@ static void faceTask(void* param) {
         if (s_captionChanged || strcmp(caption, shownCaption) != 0) {
             s_captionChanged = false;
             strlcpy(shownCaption, caption, sizeof(shownCaption));
+            strip.deleteSprite();
+            if (shownCaption[0]) drawCaption(strip, canvas.width(), shownCaption);
             dirty = true;
         }
 
@@ -843,45 +905,8 @@ static void faceTask(void* param) {
             if (isCat) cat::draw(canvas, owlFace);
             else if (isOwl) owl::draw(canvas, owlFace);
             else avatar::draw(canvas, face, canvas.width(), canvas.height());
-            drawExtras(canvas, shownExtras, face, owlFace, isOwl, isCat, shownCaption[0] != '\0');
-            if (shownCaption[0] == NOTICE_MARK) {
-                char app[sizeof(shownCaption)];
-                strlcpy(app, shownCaption + 1, sizeof(app));
-                const int px = 16 * getPhoneSizePct() / 100;
-                const phone::Letters letters = phone::letters(phoneFont(), app, px);
-                char* from = strchr(app, '\n');
-                if (from) *from++ = '\0';
-                const uint32_t rgb = owlSignal();
-                canvas.setFont(letters.font);
-                canvas.setTextSize(letters.scale);
-                canvas.setTextDatum(textdatum_t::top_left);
-                phone::drawBanner(canvas, app, from ? from : "", px,
-                                  canvas.color565((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF),
-                                  (uint16_t)TFT_WHITE, (uint16_t)TFT_BLACK);
-                canvas.setTextSize(1);
-                canvas.setFont(&fonts::Font0);
-            } else if (shownCaption[0]) {
-                // Two lines at most, white on black, at the bottom. 16 px
-                // font scaled by the size chosen in /status (19-dic; default
-                // 105 %); the strip is as tall as two lines. The PC sends long
-                // sentences in pieces that fit two lines at that size.
-                const float scale = getSubtitleSizePct() / 100.0f;
-                const int lineH = (int)(16.0f * scale + 0.99f);
-                const int h = 2 * lineH + 8;
-                const int y = canvas.height() - h;
-                canvas.fillRect(0, y, canvas.width(), h, TFT_BLACK);
-                canvas.setFont(&fonts::efontJA_16);  // accents, ñ, ¿ ¡
-                canvas.setTextSize(scale);
-                canvas.setTextColor(TFT_WHITE, TFT_BLACK);
-                canvas.setTextDatum(textdatum_t::top_left);
-                canvas.setTextWrap(true, false);
-                canvas.setClipRect(0, y, canvas.width(), h);
-                canvas.setCursor(6, y + 4);
-                canvas.print(shownCaption);
-                canvas.clearClipRect();
-                canvas.setTextSize(1);
-                canvas.setFont(&fonts::Font0);
-            }
+            drawExtras(canvas, shownExtras, face, owlFace, isOwl, isCat, strip.getBuffer() != nullptr);
+            if (strip.getBuffer()) strip.pushSprite(0, canvas.height() - strip.height());
             if (takeDisplay(pdMS_TO_TICKS(200))) {
                 // A preview may have started while this task was waiting.
                 if (!camera_preview_active.load()) {
@@ -1027,6 +1052,28 @@ static size_t utf8Chars(const char* s) {
     return n;
 }
 
+// Prints `text` from x, y in the current font, going on to the next line by
+// whole words. The cursor stays after the last one.
+static void printWords(const char* text, int x, int y) {
+    if (!text) text = "";
+    wrap::Line lines[12];
+    const int count = wrap::words(text, M5.Display.width() - x - 2, CharWidth<M5GFX>{M5.Display}, lines, 12).count;
+    M5.Display.setTextWrap(false, false);
+    M5.Display.setCursor(x, y);
+    for (int i = 0; i < count; ++i) {
+        M5.Display.setCursor(x, y + i * M5.Display.fontHeight());
+        M5.Display.write((const uint8_t*)text + lines[i].start, lines[i].len);
+    }
+    M5.Display.setTextWrap(true, false);
+}
+
+// The same after a "> ", with the next lines under the first word.
+static void printPrompt(const char* text, int x, int y) {
+    M5.Display.setCursor(x, y);
+    M5.Display.print("> ");
+    printWords(text, x + M5.Display.textWidth("> "), y);
+}
+
 // The one overlay style (NFC/RFID cards, gestures, Ambiente, voice; the boot
 // banner has its own terminal look): navy background, yellow title, white body; a short single-line
 // body is drawn twice as large. Caller holds the display lock.
@@ -1037,14 +1084,12 @@ static void drawOverlay(const char* title, const char* body) {
     M5.Display.setFont(&fonts::efontJA_24);  // covers accents, ñ and °
     M5.Display.setTextSize(1);
     M5.Display.setTextDatum(textdatum_t::top_left);
-    M5.Display.setCursor(16, 20);
     M5.Display.setTextColor(TFT_YELLOW, TFT_NAVY);
-    M5.Display.print(title ? title : "");
+    printWords(title, 16, 20);
     M5.Display.setTextColor(TFT_WHITE, TFT_NAVY);
     const bool big = body && !strchr(body, '\n') && utf8Chars(body) <= 12;
     M5.Display.setTextSize(big ? 2 : 1);
-    M5.Display.setCursor(16, 80);
-    M5.Display.print(body ? body : "");
+    printWords(body, 16, 80);
     M5.Display.setTextSize(1);
 }
 
@@ -1084,17 +1129,14 @@ static void drawRetroOverlay(const char* title, const char* body) {
     M5.Display.setTextDatum(textdatum_t::top_left);
     M5.Display.setTextSize(1);
     M5.Display.setTextColor(dimGreen, TFT_BLACK);
-    M5.Display.setCursor(16, 20);
-    M5.Display.print("> ");
-    M5.Display.print(title ? title : "");
+    printPrompt(title, 16, 20);
     const bool big = body && !strchr(body, '\n') && utf8Chars(body) <= 8;
     M5.Display.setTextColor(green, TFT_BLACK);
     M5.Display.setTextSize(big ? 2 : 1);
-    M5.Display.setCursor(16, 80);
     // One-line body as a prompt; a listing (SD card) without the prefix, so
     // its 24-character lines do not wrap.
-    if (!(body && strchr(body, '\n'))) M5.Display.print("> ");
-    M5.Display.print(body ? body : "");
+    if (body && strchr(body, '\n')) printWords(body, 16, 80);
+    else printPrompt(body, 16, 80);
     const int cursorX = M5.Display.getCursorX() + 4;
     const int cursorY = M5.Display.getCursorY();
     const int cursorH = M5.Display.fontHeight();

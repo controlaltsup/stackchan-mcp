@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #include "face_names.h"
+#include "phone_notice.h"
 
 // Expression types (state-based, used by mic/audio services)
 enum FaceExpression {
@@ -70,10 +71,10 @@ static constexpr uint8_t SUBTITLE_SIZE_DEFAULT = 105;
 uint8_t getSubtitleSizePct();
 uint8_t setSubtitleSizePct(int pct);  // clamps, saves, redraws; returns the value kept
 
-// Notice from the phone (30-dic): a telephone icon and "app: from" at the bottom
-// of the face, before any subtitle. An empty app takes it away. Its letter size
+// Notice from the phone (30-dic): an icon and the text at the bottom of the
+// face, before any subtitle. An empty text takes it away. Its letter size
 // is chosen in /status, in percent of 16 px like the subtitles (NVS "phone"/"size").
-void showPhoneNotice(const char* app, const char* from, uint32_t durationMs);
+void showPhoneNotice(const char* text, phone::Icon icon, uint32_t durationMs);
 static constexpr uint8_t PHONE_SIZE_MIN = 100;
 static constexpr uint8_t PHONE_SIZE_MAX = 250;
 static constexpr uint8_t PHONE_SIZE_DEFAULT = 175;

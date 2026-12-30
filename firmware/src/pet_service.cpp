@@ -14,7 +14,9 @@
 #include "music_player.h"
 #include "pcm_stream_service.h"
 #include "pet_rules.h"
+#include "pet_voice.h"
 #include "playback_service.h"
+#include "reminder_service.h"
 #include "servo_service.h"
 #include "sound_fx.h"
 #include "time_service.h"
@@ -28,6 +30,9 @@ constexpr uint32_t SAVE_AFTER_MS = 30000;     // spare the flash
 constexpr uint32_t SEEN_STEP_S = 600;         // the last visit is kept to 10 minutes
 constexpr uint32_t HOOT_EVERY_MS = 20000;
 constexpr uint32_t CHURU_MS = 3500;
+constexpr uint32_t CURIOUS_EVERY_MS = 600000; // picked up often: no call every time
+constexpr uint32_t DIZZY_EVERY_MS = 10000;
+constexpr uint32_t CALL_WAIT_MS = 3000;       // later than this it makes no sense
 constexpr uint32_t HUNGRY_EVERY_MS = 3600000UL;
 constexpr uint8_t FIRST_FULL = 50;            // before its first churu
 
@@ -44,6 +49,17 @@ uint32_t lastCaressMs = 0;
 uint32_t lastHootMs = 0;
 uint32_t lastHungryMs = 0;
 bool gladPending = false;
+bool soundsOn = true;
+pet::Temper temper;
+uint32_t lastCuriousMs = 0;
+uint32_t lastDizzyMs = 0;
+
+// A call waits a little: a lift may be the start of a shake, and another sound may be ending.
+struct PendingCall {
+    bool on = false, handsOff = false;  // handsOff: not with a finger on the head
+    pet::Call call = pet::Call::HELLO;
+    uint32_t sinceMs = 0, delayMs = 0;
+} pendingCall;
 
 uint32_t clockNow() { return timeIsValid() ? (uint32_t)time(nullptr) : 0; }
 
@@ -59,6 +75,7 @@ void load() {
     food.full = min<uint8_t>(prefs.getUChar("full", FIRST_FULL), 100);
     const uint8_t w = prefs.getUChar("wear", pet::WEAR_NONE);
     wear.store(w < pet::WEARS ? w : (uint8_t)pet::WEAR_NONE);
+    soundsOn = prefs.getUChar("sounds", 1) != 0;
     prefs.end();
 }
 
@@ -97,6 +114,38 @@ bool canSound() {
     return timeIsValid() && !isQuietHours() && !isBoothMode() && !isSleepMode() && !isMusicPlaying() &&
            !isPlaybackBusy() && !isPcmStreamActive() && !isCameraSessionActive() && !isAudioTestActive() &&
            !isMicTaken();
+}
+
+bool isPetFace() { return getFaceStyle() != FACE_STYLE_OFFICIAL; }
+
+bool callNow(pet::Call call) { return playPetCall(getFaceStyle() == FACE_STYLE_CAT, call); }
+
+void callSoon(pet::Call call, uint32_t delayMs, bool handsOff) {
+    load();
+    if (!soundsOn || !isPetFace()) return;
+    pendingCall.on = true;
+    pendingCall.handsOff = handsOff;
+    pendingCall.call = call;
+    pendingCall.sinceMs = millis();
+    pendingCall.delayMs = delayMs;
+}
+
+void updateCall(uint32_t now) {
+    if (!pendingCall.on) return;
+    const uint32_t age = now - pendingCall.sinceMs;
+    if (age < pendingCall.delayMs) return;
+    if (age > CALL_WAIT_MS) {
+        pendingCall.on = false;
+        return;
+    }
+    // "triggering": somebody may be starting to talk to it.
+    if (!canSound() || isAlarmRinging() || strcmp(getMicStateName(), "triggering") == 0 ||
+        (pendingCall.handsOff && touchContactRecently(1000))) return;
+    pendingCall.on = false;
+    // The calls that are not to be repeated count only once they are heard.
+    if (pendingCall.call == pet::Call::CURIOUS) lastCuriousMs = now ? now : 1;
+    if (pendingCall.call == pet::Call::DIZZY) lastDizzyMs = now ? now : 1;
+    if (soundsOn && isPetFace()) callNow(pendingCall.call);
 }
 
 // True if it went up a level.
@@ -144,13 +193,69 @@ void petCaress() {
         showSubtitle("Tengo hambre... ¿un churu?", 5000);
     }
     // The owl hoots and the cat purrs, softly, and never at night.
-    const FaceStyle style = getFaceStyle();
-    if (style != FACE_STYLE_OFFICIAL && canSound() &&
+    if (soundsOn && isPetFace() && canSound() &&
         (!lastHootMs || now - lastHootMs > HOOT_EVERY_MS)) {
         lastHootMs = now;
         // The sound sets its own face: hold the happy one over it.
-        if (style == FACE_STYLE_CAT ? playCatPurr() : playOwlHoot()) showFaceMoment(WHALE_SHY, 4000);
+        if (callNow(pet::Call::LOVE)) showFaceMoment(WHALE_SHY, 4000);
     }
+}
+
+void petLifted(bool dozing) {
+    if (!isPetFace()) return;
+    const uint32_t now = millis();
+    if (dozing) {
+        const bool badly = pet::wokenBadly(&temper, now, isQuietHours());
+        showFaceMoment(badly ? WHALE_GRUMPY : WHALE_PLAYFUL, 4000);
+        callSoon(badly ? pet::Call::GRUMPY : pet::Call::PLAYFUL, 500, true);
+        return;
+    }
+    if (isMusicPlaying() || isDancing()) {  // carried along with the song
+        showFaceMoment(WHALE_PLAYFUL, 3000);
+        return;
+    }
+    showFaceMoment(WHALE_CURIOUS, 3000);
+    if (!lastCuriousMs || now - lastCuriousMs > CURIOUS_EVERY_MS) callSoon(pet::Call::CURIOUS, 500, true);
+}
+
+void petTilted(uint32_t faceMs) {
+    if (!isPetFace()) return;
+    showFaceMoment(WHALE_DIZZY, faceMs);
+    if (!lastDizzyMs || millis() - lastDizzyMs > DIZZY_EVERY_MS) callSoon(pet::Call::DIZZY, 0, false);
+}
+
+void petLevelAgain() {
+    if (isPetFace()) showFaceMoment(WHALE_CALM, 1);  // ends the dizzy one
+}
+
+void petShaken() {
+    const bool again = pet::shakenAgain(&temper, millis());
+    if (!isPetFace()) return;
+    showFaceMoment(again ? WHALE_POUTY : WHALE_DIZZY, 4000);
+    callSoon(again ? pet::Call::ANGRY : pet::Call::DIZZY, 0, false);
+}
+
+void petWokenByTouch() {
+    if (!isPetFace()) return;
+    noteActivity();  // awake from the first contact on: the next one does not wake it again
+    if (pet::wokenBadly(&temper, millis(), isQuietHours())) showFaceMoment(WHALE_GRUMPY, 4000);
+}
+
+void petHello() {
+    load();
+    if (!soundsOn || !isPetFace() || !callNow(pet::Call::HELLO)) playHelloChime();
+}
+
+bool arePetSoundsOn() { load(); return soundsOn; }
+void setPetSounds(bool on) {
+    load();
+    if (soundsOn == on) return;
+    soundsOn = on;
+    if (!on) pendingCall.on = false;
+    Preferences prefs;
+    if (!prefs.begin("pet", false)) return;
+    prefs.putUChar("sounds", on ? 1 : 0);
+    prefs.end();
 }
 
 bool petChuru() {
@@ -166,6 +271,7 @@ bool petChuru() {
     showFaceMoment(WHALE_HAPPY, CHURU_MS + 2000, true);
     showSubtitle("¡Ñam! ¡Un churu!", CHURU_MS + 1000);
     addPoints(1);
+    callSoon(pet::Call::PLAYFUL, 300, false);
     return true;
 }
 
@@ -194,6 +300,7 @@ void updatePet() {
         saveLater();
     }
     if (dirty && now - dirtySinceMs > SAVE_AFTER_MS) save();
+    updateCall(now);
     if (gladPending && canGreet()) {
         gladPending = false;
         showFaceMoment(WHALE_SHY, 6000, true);
@@ -201,10 +308,8 @@ void updatePet() {
         if (!isQuietHours()) {
             startLedPetEffect();
             if (canSound()) {
-                const FaceStyle style = getFaceStyle();
-                if (style == FACE_STYLE_OWL) playOwlHoot();
-                else if (style == FACE_STYLE_CAT) playCatPurr();
-                else playHelloChime();
+                if (!isPetFace()) playHelloChime();
+                else if (soundsOn) callNow(pet::Call::LOVE);
             }
             // It ends looking ahead: not over a pose just asked for.
             if (isServoReady() && !isServoPathActive() && !servoBusyRecently(15000)) servoNod(true);
@@ -227,6 +332,7 @@ void petToJson(JsonObject out) {
     out["next"] = to;
     out["progress"] = level >= pet::LEVEL_MAX ? 100 : (int)((points - from) * 100 / (to - from));
     out["full"] = petFullness();
+    out["sounds"] = soundsOn;
     out["wear"] = pet::wearInfo(wear.load()).id;
     JsonArray clothes = out["clothes"].to<JsonArray>();
     for (uint8_t w = 0; w < pet::WEARS; ++w) {

@@ -27,6 +27,58 @@ struct Place {
 
 constexpr uint32_t WHITE = 0xF4F2EC, GOLD = 0xFFC531;
 
+// ── The scarf (30-dic): knitted, round the neck, with its knot and fringes ──
+
+// A knitted piece, one pixel column at a time: lighter above, darker below and a
+// row of little v stitches. `half` is half its thickness, `k` how lit it is.
+template <class C>
+void knitColumn(C& c, int px, int mid, int half, uint32_t wool, float k, int stitch) {
+    const int top = mid - half, tall = 2 * half + 1;
+    c.fillRect(px, top, 1, tall, rgb(darker(wool, k)));
+    c.fillRect(px, top, 1, 3, rgb(darker(wool, fminf(1.0f, k * 1.12f))));
+    c.fillRect(px, top + tall - 4, 1, 4, rgb(darker(wool, k * 0.72f)));
+    const uint16_t seam = rgb(darker(wool, k * 0.74f));
+    const int in = ((stitch % 8) + 8) % 8, v = in < 4 ? in : 7 - in;  // 0 1 2 3 3 2 1 0
+    for (int y = top + 3 + v; y < top + tall - 4; y += 6) c.drawPixel(px, y, seam);
+}
+
+// A band that hangs like a smile from one side of the neck to the other.
+template <class C>
+void knitBand(C& c, int x, int mid, int reach, int sag, int half, uint32_t wool, float k, bool striped) {
+    for (int dx = -reach; dx <= reach; dx++) {
+        const float t = (float)dx / reach, side = fabsf(t);
+        const int y = mid - (int)(sag * t * t);
+        // Round ends that go into the shade, behind the head.
+        const float close = side > 0.92f ? sqrtf(1.0f - (side - 0.92f) * (side - 0.92f) / 0.0066f) : 1.0f;
+        const int h = (int)(half * (1.0f - 0.22f * side) * (close > 0.35f ? close : 0.35f));
+        const float lit = side > 0.72f ? 1.0f - (side - 0.72f) * 1.7f : 1.0f;
+        const bool white = striped && (((dx + 402) / 10) % 4) == 0;
+        knitColumn(c, x + dx, y, h, white ? WHITE : wool, k * lit, dx);
+    }
+}
+
+// An end that hangs from (x, y), leaning by `lean`, with its fringe.
+template <class C>
+void knitEnd(C& c, int x, int y, int wide, int tall, int lean, uint32_t wool, float k, bool striped) {
+    for (int row = 0; row < tall; row++) {
+        const int left = x + lean * row / tall, up = tall - row;
+        const bool white = striped && up <= 14 && up > 7;
+        const uint32_t tone = white ? WHITE : wool;
+        c.fillRect(left, y + row, wide, 1, rgb(darker(tone, k)));
+        c.fillRect(left, y + row, 2, 1, rgb(darker(tone, fminf(1.0f, k * 1.12f))));
+        c.fillRect(left + wide - 3, y + row, 3, 1, rgb(darker(tone, k * 0.72f)));
+        const uint16_t seam = rgb(darker(tone, k * 0.74f));
+        for (int i = 2; i < wide - 3; i++) {
+            const int in = i % 8, v = in < 4 ? in : 7 - in;
+            if ((row + 6 - v) % 6 == 0) c.drawPixel(left + i, y + row, seam);
+        }
+    }
+    for (int i = 2; i < wide - 1; i += 5) {  // the fringe
+        const int fx = x + lean + i;
+        c.drawWideLine(fx, y + tall, fx + lean / 5 + (i % 2 ? 1 : 0), y + tall + 7, 1, rgb(darker(striped ? WHITE : wool, k * 0.95f)));
+    }
+}
+
 template <class C>
 void drawWear(C& c, uint8_t wear, const Place& p, uint32_t colour) {
     const uint16_t main = rgb(colour), deep = rgb(darker(colour, 0.6f)), white = rgb(WHITE);
@@ -53,10 +105,11 @@ void drawWear(C& c, uint8_t wear, const Place& p, uint32_t colour) {
             for (int i = -1; i <= 1; ++i) c.fillSmoothCircle(x + i * 22, b - 7, 4, main);
             break;
         case WEAR_SCARF:  // round the neck, with one end hanging
-            c.fillRoundRect(x + 34, n - 2, 26, 38, 5, deep);
-            c.fillRect(x + 34, n + 22, 26, 5, white);
-            c.fillRoundRect(x - 80, n - 12, 160, 24, 12, main);
-            for (int i = -2; i <= 2; ++i) c.fillRect(x + i * 28 - 5, n - 11, 9, 22, white);
+            knitEnd(c, x + 58, n - 4, 23, 36, 14, colour, 0.72f, true);  // the end behind
+            knitBand(c, x, n, 112, 18, 13, colour, 1.0f, true);
+            knitEnd(c, x + 41, n + 2, 25, 35, -4, colour, 0.95f, true);
+            for (int i = -14; i <= 14; ++i)  // the knot
+                knitColumn(c, x + 57 + i, n - 4, (int)(15 * sqrtf(1.0f - i * i / 260.0f)), colour, 0.9f - abs(i) * 0.012f, i);
             break;
         case WEAR_BOW:
             c.fillTriangle(x - 36, n - 17, x - 36, n + 17, x + 2, n, main);

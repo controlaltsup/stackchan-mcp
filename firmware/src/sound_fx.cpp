@@ -1,6 +1,7 @@
 #include "sound_fx.h"
 #include <Arduino.h>
 #include <math.h>
+#include "pet_voice.h"
 #include "playback_service.h"
 
 static constexpr uint32_t FX_SAMPLE_RATE = 24000;  // same as the PCM stream path
@@ -48,37 +49,15 @@ bool playHelloChime() {
     return playPcmBuffer(buf, samples, "hello-chime-");
 }
 
-// The "love" call of Owly-Bot (github.com/vilaksh01/Owly-Bot,
-// firmware/src/hal/owl_voice.cpp, (c) 2026 Sumit (vilaksh01), Apache-2.0; licence in
-// firmware/licenses/Owly-Bot-LICENSE.txt), made here at our sample rate and softer.
-bool playOwlHoot() {
-    struct Hoot { uint16_t atMs, ms; float from, to, level; };
-    static constexpr Hoot HOOTS[2] = {{0, 200, 640.0f, 660.0f, 0.9f}, {280, 360, 660.0f, 620.0f, 1.0f}};
-    static constexpr uint32_t TOTAL_MS = 660;
-    static constexpr float PEAK = 4500.0f;  // half of the hello chime
-    const size_t samples = FX_SAMPLE_RATE * TOTAL_MS / 1000;
-    int16_t* buf = allocFx(samples);
+// The voice of the owl or the cat (pet_voice.h). The cat's love is its purr.
+bool playPetCall(bool cat, pet::Call call) {
+    if (cat && call == pet::Call::LOVE) return playCatPurr();
+    static_assert(FX_SAMPLE_RATE == pet::VOICE_RATE, "pet_voice.h renders at another rate");
+    const size_t samples = pet::callSamples(cat, call);
+    int16_t* buf = samples ? allocFx(samples) : nullptr;
     if (!buf) return false;
-    int16_t* pcm = buf + FX_LEAD_SAMPLES;
-    uint32_t noise = 0x1234;
-    for (const Hoot& hoot : HOOTS) {
-        const size_t start = FX_SAMPLE_RATE * hoot.atMs / 1000;
-        const size_t length = FX_SAMPLE_RATE * hoot.ms / 1000;
-        float phase = 0.0f, breath = 0.0f;
-        for (size_t n = 0; n < length && start + n < samples; ++n) {
-            const float p = (float)n / length, t = (float)n / FX_SAMPLE_RATE;
-            const float hz = (hoot.from + (hoot.to - hoot.from) * p) * (1.0f + 0.008f * sinf(2.0f * (float)M_PI * 7.0f * t));
-            phase += 2.0f * (float)M_PI * hz / FX_SAMPLE_RATE;
-            // Swells in and dies away, like breath through a hollow.
-            float env = fminf(1.0f, p / 0.18f) * fminf(1.0f, (1.0f - p) / 0.45f);
-            env *= env * (3.0f - 2.0f * env);
-            noise = noise * 1103515245u + 12345u;
-            breath += 0.12f * ((int)(noise >> 16 & 255) / 128.0f - 1.0f - breath);
-            const float wave = sinf(phase) + 0.2f * sinf(2.0f * phase) + 0.05f * sinf(3.0f * phase) + 0.16f * breath;
-            pcm[start + n] = (int16_t)(wave / 1.4f * env * hoot.level * PEAK);
-        }
-    }
-    return playPcmBuffer(buf, samples, "owl-hoot-");
+    pet::renderCall(cat, call, buf + FX_LEAD_SAMPLES, samples);
+    return playPcmBuffer(buf, samples, cat ? "cat-call-" : "owl-call-");
 }
 
 // A purr is a train of small thumps, about 26 a second, out and in with the

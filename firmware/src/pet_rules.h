@@ -81,4 +81,23 @@ inline bool missedYou(uint32_t lastSeen, uint32_t now) {
     return lastSeen != 0 && now > lastSeen && now - lastSeen >= MISSED_SECONDS;
 }
 
+// How it takes being shaken, and being woken (as Owly-Bot, core/owl/owl_mind.cpp):
+// dizzy, and angry if it is shaken again soon; a nap interrupted is fun once and
+// tiresome if you keep at it, or at night.
+constexpr uint32_t SHAKEN_AGAIN_MS = 15000;
+constexpr uint32_t WOKEN_AGAIN_MS = 600000;
+struct Temper {
+    uint32_t shakenMs = 0, wokenMs = 0;  // 0: never
+};
+inline bool shakenAgain(Temper* t, uint32_t now) {
+    const bool again = t->shakenMs && now - t->shakenMs < SHAKEN_AGAIN_MS;
+    t->shakenMs = now ? now : 1;
+    return again;
+}
+inline bool wokenBadly(Temper* t, uint32_t now, bool night) {
+    const bool again = t->wokenMs && now - t->wokenMs < WOKEN_AGAIN_MS;
+    t->wokenMs = now ? now : 1;
+    return again || night;
+}
+
 }  // namespace pet

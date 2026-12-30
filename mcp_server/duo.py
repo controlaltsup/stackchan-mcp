@@ -1608,7 +1608,7 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
                     if not say(p, announce).startswith("❌"):
                         duo.wait_playback_end(p, len(announce))
                 duo.led(p, duo.colour[p])
-                jpeg, size = duo.client(p).snapshot()
+                jpeg, size = duo.client(p).snapshot(fit_light=True)
                 duo.led(p, duo.colour[p])
                 duo.led(o, duo.colour[o])
             if jpeg is None:

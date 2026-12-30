@@ -2,7 +2,8 @@
 "que Leti haga una foto y David la comente", now and then, by themselves).
 
 An autopilot scene: the photographer turns its head slowly to a corner of the
-room and takes the photo (it shows on its screen); the other robot says something
+room and takes the photo (it shows on its screen), after fitting the camera to the light
+there is (31-dic, the robot does it: camera_light.h); the other robot says something
 about what is in it. What is in it is found on this PC by the cat watch's
 detector (YOLOX-tiny, 80 everyday things): no photo leaves the house, and this
 module does not save any.
@@ -241,7 +242,7 @@ class PhotoTalk:
             self.tools["say"](robot=robot, text=random.choice(ANNOUNCE).format(**who),  # noqa: S311
                               mood="happy")  # a face: a mood would nod just before the photo
             with duo.lock:
-                jpeg, _ = duo.client(robot).snapshot()  # on its screen, with the shutter click
+                jpeg, _ = duo.client(robot).snapshot(fit_light=True)  # on its screen, with the shutter click
             if jpeg is None:
                 self.tools["say"](robot=robot, text="Vaya, la cámara no me deja.", mood="sad")
                 return f"foto de {who['foto']}: la cámara no dio imagen"

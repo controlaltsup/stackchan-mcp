@@ -1,5 +1,6 @@
 #ifndef SOUND_FX_H
 #define SOUND_FX_H
+#include <stdint.h>
 // Short camera-shutter "click", synthesized in firmware (no audio files).
 // Played through the normal PCM path, so it respects the mic/speaker handover.
 // Returns false if the speaker is busy (e.g. while speaking).
@@ -8,8 +9,9 @@ bool playCameraClick();
 bool playHelloChime();
 // Alarm: three short beeps (~0.45 s) for reminders and pomodoro.
 bool playAlarmBeep();
-// Two soft low hoots (~0.65 s) when the owl is stroked.
-bool playOwlHoot();
+// A soft call of the owl or the cat, up to ~0.9 s (pet_voice.h).
+namespace pet { enum class Call : uint8_t; }
+bool playPetCall(bool cat, pet::Call call);
 // One soft purr, out and in (~1.4 s), when the cat is stroked.
 bool playCatPurr();
 #endif

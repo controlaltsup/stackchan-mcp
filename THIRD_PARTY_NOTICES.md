@@ -22,7 +22,7 @@ changes. Do not remove the upstream notice when redistributing them.
 <https://github.com/vilaksh01/Owly-Bot>, copyright 2026 Sumit (vilaksh01) and
 the Owly contributors, licensed under the Apache License 2.0. The changes are
 listed at the top of the file. `beat_follow.h`, `pet_rules.h`, `pet_wear.h`,
-`pet_service.*` and the hoot in `sound_fx.cpp` are adapted from its ideas and
+`pet_service.*` and the owl calls in `pet_voice.h` are adapted from its ideas and
 code, with changes. The notice and the license text are preserved in
 `firmware/licenses/Owly-Bot-LICENSE.txt`.
 

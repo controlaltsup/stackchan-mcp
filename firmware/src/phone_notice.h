@@ -5,15 +5,44 @@
 #include <ctype.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 namespace phone {
 
+// What the first word says (30-dic, chosen by the person): a red telephone for
+// "Llamada", banknotes for "Banco", an envelope for "Gmail" and "Correo", a green
+// telephone for "WhatsApp", a paper plane for "Telegram" and a bell for the rest. Capitals do not matter.
+enum Icon : uint8_t { ICON_OTHER = 0, ICON_CALL, ICON_BANK, ICON_MAIL, ICON_WHATSAPP, ICON_TELEGRAM };
+
 struct Notice {
-    char app[33] = "";
-    char from[65] = "";
-    bool call = false;
+    char app[161] = "";
+    char from[161] = "";
+    Icon icon = ICON_OTHER;
 };
+
+inline bool startsWithIgnoringCase(const char* text, const char* prefix) {
+    while (*prefix) {
+        if (tolower((unsigned char)*text++) != tolower((unsigned char)*prefix++)) return false;
+    }
+    return true;
+}
+
+inline Icon iconFor(const char* text) {
+    if (startsWithIgnoringCase(text, "llamada")) return ICON_CALL;
+    if (startsWithIgnoringCase(text, "banco")) return ICON_BANK;
+    if (startsWithIgnoringCase(text, "gmail") || startsWithIgnoringCase(text, "correo")) return ICON_MAIL;
+    if (startsWithIgnoringCase(text, "whatsapp")) return ICON_WHATSAPP;
+    if (startsWithIgnoringCase(text, "telegram")) return ICON_TELEGRAM;
+    return ICON_OTHER;
+}
+
+// "app: from", or only the app.
+inline void joinNotice(const Notice& n, char* out, size_t size) {
+    const size_t len = strlen(n.app);
+    const bool colon = len > 0 && n.app[len - 1] == ':';
+    snprintf(out, size, n.from[0] ? (colon ? "%s %s" : "%s: %s") : "%s", n.app, n.from);
+}
 
 // Copies one line without control characters, emoji or half characters (the
 // screen font has no emoji), and without spaces at the ends or repeated.
@@ -34,7 +63,8 @@ inline void cleanLine(const char* src, size_t len, char* dst, size_t size) {
         const bool blank = c <= 0x20 || c == 0x7F || (c == 0xC2 && c1 <= 0xA0);
         // 4 bytes: emoji. E2 80 (not dashes, quotes, dots) and E2 81-AF: invisible
         // marks, arrows and symbols. EF B8: emoji variation marks. EF BB BF: BOM.
-        const bool drop = n == 4 || (c == 0xE2 && !(c1 == 0x80 && c2 >= 0x90 && c2 <= 0xA6)) ||
+        const bool euro = c == 0xE2 && c1 == 0x82 && c2 == 0xAC;
+        const bool drop = n == 4 || (c == 0xE2 && !euro && !(c1 == 0x80 && c2 >= 0x90 && c2 <= 0xA6)) ||
                           (c == 0xEF && (c1 == 0xB8 || c1 == 0xBB));
         if (blank) {
             space = out > 0;
@@ -69,7 +99,7 @@ inline bool parse(const char* body, Notice* out) {
     cleanLine(end, strcspn(end, "\r\n"), out->from, sizeof(out->from));
     // "WhatsApp / WhatsApp" (Android's group summary): the name once is enough.
     if (sameIgnoringCase(out->app, out->from)) out->from[0] = '\0';
-    out->call = sameIgnoringCase(out->app, "Llamada");
+    out->icon = iconFor(out->app);
     return true;
 }
 

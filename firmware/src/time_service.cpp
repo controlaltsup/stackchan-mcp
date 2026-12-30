@@ -36,6 +36,14 @@ int localHour() {
     return readLocal(&t) ? t.tm_hour : -1;
 }
 
+bool localClock(int* hour, int* minute) {
+    struct tm t;
+    if (!readLocal(&t)) return false;
+    *hour = t.tm_hour;
+    *minute = t.tm_min;
+    return true;
+}
+
 bool isQuietHours() {
     const int h = localHour();
     if (h < 0) return false;

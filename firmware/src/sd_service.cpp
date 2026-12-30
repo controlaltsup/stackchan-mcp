@@ -556,7 +556,7 @@ size_t sdFindMp3(String* out, size_t maxCount) {
 
 size_t sdFindMp3In(const String& dir, String* out, size_t maxCount) {
     if (!sdAvailable()) return 0;
-    const size_t count = appendMp3In(dir.c_str(), out, 0, maxCount);
+    const size_t count = appendMp3In(dir.c_str(), out, 0, maxCount, 3);  // albums keep their songs in Disc1/, Disc2/...
     std::sort(out, out + count, [](const String& a, const String& b) { return a.compareTo(b) < 0; });
     return count;
 }

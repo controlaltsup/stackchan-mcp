@@ -28,6 +28,8 @@
 #include "sound_fx.h"
 #include "audio_test.h"
 #include "touch_service.h"
+#include "phone_notice.h"
+#include "pet_service.h"
 #include "firmware_command.h"
 #include "booth_mode.h"
 #include "grove_bus.h"
@@ -812,14 +814,17 @@ static void handleAudioSessionStop() {
 
 // ────────────────────────────────────────────
 // POST /face
-// body: {"face": "calm"|"thinking"|"happy"|"sleepy"}
-// → Switch whale face expression
+// body: {"face": "calm"|"thinking"|"happy"|...} (names in face_names.cpp)
+//       and/or {"style": "official"|"owl"|"cat"} (saved)
+// → Switch face expression and/or the set of faces
 // ────────────────────────────────────────────
 static void handleFace() {
     if (!server.hasArg("plain")) {
         // GET: return current face
         String body = "{\"face\":\"";
         body += getCurrentFaceName();
+        body += "\",\"style\":\"";
+        body += getFaceStyleName();
         body += "\"}";
         server.send(200, "application/json", body);
         return;
@@ -832,16 +837,24 @@ static void handleFace() {
     }
 
     const char* face = doc["face"] | "";
-    WhaleFace wf;
+    const char* style = doc["style"] | "";
+    WhaleFace wf = WHALE_CALM;
+    const bool isOwl = strcmp(style, "owl") == 0, isCat = strcmp(style, "cat") == 0;
+    if (style[0] && !isOwl && !isCat && strcmp(style, "official") != 0) {
+        server.send(400, "application/json", "{\"success\":false,\"error\":\"style must be official, owl or cat\"}");
+        return;
+    }
+    const bool onlyStyle = style[0] && !face[0];
 
-    if (!whaleFaceFromName(face, &wf)) {
-        server.send(400, "application/json", "{\"success\":false,\"error\":\"face must be calm/thinking/happy/sleepy/shy/smug/pouty/sad/dizzy\"}");
+    if (!onlyStyle && !whaleFaceFromName(face, &wf)) {
+        server.send(400, "application/json", "{\"success\":false,\"error\":\"face must be calm/thinking/happy/sleepy/shy/smug/pouty/sad/dizzy or an owl face (see face_names.cpp)\"}");
         return;
     }
 
     wakeForCommand();
-    setWhaleFace(wf);
-    Serial.printf("[HTTP] POST /face -> %s\n", face);
+    if (style[0]) setFaceStyle(isCat ? FACE_STYLE_CAT : isOwl ? FACE_STYLE_OWL : FACE_STYLE_OFFICIAL);
+    if (!onlyStyle) setWhaleFace(wf);
+    Serial.printf("[HTTP] POST /face -> %s %s\n", face, style);
     server.send(200, "application/json", "{\"success\":true}");
 }
 
@@ -1107,6 +1120,29 @@ static void handleRadioState() {
     serializeJson(doc, compact);
     setRadioState(compact.c_str());
     s_radioOnMs = (doc["on"] | false) ? (millis() | 1) : 0;
+    server.send(200, "application/json", "{\"success\":true}");
+}
+
+// ────────────────────────────────────────────
+// POST /heard {"why_not":"","items":[...]}
+// → The last things the microphones heard, as the PC understood them
+//   (mcp_server/heard_log.py). Kept and shown in /status.json "heard".
+// ────────────────────────────────────────────
+void setHeardState(const char* json);  // status_service.cpp
+
+static void handleHeard() {
+    JsonDocument doc;
+    if (!server.hasArg("plain") || server.arg("plain").length() > 4000 ||
+        deserializeJson(doc, server.arg("plain")) != DeserializationError::Ok || !doc["items"].is<JsonArray>()) {
+        server.send(400, "application/json", "{\"success\":false,\"error\":\"give {items:[...]} under 4000 bytes\"}");
+        return;
+    }
+    String compact;
+    serializeJson(doc, compact);
+    for (size_t i = 0; i < compact.length(); ++i) {  // ArduinoJson leaves some unescaped
+        if ((uint8_t)compact[i] < 0x20) compact.setCharAt(i, ' ');
+    }
+    setHeardState(compact.c_str());
     server.send(200, "application/json", "{\"success\":true}");
 }
 
@@ -1487,6 +1523,181 @@ static void handleSubtitle() {
     if (ms > 60000) ms = 60000;
     showSubtitle(doc["text"] | "", (uint32_t)ms);
     server.send(200, "application/json", "{\"success\":true,\"shown\":true}");
+}
+
+// ────────────────────────────────────────────
+// Phone notices (30-dic): POST /phone, sent by the Android phone over Wi-Fi
+//   text/plain "WhatsApp\nAna" → surprised face (owl style), a glow in the
+//   robot's colour and "WhatsApp: Ana" under the face. "Llamada\nAna" stays longer.
+//   {"enabled":bool,"size_pct":100-250} → notices on/off (saved, on by default)
+//   and/or their letter size (saved, 175 %; shows a sample)
+//   {"font":"normal|redonda|comic|elegante|retro"} → their letters (saved; sample)
+// Only the app and the name: never the message. Not logged. Nothing is shown
+// from 23 to 8 or in sleep mode.
+// ────────────────────────────────────────────
+static constexpr uint32_t PHONE_NOTICE_MS = 8000;
+static constexpr uint32_t PHONE_CALL_MS = 20000;
+static constexpr uint32_t PHONE_REPEAT_MS = 10000;
+static int8_t s_phoneOn = -1;  // -1: not read from NVS yet
+
+bool phoneNoticesEnabled() {  // also used by status_service.cpp
+    if (s_phoneOn < 0) {
+        Preferences prefs;
+        s_phoneOn = 1;
+        if (prefs.begin("phone", true)) {
+            s_phoneOn = prefs.getUChar("on", 1) ? 1 : 0;
+            prefs.end();
+        }
+    }
+    return s_phoneOn == 1;
+}
+
+static bool sdJsonRequest();  // defined with the SD files
+
+static void sendPhoneSkipped(const char* reason) {
+    server.send(200, "application/json",
+                String("{\"success\":true,\"shown\":false,\"reason\":\"") + reason + "\"}");
+}
+
+static void handlePhone() {
+    const String body = server.arg("plain");
+    if (!body.length() || body.length() > 1000) {
+        sendJsonError(400, "send two lines of text: app and sender");
+        return;
+    }
+    if (body[0] == '{') {
+        if (!sdJsonRequest()) return;
+        JsonDocument doc;
+        const bool parsed = deserializeJson(doc, body) == DeserializationError::Ok;
+        const bool hasEnabled = parsed && doc["enabled"].is<bool>();
+        const bool hasSize = parsed && doc["size_pct"].is<int>();
+        const char* font = parsed ? doc["font"] | "" : "";
+        if (!hasEnabled && !hasSize && !font[0]) {
+            sendJsonError(400, "give {\"enabled\": true|false}, {\"size_pct\": 100-250} and/or {\"font\": name}");
+            return;
+        }
+        if (font[0] && !setPhoneFont(font)) {
+            sendJsonError(400, "font must be normal, redonda, comic, elegante or retro");
+            return;
+        }
+        if (hasEnabled) {
+            s_phoneOn = doc["enabled"].as<bool>() ? 1 : 0;
+            Preferences prefs;
+            if (prefs.begin("phone", false)) {
+                prefs.putUChar("on", (uint8_t)s_phoneOn);
+                prefs.end();
+            }
+            if (!s_phoneOn) showPhoneNotice("", "", 0);
+        }
+        if (hasSize) setPhoneSizePct(doc["size_pct"].as<int>());
+        if (hasSize || font[0]) showPhoneNotice("WhatsApp", "Begoña", 4000);  // to judge it on the robot
+        server.send(200, "application/json", "{\"success\":true}");
+        return;
+    }
+    phone::Notice notice;
+    if (!phone::parse(body.c_str(), &notice)) {
+        sendJsonError(400, "the first line must be the app");
+        return;
+    }
+    if (!phoneNoticesEnabled()) return sendPhoneSkipped("off");
+    if (isQuietHours()) return sendPhoneSkipped("quiet");
+    if (isSleepMode()) return sendPhoneSkipped("sleep");
+    if (isFaceOverlayActive()) return sendPhoneSkipped("busy");  // photo, video or message on screen
+    // Android updates the same notification several times in a row.
+    static phone::Notice last;
+    static uint32_t lastMs = 0;
+    const uint32_t now = millis();
+    if (last.app[0] && now - lastMs < PHONE_REPEAT_MS && strcmp(last.app, notice.app) == 0 &&
+        strcmp(last.from, notice.from) == 0) {
+        return sendPhoneSkipped("repeat");
+    }
+    last = notice;
+    lastMs = now;
+    const uint32_t shownMs = notice.call ? PHONE_CALL_MS : PHONE_NOTICE_MS;
+    noteActivity(0);
+    showFaceMoment(WHALE_SURPRISED, shownMs);
+    showPhoneNotice(notice.app, notice.from, shownMs);
+    uint8_t c[3] = {0, 80, 255};  // blue until the PC sends the own colour
+    getLedOwnColour(c);
+    startLedFlash(c[0], c[1], c[2], notice.call ? 8000 : 2000, 1000);
+    Serial.println("[HTTP] POST /phone shown");
+    server.send(200, "application/json", "{\"success\":true,\"shown\":true}");
+}
+
+// ────────────────────────────────────────────
+// The pet (30-dic, pet_service.h): GET /pet, POST /pet
+//   {"churu":true} gives it a churu, {"wear":"gorro"} dresses it
+//   (nada/gorro/bufanda/pajarita/fiesta/corona, each with its level)
+// ────────────────────────────────────────────
+static void handlePet() {
+    bool ate = true;
+    if (server.hasArg("plain")) {
+        if (!sdJsonRequest()) return;
+        JsonDocument doc;
+        if (deserializeJson(doc, server.arg("plain")) != DeserializationError::Ok) {
+            sendJsonError(400, "json parse error");
+            return;
+        }
+        const char* wear = doc["wear"] | "";
+        const bool churu = doc["churu"] | false;
+        if (!wear[0] && !churu) {
+            sendJsonError(400, "give {\"churu\":true} and/or {\"wear\":\"gorro\"}");
+            return;
+        }
+        const char* error = nullptr;
+        if (wear[0] && !petWear(wear, &error)) {
+            sendJsonError(409, error ? error : "cannot wear that");
+            return;
+        }
+        wakeForCommand();
+        petSeen();
+        if (churu) ate = petChuru();
+    }
+    JsonDocument out;
+    out["success"] = true;
+    if (!ate) out["reason"] = "full";
+    petToJson(out["pet"].to<JsonObject>());
+    String body;
+    serializeJson(out, body);
+    server.send(200, "application/json", body);
+}
+
+// ────────────────────────────────────────────
+// Claude on the PC (30-dic): POST /claude
+//   {"working":true,"seconds":20} → the resting face looks focused; the PC renews it
+//   {"working":false,"done":true} → happy for a moment
+//   {"seen":true} → somebody used the robots (pet_service: "I missed you")
+// It is not a command: it neither wakes the robot nor counts as activity.
+// ────────────────────────────────────────────
+static void handleClaude() {
+    if (!sdJsonRequest()) return;
+    JsonDocument doc;
+    if (deserializeJson(doc, server.arg("plain")) != DeserializationError::Ok ||
+        (!doc["working"].is<bool>() && !doc["seen"].is<bool>())) {
+        sendJsonError(400, "give {\"working\":true|false} and/or {\"seen\":true}");
+        return;
+    }
+    if (doc["seen"] | false) petSeen();
+    if (doc["working"].is<bool>()) {
+        const uint32_t seconds = constrain(doc["seconds"] | 20, 1, 120);
+        setClaudeWorking(doc["working"].as<bool>() ? seconds * 1000UL : 0, doc["done"] | false);
+    }
+    server.send(200, "application/json", "{\"success\":true}");
+}
+
+// Switches of /status (30-dic): POST /extras {"clock":bool,"beat_lights":bool} (saved)
+static void handleExtras() {
+    if (!sdJsonRequest()) return;
+    JsonDocument doc;
+    if (deserializeJson(doc, server.arg("plain")) != DeserializationError::Ok ||
+        (!doc["clock"].is<bool>() && !doc["clock_size"].is<int>() && !doc["beat_lights"].is<bool>())) {
+        sendJsonError(400, "give {\"clock\":true|false}, {\"clock_size\":100-250} and/or {\"beat_lights\":true|false}");
+        return;
+    }
+    if (doc["clock"].is<bool>()) setFaceClock(doc["clock"].as<bool>());
+    if (doc["clock_size"].is<int>()) setFaceClockSizePct(doc["clock_size"].as<int>());
+    if (doc["beat_lights"].is<bool>()) setBeatLightsEnabled(doc["beat_lights"].as<bool>());
+    server.send(200, "application/json", "{\"success\":true}");
 }
 
 // ────────────────────────────────────────────
@@ -2237,6 +2448,7 @@ void initHttpServer() {
     httpServer.on("/radio/cmd", HTTP_GET, handleRadioCmd);
     httpServer.on("/radio/cmd", HTTP_POST, handleRadioCmd);
     httpServer.on("/radio/state", HTTP_POST, handleRadioState);
+    httpServer.on("/heard", HTTP_POST, handleHeard);
     httpServer.on("/face",         HTTP_POST, handleFace);
     httpServer.on("/face",         HTTP_GET,  handleFace);
     httpServer.on("/env",          HTTP_GET,  handleEnv);
@@ -2251,6 +2463,11 @@ void initHttpServer() {
     httpServer.on("/subtitles",    HTTP_GET,  handleSubtitles);
     httpServer.on("/subtitles",    HTTP_POST, handleSubtitles);
     httpServer.on("/subtitle",     HTTP_POST, handleSubtitle);
+    httpServer.on("/phone",        HTTP_POST, handlePhone);
+    httpServer.on("/pet",          HTTP_GET,  handlePet);
+    httpServer.on("/pet",          HTTP_POST, handlePet);
+    httpServer.on("/claude",       HTTP_POST, handleClaude);
+    httpServer.on("/extras",       HTTP_POST, handleExtras);
     httpServer.on("/standby",      HTTP_GET,  handleStandby);
     httpServer.on("/standby",      HTTP_POST, handleStandby);
     httpServer.on("/reminders",    HTTP_GET,  handleReminders);
@@ -2568,6 +2785,7 @@ void executeFirmwareCommand(FirmwareCommand& command) {
         {"GET", "/radio/cmd", handleRadioCmd},
         {"POST", "/radio/cmd", handleRadioCmd},
         {"POST", "/radio/state", handleRadioState},
+        {"POST", "/heard", handleHeard},
         {"POST", "/sleep", handleSleep},
         {"POST", "/message", handleMessage},
         {"GET", "/subtitles", handleSubtitles},

@@ -16,6 +16,15 @@ void test_whale_face_name_returns_stable_api_names() {
     TEST_ASSERT_EQUAL_STRING("dizzy", whaleFaceName(WHALE_DIZZY));
 }
 
+void test_every_face_name_goes_back_to_its_face() {
+    for (int i = 0; i < WHALE_FACE_COUNT; i++) {
+        WhaleFace face = WHALE_CALM;
+        TEST_ASSERT_TRUE(whaleFaceFromName(whaleFaceName((WhaleFace)i), &face));
+        TEST_ASSERT_EQUAL(i, face);
+    }
+    TEST_ASSERT_EQUAL_STRING("full", whaleFaceName(WHALE_FULL));
+}
+
 void test_whale_face_name_returns_unknown_for_invalid_value() {
     TEST_ASSERT_EQUAL_STRING("unknown", whaleFaceName((WhaleFace)99));
 }
@@ -48,6 +57,7 @@ void test_whale_face_from_name_rejects_invalid_input() {
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_whale_face_name_returns_stable_api_names);
+    RUN_TEST(test_every_face_name_goes_back_to_its_face);
     RUN_TEST(test_whale_face_name_returns_unknown_for_invalid_value);
     RUN_TEST(test_whale_face_from_name_parses_valid_names);
     RUN_TEST(test_whale_face_from_name_rejects_invalid_input);

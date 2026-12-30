@@ -2,6 +2,8 @@
 #include <math.h>
 
 #include "mic_service.h"
+#include "beat_follow.h"
+#include "led_service.h"
 #include "config_loader.h"
 #include "types.h"
 #include "face_service.h"
@@ -22,6 +24,27 @@
 #endif
 
 // Our own servo whine and a shaken body sound like speech to the RMS trigger.
+// ── Beat of the music in the room ──
+static BeatFollower beat_follower;
+static uint32_t beat_frame_ms = 0;  // last frame it heard, 0: none
+static constexpr uint32_t BEAT_GAP_MS = 1000;    // deaf this long (own voice): start again
+static constexpr uint32_t BEAT_FRAME_AGE_MS = 40;  // the frame ended about this long ago
+
+static void followBeat(const int16_t* frame, size_t count, uint32_t now) {
+    if (beat_frame_ms != 0 && now - beat_frame_ms > BEAT_GAP_MS) beat_follower.reset();
+    beat_frame_ms = now ? now : 1;
+    beat_follower.feed(frame, count, now - BEAT_FRAME_AGE_MS);
+}
+
+float roomBeatPulse(uint32_t nowMs) {
+    if (beat_frame_ms == 0 || nowMs - beat_frame_ms > BEAT_GAP_MS || !beat_follower.locked()) return -1.0f;
+    return beat_follower.pulse(nowMs);
+}
+
+float roomBeatBpm() {
+    return roomBeatPulse(millis()) < 0.0f ? 0.0f : beat_follower.bpm();
+}
+
 static bool selfNoiseLikely() {
     return servoBusyRecently(4000) || bodyMovedRecently(2000);
 }
@@ -48,7 +71,7 @@ static int16_t* record_buffer = nullptr;
 static size_t max_samples = MIC_SAMPLE_RATE * MIC_MAX_RECORD_SECONDS;
 static size_t recorded_samples = 0;
 static MicState mic_state = MIC_IDLE;
-static uint32_t trigger_start_ms = 0;
+static SpeechStartDetector speech_start;
 static SpeechEndDetector speech_end;
 static float last_rms = 0.0f;
 static float recent_peak_rms = 0.0f;
@@ -69,7 +92,11 @@ static constexpr uint32_t TOUCH_INPUT_SETTLE_MS = 250;
 static constexpr uint32_t TOUCH_VOICE_START_TIMEOUT_MS = 4000;
 
 // プリトリガーリングバッファ
-static int16_t pre_trigger_buf[PRE_TRIGGER_BUFFER_SAMPLES];
+// 0.8 s (26-dic, it was 0.3): the start of the phrase, usually the name, is
+// already over when SpeechStartDetector is sure. In PSRAM, like record_buffer.
+static constexpr size_t PRE_TRIGGER_SAMPLES = MIC_SAMPLE_RATE * 8 / 10;
+static constexpr size_t HOST_PRE_TRIGGER_SAMPLES = MIC_SAMPLE_RATE * 3 / 10;
+static int16_t* pre_trigger_buf = nullptr;
 static int16_t capture_frame[MIC_FRAME_SAMPLES];
 #if STACKCHAN_SR_ENABLED
 // M5.Mic.record() fills buffers asynchronously with two in flight, so the
@@ -169,30 +196,18 @@ static bool isValidAudio(int16_t* audio_data, size_t sample_count, RecordingSour
         Serial.printf("[MIC] Too short (%u samples), discarding\n", (unsigned)sample_count);
         return false;
     }
+    // Loudest half second: an order keeps 0.8 s from before the voice was noticed,
+    // so its first half second may be silence (26-dic).
     const size_t check_samples = MIC_SAMPLE_RATE / 2;
-    if (sample_count > check_samples) {
-        if (source == RecordingSource::TOUCH) {
-            float peak_window_rms = 0.0f;
-            for (size_t offset = 0; offset < sample_count; offset += check_samples) {
-                const size_t remaining = sample_count - offset;
-                const size_t window_samples = remaining < check_samples ? remaining : check_samples;
-                const float window_rms = calcRmsNorm(audio_data + offset, window_samples);
-                if (window_rms > peak_window_rms) {
-                    peak_window_rms = window_rms;
-                }
-            }
-            if (peak_window_rms < MIC_VOICE_CONFIRM_RMS) {
-                Serial.printf("[MIC] No voice in touch recording (peak window RMS=%.3f), discarding\n",
-                              peak_window_rms);
-                return false;
-            }
-        } else {
-            const float early_rms = calcRmsNorm(audio_data, check_samples);
-            if (early_rms < MIC_VOICE_CONFIRM_RMS) {
-                Serial.printf("[MIC] No voice (early RMS=%.3f), discarding\n", early_rms);
-                return false;
-            }
-        }
+    float peak_window_rms = 0.0f;
+    for (size_t offset = 0; offset < sample_count; offset += check_samples) {
+        const float window_rms = calcRmsNorm(audio_data + offset, min(check_samples, sample_count - offset));
+        if (window_rms > peak_window_rms) peak_window_rms = window_rms;
+    }
+    if (peak_window_rms < MIC_VOICE_CONFIRM_RMS) {
+        Serial.printf("[MIC] No voice in %s recording (peak window RMS=%.3f), discarding\n",
+                      recordingSourceName(source), peak_window_rms);
+        return false;
     }
     return true;
 }
@@ -200,32 +215,23 @@ static bool isValidAudio(int16_t* audio_data, size_t sample_count, RecordingSour
 // The frames just before a recording are the voice too when it had started
 // already: in a short answer ("sí, sí") there are hardly any loud ones left.
 static void addFramesBeforeRecording(uint32_t now) {
-    for (size_t i = min(ambient_count, (size_t)4); i > 0; --i) {
+    for (size_t i = min(ambient_count, (size_t)6); i > 0; --i) {
         speech_end.addFrame(ambient_rms[(ambient_next + AMBIENT_FRAMES - i) % AMBIENT_FRAMES], now,
                             MIC_SILENCE_RMS);
     }
 }
 
-static void beginRecording(uint32_t now, RecordingSource source, bool includePreTrigger) {
-    if (includePreTrigger) {
-        if (pre_buf_full) {
-            const size_t older = PRE_TRIGGER_BUFFER_SAMPLES - pre_buf_write;
-            memcpy(record_buffer,
-                   pre_trigger_buf + pre_buf_write,
-                   older * sizeof(int16_t));
-            memcpy(record_buffer + older,
-                   pre_trigger_buf,
-                   pre_buf_write * sizeof(int16_t));
-            recorded_samples = PRE_TRIGGER_BUFFER_SAMPLES;
-        } else {
-            memcpy(record_buffer,
-                   pre_trigger_buf,
-                   pre_buf_write * sizeof(int16_t));
-            recorded_samples = pre_buf_write;
-        }
-    } else {
-        recorded_samples = 0;
+// preTriggerSamples: how much of what was heard just before goes in too (at most).
+static void beginRecording(uint32_t now, RecordingSource source, size_t preTriggerSamples) {
+    const size_t kept = pre_buf_full ? PRE_TRIGGER_SAMPLES : pre_buf_write;
+    recorded_samples = min(preTriggerSamples, kept);
+    // pre_buf_write is one past the newest sample.
+    size_t from = (pre_buf_write + PRE_TRIGGER_SAMPLES - recorded_samples) % PRE_TRIGGER_SAMPLES;
+    for (size_t i = 0; i < recorded_samples; ++i) {
+        record_buffer[i] = pre_trigger_buf[from];
+        from = (from + 1) % PRE_TRIGGER_SAMPLES;
     }
+    speech_start.reset();
 
     pre_buf_write = 0;
     pre_buf_full = false;
@@ -259,7 +265,7 @@ bool requestTouchRecording() {
         Serial.println("[MIC] Touch taking over ambient voice recording");
     }
     ++touch_trigger_count;
-    beginRecording(millis(), RecordingSource::TOUCH, false);
+    beginRecording(millis(), RecordingSource::TOUCH, 0);
     return true;
 }
 
@@ -272,10 +278,10 @@ bool requestHostRecording() {
         return false;
     }
     const uint32_t now = millis();
-    const bool talking = mic_state == MIC_TRIGGERING;
+    const bool talking = mic_state == MIC_TRIGGERING && speech_start.talking();
     // Like a touch (it waits 4 s for the voice), but with the 0.3 s before it
     // and without skipping the start: there is no finger on the head.
-    beginRecording(now, RecordingSource::TOUCH, true);
+    beginRecording(now, RecordingSource::TOUCH, HOST_PRE_TRIGGER_SAMPLES);
     recording_settles = false;
     if (talking) {
         recording_has_voice = true;
@@ -357,9 +363,11 @@ bool initMicrophone() {
     capture_ring_skip = 2;
 #endif
     // プリトリガーバッファをリセット（初回 & 再開時共通）
-    memset(pre_trigger_buf, 0, sizeof(pre_trigger_buf));
+    if (pre_trigger_buf) memset(pre_trigger_buf, 0, PRE_TRIGGER_SAMPLES * sizeof(int16_t));
     pre_buf_write = 0;
     pre_buf_full  = false;
+    speech_start.reset();
+    memset(capture_frame, 0, sizeof(capture_frame));  // the first calls return it as it was
     resetAmbient();
 
     bool mic_started = false;
@@ -384,9 +392,10 @@ bool initMicrophone() {
     }
 
     // 初回のみ確保（再開時はスキップ）
-    if (!record_buffer) {
-        record_buffer = (int16_t*)ps_malloc(max_samples * sizeof(int16_t));
-        if (!record_buffer) {
+    if (!record_buffer || !pre_trigger_buf) {
+        if (!pre_trigger_buf) pre_trigger_buf = (int16_t*)ps_calloc(PRE_TRIGGER_SAMPLES, sizeof(int16_t));
+        if (!record_buffer) record_buffer = (int16_t*)ps_malloc(max_samples * sizeof(int16_t));
+        if (!record_buffer || !pre_trigger_buf) {
             Serial.println("[MIC] Failed to allocate record buffer");
             if (audioGateEnter("mic-alloc-fail", 1000)) {
                 M5.Mic.end();
@@ -413,11 +422,11 @@ bool suspendMicrophoneCapture() {
     recorded_samples = 0;
     recording_has_voice = false;
     recording_started_ms = 0;
-    trigger_start_ms = 0;
+    speech_start.reset();
     speech_end.begin(0.0f);
     pre_buf_write = 0;
     pre_buf_full = false;
-    memset(pre_trigger_buf, 0, sizeof(pre_trigger_buf));
+    if (pre_trigger_buf) memset(pre_trigger_buf, 0, PRE_TRIGGER_SAMPLES * sizeof(int16_t));
     if (record_buffer) memset(record_buffer, 0, max_samples * sizeof(int16_t));
     resetAmbient();
     if (ambient_ring) memset(ambient_ring, 0, AMBIENT_FRAMES * MIC_FRAME_SAMPLES * sizeof(int16_t));
@@ -484,8 +493,14 @@ void serviceMicrophoneResume() {
 
 void updateMicrophone() {
     if (isBoothMode() || capture_stop_pending) return;
-    if (!M5.Mic.isEnabled() || !M5.Mic.isRunning()) return;
-    if (!record_buffer) return;
+    if (!M5.Mic.isEnabled() || !M5.Mic.isRunning()) {
+        if (mic_state == MIC_TRIGGERING) {  // music or a reply took the I2S port
+            speech_start.reset();
+            mic_state = MIC_IDLE;
+        }
+        return;
+    }
+    if (!record_buffer || !pre_trigger_buf) return;
     if (isPlaybackActive()) return;
 
     if (!audioGateEnter("mic-record", 0)) return;
@@ -514,10 +529,13 @@ void updateMicrophone() {
 
     float rms = calcRmsNorm(capture_frame, got);
     uint32_t now = millis();
+    // After a stall of the main loop two calls return at once with the same audio.
+    const bool repeated = now - last_frame_ms < 30;
     last_rms = rms;
     last_frame_ms = now;
     frame_count++;
     addAmbientFrame(rms);
+    if (!repeated && isBeatLightsEnabled()) followBeat(capture_frame, got, now);
     if (peak_window_start_ms == 0 || now - peak_window_start_ms >= 2000) {
         peak_window_start_ms = now;
         recent_peak_rms = rms;
@@ -528,33 +546,34 @@ void updateMicrophone() {
     if (mic_state == MIC_IDLE || mic_state == MIC_TRIGGERING) {
         for (size_t i = 0; i < got; i++) {
             pre_trigger_buf[pre_buf_write] = capture_frame[i];
-            pre_buf_write = (pre_buf_write + 1) % PRE_TRIGGER_BUFFER_SAMPLES;
+            pre_buf_write = (pre_buf_write + 1) % PRE_TRIGGER_SAMPLES;
             if (pre_buf_write == 0) pre_buf_full = true;
         }
     }
 
     switch (mic_state) {
         case MIC_IDLE:
+        case MIC_TRIGGERING:
 #if STACKCHAN_SR_ENABLED
             // Voice commands build: no automatic RMS recording (it would
             // record every command). Touch (long press) and the "send a
             // message" voice command still start recordings for Claude.
             break;
 #endif
-            if (rms > MIC_TRIGGER_RMS && !selfNoiseLikely() && !isAudioTestActive()) {
-                trigger_count++;
-                trigger_start_ms = now;
-                mic_state = MIC_TRIGGERING;
-            }
-            break;
-
-        case MIC_TRIGGERING:
-            if (rms > MIC_TRIGGER_RMS && !selfNoiseLikely()) {
-                if (now - trigger_start_ms >= MIC_TRIGGER_HOLD_MS) {
-                    beginRecording(now, RecordingSource::VOICE, true);
-                }
-            } else {
+            if (selfNoiseLikely() || isAudioTestActive()) {
+                speech_start.reset();
                 mic_state = MIC_IDLE;
+                break;
+            }
+            if (repeated) break;
+            speech_start.addFrame(rms, roomRms(), MIC_TRIGGER_RMS);
+            if (speech_start.started()) {
+                beginRecording(now, RecordingSource::VOICE, PRE_TRIGGER_SAMPLES);
+            } else if (!speech_start.maybe()) {
+                mic_state = MIC_IDLE;
+            } else if (mic_state == MIC_IDLE) {
+                trigger_count++;
+                mic_state = MIC_TRIGGERING;
             }
             break;
 

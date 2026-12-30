@@ -36,6 +36,10 @@ bool requestHostRecording();
 // The caller frees it. Independent of the recordings for Claude.
 uint8_t* takeAmbientWav(size_t& wav_size);
 const char* getMicStateName();
+// Beat of the music in the room (30-dic, beat_follow.h): 1 at each beat, falling
+// to 0 before the next one; negative when there is no music with a clear beat.
+float roomBeatPulse(uint32_t nowMs);
+float roomBeatBpm();  // 0: none
 // True while a recording for Claude is being captured or stored.
 bool isMicRecordingActive();
 MicRuntimeStatus getMicRuntimeStatus();

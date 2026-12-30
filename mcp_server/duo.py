@@ -48,7 +48,7 @@ from typing import Any, Callable
 
 import requests
 
-from . import audio_processing
+from . import audio_processing, heard_log
 from .absurd_dialogues import ABSURD_DIALOGUES
 from .activity import (autopilot_context, is_autopilot_thread, note_activity, person_busy,
                        pid_alive as _pid_alive, seconds_idle, tool_in_use)
@@ -56,6 +56,7 @@ from .air_watch import AirWatch
 from .audio_server import AUDIO_DIR, audio_url, start_audio_server
 from .birthday import Birthday
 from .cats import CatWatch, register_cats
+from .claude_state import ClaudeWatch
 from .dances import (RANDOM_DANCES, DanceButtons, DancePlayer, DanceStopped, heads_lock, make_dance, one_figure,
                      order_time, parse_figure, show_state, wait_or_stop)
 from .humor import CARESS_SETTLE_S, REMARK_MIN_INTERVAL, Humor
@@ -337,6 +338,8 @@ class Duo:
         self.pos: dict[str, tuple[float, float] | None] = {"A": None, "B": None}
         self.pos_at = {"A": -math.inf, "B": -math.inf}  # when it was known (monotonic)
         self.last_op = ""  # last robot operation started (shown while a scene seems stuck)
+        self._mic_retry: threading.Timer | None = None
+        self._mic_retry_lock = threading.Lock()
 
     @property
     def colour(self) -> dict[str, tuple[int, int, int]]:
@@ -619,12 +622,14 @@ class Duo:
         me = str(os.getpid())
         with self._mic_file_lock():
             data = self._mic_holders_load()
+            left_off = bool(data.get(robot))  # we switched it off and could not switch it back on
             holders = self._live(data.get(robot, {}))
             try:
                 if not holders:
                     if client.get_booth_mode().get("booth_mode"):
-                        return False  # the person's own outing mode
-                    if not client.set_booth_mode(True).get("booth_mode"):
+                        if not left_off:
+                            return False  # the person's own outing mode
+                    elif not client.set_booth_mode(True).get("booth_mode"):
                         return False
             except Exception as exc:
                 logger.warning("Mic of %s not paused: %s", robot, exc)
@@ -646,15 +651,38 @@ class Duo:
                 holders.pop(me, None)
             if not holders and client is not None:
                 try:
-                    client.set_booth_mode(False)
-                except Exception as exc:  # kept in the file: retried at server start
+                    self._mic_on(client)
+                except Exception as exc:  # kept in the file: retried below and at server start
                     logger.warning("Mic of %s not resumed: %s", robot, exc)
+                    voice_log(f"{robot}: no he podido volver a encender su micro; lo reintento cada {MIC_RETRY_S:.0f} s")
                     holders = {"0": 1}
+                    self._retry_mics_later()
             data[robot] = holders
             self._mic_holders_save(data)
 
+    @staticmethod
+    def _mic_on(client: StackchanClient) -> None:
+        if client.set_booth_mode(False).get("booth_mode") is not False:
+            raise RuntimeError("the robot kept its microphone off")
+
+    def _retry_mics_later(self) -> None:
+        """26-dic: Leti missed one resume after a carol and stayed deaf for an
+        hour, because it was only tried again when the server started."""
+        with self._mic_retry_lock:
+            if self._mic_retry is not None and self._mic_retry.is_alive():
+                return
+            self._mic_retry = threading.Timer(MIC_RETRY_S, self._retry_mics)
+            self._mic_retry.daemon = True
+            self._mic_retry.start()
+
+    def _retry_mics(self) -> None:
+        with self._mic_retry_lock:
+            self._mic_retry = None  # this timer is done; a new failure may start another
+        self.recover_paused_mics()
+
     def recover_paused_mics(self) -> None:
-        """Mics left off by a server that died: switch them on again."""
+        """Mics left off by a server that died or by a robot that did not
+        answer: switch them on again."""
         with self._mic_file_lock():
             data = self._mic_holders_load()
             for robot, holders in list(data.items()):
@@ -663,9 +691,11 @@ class Duo:
                     client = self.clients.get(robot)
                     try:
                         if client is not None:
-                            client.set_booth_mode(False)
+                            self._mic_on(client)
+                            voice_log(f"{robot}: micro encendido otra vez")
                     except Exception as exc:
-                        logger.warning("Mic of %s not resumed at start: %s", robot, exc)
+                        logger.warning("Mic of %s not resumed yet: %s", robot, exc)
+                        self._retry_mics_later()
                         continue
                 data[robot] = live
             self._mic_holders_save(data)
@@ -2230,6 +2260,28 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
     register_notices(mcp, notices, safe)
     # At every start: are this week's jokes here? (24-dic)
     auto.jokes = JokeCheck(notices.notify, auto.instance_lock.held, voice_log)
+    # Focused faces while Claude works (30-dic).
+    claude_watch = ClaudeWatch(lambda r: duo.clients.get(r), AutopilotLock(
+        os.path.join(tempfile.gettempdir(), "stackchan_claude_watch.json")))
+
+    @mcp.tool()
+    def stackchan_duo_pet(robot: str = "both", action: str = "status") -> str:
+        """Los robots como mascotas: suben de nivel con caricias, comen churus y se visten.
+        action: status (nivel, tripa y ropa), churu (darle uno), o la ropa que se ponen:
+        gorro, bufanda, pajarita (nivel 2), fiesta (nivel 3), corona (nivel 5) o nada."""
+        act = (action or "status").strip().lower()
+        if act not in {"status", "churu", "gorro", "bufanda", "pajarita", "fiesta", "corona", "nada"}:
+            return "❌ action: status, churu, gorro, bufanda, pajarita, fiesta, corona o nada"
+
+        def one(r: str) -> str:
+            res = duo.client(r).pet(churu=act == "churu", wear="" if act in {"status", "churu"} else act)
+            if not res.get("success"):
+                return f"❌ {res.get('error')}"
+            pet = res.get("pet") or {}
+            full = " (está lleno, no le cabe otro)" if res.get("reason") == "full" else ""
+            return (f"nivel {pet.get('level')} ({pet.get('points')}/{pet.get('next')} puntos), tripa "
+                    f"{pet.get('full')} %, lleva: {pet.get('wear')}{full}")
+        return safe(lambda: "🐾 " + " · ".join(f"{ROBOT_NAMES[r]}: {one(r)}" for r in duo.targets(robot)))
 
     @mcp.tool()
     def stackchan_duo_mood() -> str:
@@ -2278,6 +2330,8 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
             and os.environ.get("STACKCHAN_DUO_AUTO", "1").strip() not in {"0", "false", "no"}):
         auto.start()
         auto.jokes.start()
+        if os.environ.get("STACKCHAN_CLAUDE_FACE", "1").strip() not in {"0", "false", "no"}:
+            claude_watch.start()
 
     @mcp.tool()
     def stackchan_duo_morning(action: str = "status", robot: str = "A") -> str:
@@ -2539,6 +2593,7 @@ FIRST_LINE_LEAD_MS = int(os.environ.get("STACKCHAN_DUO_LEAD_MS", "400") or 0)
 # Shared by both stackchan servers and kept across restarts.
 VOLUME_FILE = Path(tempfile.gettempdir()) / "stackchan_volumen.json"
 MIC_PAUSE_FILE = Path(tempfile.gettempdir()) / "stackchan_micro_pausa.json"
+MIC_RETRY_S = 30.0
 MIC_PAUSE_ENABLED = os.environ.get("STACKCHAN_DUO_MIC_PAUSE", "1").strip() not in {"0", "false", "no"}
 VOLUME_MIN, VOLUME_MAX, VOLUME_STEP = 20, 200, 20
 
@@ -2732,6 +2787,14 @@ def pad_wav_start(path: Any, ms: int) -> Any:
 
 AUTOPILOT_RECENT_USE_S = 10.0  # skip a scene only if a tool ran in the last 10 s
 AUTOPILOT_BEAT_S = 30.0    # the holder renews its lease at least this often while idle
+
+
+def note_seen(duo: "Duo", robot: str) -> None:
+    """Somebody talked to it: for "I missed you" (firmware 30-dic)."""
+    try:
+        duo.client(robot).claude_state({"seen": True})
+    except Exception as exc:
+        logger.debug("%s not told it was used: %s", robot, exc)
 
 
 class AutopilotLock:
@@ -3208,6 +3271,7 @@ class Autopilot:
         once if it is new here or was off (25-dic: David greeted as "Stack-chan"
         because the name only went out later, before a scene or a light)."""
         self.humor.observe(robot, status)
+        heard_log.mic_off(robot, bool(status.get("booth_mode")))  # shown in /status
         offline = self.voice.offline_until.get(robot, 0.0) if self.voice is not None else 0.0
         if offline != self._offline_seen.get(robot, 0.0):  # it was off or restarting
             self._offline_seen[robot] = offline
@@ -3659,6 +3723,7 @@ class Autopilot:
         quiet = self.in_quiet_hours() and not night
         if quiet or person_busy() or self.duo.lock.locked():
             voice.pause()  # quiet hours, or the person is using the robots
+            heard_log.listening("noche" if quiet else "ocupados")
             now = time.monotonic()
             self.deaf_since = self.deaf_since or now
             if not quiet and not self.deaf_logged and now - self.deaf_since > 20.0:
@@ -3670,6 +3735,7 @@ class Autopilot:
         self.deaf_since, self.deaf_logged = 0.0, False
         try:
             heard = voice.poll()
+            heard_log.listening(deaf=tuple(r for r in ("A", "B") if time.monotonic() < voice.offline_until[r] + 5.0))
         except Exception as exc:
             logger.warning("Voice orders: check failed: %s", exc)
             return False
@@ -3685,6 +3751,7 @@ class Autopilot:
             if self.music is not None and self.music.is_music(heard.music):
                 return self.dance_to_music(heard.robot, heard.music)  # lyrics are not for the inbox
             voice_log(f"{heard.robot}: no es una orden (sin nombre ni toque en la cabeza)")
+            heard_log.record(heard.robot, heard.text, heard.source == "touch", "other")
             if heard.text.strip():  # not for us: keep it for stackchan_voice_inbox
                 try:
                     append_event({"timestamp": time.strftime("%Y-%m-%dT%H:%M:%S"), "text": heard.text,
@@ -3692,6 +3759,7 @@ class Autopilot:
                 except Exception:
                     pass
             return False
+        shown = heard_log.record(heard.robot, heard.text, heard.source == "touch", "wait")  # in /status
         self.instance_lock.try_acquire(f"escena: orden de voz desde {time.strftime('%H:%M:%S')}")
         try:
             with autopilot_context():
@@ -3702,7 +3770,9 @@ class Autopilot:
         finally:
             voice.pause()  # the robots just talked: start listening afresh
             self.birthday.notice(heard.robot)  # that day, the party comes right after the answer
+            note_seen(self.duo, heard.robot)
             self.humor.company()  # after the answer: "¿cómo estás?" still knows how long it was alone
+        heard_log.finish(shown, done)
         self.last_order = f"{time.strftime('%H:%M')} {robot_label(heard.robot)} oyó «{heard.text}» → {done}"
         logger.info("Voice order: %s", self.last_order)
         voice_log(f"orden: {self.last_order}")
@@ -3895,6 +3965,22 @@ class Autopilot:
             return "no entendida"
         if cmd in {"recuerda", "recuerdame", "recuerdos", "olvida"}:
             return self.memory_order(order, speaker)
+        if cmd == "churu":
+            results = {r: duo.client(r).pet(churu=True) for r in robots}
+            if not results[speaker].get("success"):
+                raise RuntimeError(str(results[speaker].get("error")))
+            if results[speaker].get("reason") == "full":
+                self._speak(speaker, "Uf, no me cabe ni uno más. Luego otro.", "contento")
+            else:
+                self._speak(speaker, random.choice(["¡Ñam! Gracias.", "¡Churu! Qué rico.", "¡Mmm! ¿Hay otro?"]),
+                            "contento")
+            return "churu para " + " y ".join(ROBOT_NAMES[r] for r in robots)
+        if cmd == "ropa":
+            if not all([duo.client(r).pet(wear=order.arg).get("success") for r in robots]):
+                self._speak(speaker, "Eso aún no lo tengo. Hazme caricias y subiré de nivel.", "vergüenza")
+                return f"ropa: {order.arg} (le falta nivel)"
+            self._speak(speaker, "Vale, me lo quito." if order.arg == "nada" else "¿Qué tal me queda?", "contento")
+            return f"ropa: {order.arg}"
         if cmd == "animo":
             text, mood = self.humor.how_are_you(speaker)
             self._speak(speaker, text, mood)

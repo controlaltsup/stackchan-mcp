@@ -56,7 +56,7 @@ static bool allocBuffers() {
         if (heap_caps_get_free_size(CAPS) < 10 * 1024 || heap_caps_get_largest_free_block(CAPS) < 6 * 1024) {
             Serial.printf("[MUSIC] Not starting: internal DMA free %u B, largest block %u B\n",
                           (unsigned)heap_caps_get_free_size(CAPS), (unsigned)heap_caps_get_largest_free_block(CAPS));
-            showTextOverlay("Music", "Low memory, try later", 2000);
+            showRetroOverlay("Music", "Low memory, try later", 2000);
             return false;
         }
     }
@@ -113,7 +113,7 @@ static bool openIndex(int index) {
     }
     Serial.printf("[MUSIC] Playing %d/%u: %s\n", index + 1, (unsigned)s_fileCount, s_files[index].c_str());
     const String name = s_files[index].substring(s_files[index].lastIndexOf('/') + 1);
-    showTextOverlay("Music", name.c_str(), 1500);
+    showRetroOverlay("Music", name.c_str(), 1500);
     return true;
 }
 
@@ -283,7 +283,7 @@ bool musicPlay(const String& path) {
     }
     if (s_fileCount == 0) {
         Serial.println("[MUSIC] No .mp3 files on the SD card (root or /music)");
-        showTextOverlay("Music", "No MP3 files on SD", 2000);
+        showRetroOverlay("Music", "No MP3 files on SD", 2000);
         freeDecodeBuffers();
         return false;
     }
@@ -357,7 +357,7 @@ void musicVolumeStep(int dir) {
     setAudioVolume((int)getAudioVolume() + dir * VOLUME_STEP);
     char text[24];
     snprintf(text, sizeof(text), "%d%%", getAudioVolumePct());
-    showTextOverlay("Volume", text, 1200);
+    showRetroOverlay("Volume", text, 1200);
 }
 
 void musicSetVolume(uint8_t volume) {
@@ -540,7 +540,7 @@ bool sdPlayWav(const String& path, String& err) {
         return false;
     }
     const String name = path.substring(path.lastIndexOf('/') + 1);
-    showTextOverlay("Play", name.c_str(), 1500);
+    showRetroOverlay("Play", name.c_str(), 1500);
     Serial.printf("[MUSIC] WAV %s: %u Hz %u ch -> %u samples at 24 kHz\n", path.c_str(), (unsigned)rate,
                   (unsigned)channels, (unsigned)outFrames);
     return true;

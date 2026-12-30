@@ -47,6 +47,12 @@ const char* getLedAnimationName();
 // everything else, which is kept: false shows again what there was (colours,
 // animation or dark). Not drawn in quiet hours (23-8).
 void setLedHeartbeat(bool on, uint8_t r = 0, uint8_t g = 0, uint8_t b = 255);
+// Lights to the beat of the music in the room (30-dic): in the robot's own
+// colour, or the one set by hand. Never at night (23-8), asleep, dancing, or
+// over a glow, an effect or a colour set a moment ago. Saved in NVS "ledbeat".
+void setBeatLightsEnabled(bool on);
+bool isBeatLightsEnabled();
+bool isBeatShowing();
 // Own colour of this robot (24-dic, person's rule: David blue, Leti
 // pink). Both robots run the same firmware, so the PC sends it (POST /led
 // {"own":{"r":..,"g":..,"b":..}}); kept in NVS across restarts. Used by the

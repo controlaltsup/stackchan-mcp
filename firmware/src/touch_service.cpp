@@ -16,6 +16,7 @@
 #include "idle_face.h"
 #include "led_service.h"
 #include "music_player.h"
+#include "pet_service.h"
 #include "video_service.h"
 #include "reminder_service.h"
 
@@ -119,6 +120,7 @@ void handleSwipe(TouchSwipeDirection direction, uint32_t nowMs) {
     if (pettingDetector.observe(direction, nowMs)) {
         recordEvent("petting", nowMs);
         startPetting(nowMs, !isBoothMode());
+        petCaress();  // after the face and the head shake: the hoot makes the audio busy
         return;
     }
 
@@ -168,6 +170,7 @@ void updateTouchService() {
             for (auto& v : contactIntensity) v = 0;
             // Any touch ends sleep mode (the touch itself still counts).
             if (isSleepMode()) exitSleepMode("touch");
+            petSeen();
             // A ringing reminder/pomodoro alarm: the touch only stops it.
             if (stopAlarm("head touch")) {
                 alarmTouch = true;

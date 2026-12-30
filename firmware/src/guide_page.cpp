@@ -86,7 +86,7 @@ main ul{margin:8px 0;padding-left:22px}main li{margin:5px 0}
 [data-theme=retro] nav a:hover{background:var(--fg);color:var(--bg)}
 
 /* Responsive: móviles y pantallas estrechas */
-@media (max-width:640px){
+@media (max-width:600px){
 header{padding:10px 14px}
 h1{font-size:16px}
 .hero{padding:18px 14px 14px}.hero h1{font-size:19px}.hero .bot{font-size:28px}.hero p{font-size:13px}
@@ -157,6 +157,19 @@ main tr.me td{color:var(--ok)}
 <h3 id="noche">De noche (23:00 a 8:00) y brillo</h3>
 <p>Con la hora de internet (NTP, hora de España). Tras 1 min sin usarlo entra en <b>modo noche</b>: cara dormida, pantalla muy tenue, no mueve la cabeza solo y los LEDs solo avisan de batería baja o de un error. No suena el saludo al arrancar ni los pitidos de las alarmas (la tarjeta sí sale). Si lo tocas o le pides algo se despierta como siempre y vuelve al modo noche al rato.</p>
 <p>De día, si el <b>brillo automático</b> está encendido, la pantalla baja sola cuando hay poca luz (sensor de luz de la CoreS3). Nunca sube por encima del brillo que hayas guardado.</p>
+<h3>Estilo de cara: Oficiales, 🦉 Búho o 🐱 Gato</h3>
+<p>En /status, en la caja <b>Cara y reposo</b>, el selector <b>«Estilo»</b> elige entre <b>Oficiales</b> (las de siempre), <b>🦉 Búho</b> y <b>🐱 Gato</b>. El que elijas queda marcado y se recuerda al apagar; cada robot tiene el suyo. Con el estilo Búho salen 23 botones de cara; David sale en azul y Leti en rosa, y al hablar se les mueve el pico.</p>
+<p>Con el estilo Búho, por su cuenta ponen estas caras: escuchando, curioso; pensando, concentrado; con música de la SD o la radio, con cascos; bailando solos, juguetón; antes de dormirse, bosteza. Al tocarles la cabeza: delante, feliz; en el centro, enamorado; detrás, de reojo. Al agitarlo, enfado; al inclinarlo, mareado. En reposo guiña un ojo, parpadea dos veces, mira alrededor o pone cara de curioso. Con la batería: al enchufar el cable, cargando; al 20 % y al 10 %, batería baja; al 100 % con el cable puesto, batería llena. Las caras de sorpresa, gruñón y calor de momento solo salen con su botón.</p>
+<p>El estilo <b>🐱 Gato</b> tiene las mismas 23 caras que el búho, con los mismos nombres de botón (la fila de /status se llama entonces «Cara de gato»), y salen en los mismos momentos (música, cable, batería, sueño, avisos del móvil). También sale en azul en David y en rosa en Leti; las orejas y las pupilas cambian con el humor, y la ropa de la mascota le vale (los gorros quedan entre las orejas). El ulular es del búho y el ronroneo del gato (ver «Ulular y ronroneo»).</p>
+<p><small>Las caras de búho vienen de Owly-Bot (licencia Apache 2.0, de Sumit / vilaksh01).</small></p>
+<h3>Reloj</h3>
+<p>Debajo de la cara puede verse la hora en pequeño; se quita mientras hay un subtítulo. En /status, en la caja <b>Pantalla</b>, la fila <b>«Reloj»</b> lleva el interruptor (viene encendido) y un deslizador <b>«Letra»</b> del 100 al 250 % (100 % de serie); se guarda y cada robot tiene el suyo. La hora usa el mismo <b>«Tipo de letra»</b> que los avisos del móvil.</p>
+<h3>«¡Te echaba de menos!»</h3>
+<p>Si pasa un día o más sin usarlo, la próxima vez que lo toques o le pidas algo te saluda con un «¡Te echaba de menos!».</p>
+<h3>Mascota: tripa, nivel y ropa</h3>
+<p>En /status hay una tarjeta <b>Mascota</b> para cada robot. La <b>Tripa</b> empieza en 50 puntos y va bajando en unas 8 horas; con <b>«Dar un churu»</b> vuelve a subir, y cuando tiene hambre el robot pide uno. El <b>Nivel</b> sube acariciándole la cabeza. La <b>Ropa</b> se desbloquea por nivel: gorro y bufanda desde el nivel 1, pajarita en el 2, gorro de fiesta en el 3 y corona en el 5. Por voz, siempre con el nombre delante: «David, toma un churu», «Leti, ponte la bufanda», «Leti, quítate el gorro».</p>
+<h3>Ulular y ronroneo</h3>
+<p>Si le acaricias la cabeza, con el estilo Búho ulula bajito y con el estilo Gato ronronea; también suena al decir «¡Te echaba de menos!». Dura poco (1-1,5 s, como mucho cada 20 s) y se calla de 23 a 8, con música, mientras habla o mientras te está escuchando.</p>
 </section>
 
 <section id="status"><h2><span class="ico">📟</span>La página /status (sin Claude)</h2>
@@ -164,15 +177,20 @@ main tr.me td{color:var(--ok)}
 <h3>Acciones</h3>
 <p>Arriba del todo, la fila <b>🔊 Volumen</b>: un deslizador único (de 5 a 100 %, 78 % por defecto) para todo lo que suena —voz, radio, música SD y sonidos—; se guarda en el robot y se mantiene al reiniciar. Por encima del 78 % solo suben la música SD y los sonidos. Debajo están las cajas:</p>
 <table><tr><th>Caja</th><th>Qué tiene</th></tr>
-<tr><td>Cara y reposo</td><td>Cara, Reposo, Estado (despierto o dormido)</td></tr>
-<tr><td>Luces y pantalla</td><td>Luces, Efectos (Respirar, Ola, Arcoíris girando, Aleatorio, Parar), Brillo auto, Subtítulos (con el deslizador «Letra»), Mensaje en pantalla</td></tr>
-<tr><td>Tiempo</td><td>Recordatorio, Pomodoro, Alarma (pararla)</td></tr>
+<tr><td>Cara y reposo</td><td>Cara, Estilo (Oficiales, Búho o Gato), Reposo, Estado (despierto o dormido)</td></tr>
+<tr><td>Mascota</td><td>Tripa, «Dar un churu», Nivel y Ropa (ver «Mascota»)</td></tr>
+<tr><td>Luces</td><td>Color, Efectos (Respirar, Ola, Arcoíris girando, Aleatorio, Parar) y «Con la música»</td></tr>
 <tr><td>Radio</td><td>Encendida ⏮ ⏭, Emisora, A mano (emisoras propias), Probar / Guardar</td></tr>
-<tr><td>Música SD y cámara</td><td>Música SD, Fotos SD (carrusel: «▶ Carrusel» / «⏹ Parar»), Cámara</td></tr></table>
+<tr><td>Pantalla</td><td>Brillo auto, Reloj (con «Letra»), Avisos móvil (con «Letra avisos» y «Tipo de letra»), Subtítulos (con el deslizador «Letra») y Mensaje en pantalla</td></tr>
+<tr><td>Tiempo</td><td>Recordatorio, Pomodoro, Alarma (pararla)</td></tr>
+<tr><td>Música SD y cámara</td><td>Música SD («▶ Poner», «⏭ Siguiente», «⏹ Parar»), Fotos SD (carrusel: «▶ Carrusel» / «⏹ Parar»), Cámara</td></tr>
+<tr><td>Vídeo</td><td>Poner un vídeo corto en la pantalla del robot (ver la sección «Vídeo»)</td></tr></table>
 <p>Los <b>subtítulos</b> (cuando están encendidos) escriben debajo de la cara lo que dice, en trozos cortos; vienen apagados. El deslizador «Letra» va del 80 al 150 % (por defecto 105 %): se aplica al soltarlo y el robot enseña 3 s una frase de ejemplo para ver cómo queda. El PC tarda hasta 2 min en usar el tamaño nuevo y, con la letra grande, corta las frases más cortas.</p>
 <p>En la caja <b>Radio</b>, cada robot controla la suya: ▶ encender (vuelve a la última emisora), ⏹ apagar, ⏮ / ⏭ emisora anterior o siguiente y un desplegable para elegir. El volumen va en la fila 🔊 Volumen de arriba. Necesita Claude Desktop abierto, que recoge el botón en 1 s; si no, pone «PC desconectado (abre Claude Desktop)» y el botón se descarta a los 10 s. <b>Emisoras propias:</b> escribe un nombre y una dirección http(s) (MP3, AAC o .m3u8); «▶ Probar» la pone sin guardar, «➕ Guardar» la prueba 6-10 s y, si suena, la añade (máximo 8), «🗑 Quitar» aparece al elegir una propia. Se guardan en el PC (<code>%USERPROFILE%\.stackchan\radio_emisoras.json</code>) y valen para los dos robots.</p>
+<h3>Lo último que han oído</h3>
+<p>Muestra las 10 últimas frases que han oído los dos robots (las mismas en las dos páginas), con la hora, qué robot, si fue tocándole la cabeza y qué pasó: ✓ con la orden que cumplió, ✗ no entendida, «en ello…» mientras la hace, o «no era para ellos: sin nombre ni toque». Los ruidos seguidos se juntan en una sola línea con el número de veces. Arriba indica si ahora están escuchando, si no (en una escena, usados por una herramienta o en la hora de silencio) o «PC desconectado». Si el micro de un robot está apagado o no responde, la cabecera lo dice («Leti: micro apagado o sin respuesta»). Lo entiende el PC, así que necesita Claude Desktop abierto.</p>
 <h3>Bailes y movimientos</h3>
-<p>Tres cajas: <b>Este robot</b>, <b>Bailes de los dos</b> y <b>Movimientos de los dos</b>.</p>
+<p>Tres cajas: <b>Este robot</b>, <b>Bailes de los dos</b> y <b>Movimientos de los dos</b>. «Parar» está arriba a la derecha en «Este robot» y en «Bailes de los dos», y «Mirar» es una cruz de direcciones con «Al frente» en el centro.</p>
 <p>En <b>Este robot</b>, solo con el robot (sin PC): mover la cabeza despacio (su izquierda, su derecha, arriba, abajo o al frente), asentir o negar, «Bailar solo» (Mezcla, Ola, Remolino, Paseo o Saludo) o «Figura» (una sola): duran de 5 a 35 s, con cara contenta y luces, y acaban mirando al frente; «Parar» los corta, solo se lanzan con el botón y mientras baila no atiende a la voz.</p>
 <p>Con Claude Desktop abierto, en <b>Bailes de los dos</b> bailan juntos unos 20-40 s, distintos cada vez: <b>Mezcla</b>, <b>A la vez</b>, <b>En espejo</b> (izquierda y derecha cambiadas), <b>Al revés</b> (también arriba y abajo) y las coreografías <b>Vals</b>, <b>Disco</b>, <b>Canon</b>, <b>Duelo</b> y <b>Marea</b>. En <b>Movimientos de los dos</b>: Mirarse, Al frente, Asentir, Negar y una figura suelta (balanceo, cabeceo, diagonal, zigzag, cuadrado, reverencia, miradita, círculo, ocho, serpiente o espiral), a la vez, en espejo o al revés. «Parar» corta cualquier baile; si pulsas otro, lo sustituye. Los gestos de la cabeza se apagan mientras bailan.</p>
 <p><small>Debajo hay tarjetas de información (Ambiente, Tarjetas NFC, Modos, Cara, Wi-Fi, Firmware, Última foto…): ver «Páginas web» y «Wi-Fi y estado».</small></p>
@@ -183,11 +201,24 @@ main tr.me td{color:var(--ok)}
 <li><b>Subir:</b> una o varias fotos y mp3 a la vez. Las fotos van a <code>/fotos</code> y los mp3 a <code>/music</code>. Las fotos se guardan en JPG, de 1280 píxeles como mucho y ya derechas, así que también sirven las que pesaban demasiado para el carrusel. Un mp3 puede pesar hasta 200 MB. Si el nombre ya existe, se guarda como «nombre (2)» y no se pisa nada.</li>
 <li><b>Bajar:</b> guarda el archivo en el ordenador o el móvil.</li>
 <li><b>Borrar:</b> pide confirmación y no se puede deshacer. Con música de la SD sonando no deja borrar; hay que pararla antes.</li>
+<li><b>Ver una foto:</b> «Ver» la abre en la página; «En el robot» la pone a pantalla completa 30 segundos (se quita antes tocándole la cabeza; si suena música, el primer toque para la música y el segundo quita la foto). Las de más de 2 MB no caben en la pantalla del robot: bájalas y vuelve a subirlas y se guardan más pequeñas. Mientras el robot suena o escucha, solo muestra las de hasta 400 KB.</li>
+<li><b>Poner música:</b> «▶ Poner» en un mp3 lo reproduce en ese robot; en una carpeta, pone todas sus canciones, incluidas las de sus subcarpetas (hasta 3 niveles y 64 canciones). Al abrir un disco salen también los mp3 de sus subcarpetas (como «Disc1/…») sin entrar en ellas. Al empezar cada canción, la pantalla del robot se pone en estilo retro (negro con letras verdes). «⏹ Parar» la para y al lado se ve qué está sonando.</li>
 </ul>
-<p>Mientras el robot suena, escucha, baila o usa la cámara, la subida o la bajada espera y sigue sola; si pasan unos 3 minutos, avisa y hay que repetirla. Va por la red de casa y no necesita el PC ni Claude Desktop: cualquiera conectado a esa Wi-Fi puede usarlo.</p>
+<p>Mientras el robot suena, escucha, baila o usa la cámara, la subida o la bajada espera y sigue sola; si pasan unos 3 minutos, avisa y hay que repetirla. Con música sonando, «Ver», «Bajar» y «Subir» esperan a que termine o se pare. Va por la red de casa y no necesita el PC ni Claude Desktop: cualquiera conectado a esa Wi-Fi puede usarlo.</p>
 <h3>Vídeo</h3>
 <p>En <code>/status</code> de cada robot hay una tarjeta «Vídeo»: eliges un vídeo de ese ordenador o móvil, desde qué segundo empieza, cuántos segundos dura (hasta 30), cuántas imágenes por segundo (10, 15 o 20) y cuántas veces se repite, y pulsas «Ver en el robot». Se ve a pantalla completa y sin sonido, recortando lo que sobra. El navegador tarda unos segundos en prepararlo. No necesita el PC ni Claude Desktop.</p>
 <p>Se para con «Parar» o tocándole la cabeza. No empieza si el robot está hablando, escuchando, bailando o con música. Pidiéndoselo a Claude: la herramienta <code>stackchan_video</code> (poner, parar, estado y medir) con la ruta del vídeo en el PC.</p>
+<h3>Avisos del móvil</h3>
+<p>El robot puede avisar de las notificaciones del móvil Android. En /status, en la caja <b>Pantalla</b>, está el interruptor <b>«Avisos móvil»</b> (se guarda, viene encendido y cada robot el suyo) y un botón <b>«Probar»</b>. Cuando llega un WhatsApp, una llamada o un correo, bajo la cara sale un icono de teléfono del color del robot (azul en David, rosa en Leti) y, al lado, la app y de quién es («WhatsApp: Ana»), en una franja propia que tapa los subtítulos mientras dura: unos 8 segundos (20 si es una llamada), con la luz del color del robot y, con los estilos Búho o Gato, cara de sorpresa. Nunca se envía el texto del mensaje y no suena. No avisa de 23 a 8, ni si el robot duerme, ni si hay una foto, un vídeo o un mensaje en pantalla, ni del mismo aviso repetido en 10 s.</p>
+<p>El tamaño y la forma de la letra se ajustan en /status, en la caja <b>Pantalla</b>: <b>«Letra avisos»</b> (del 100 al 250 %, viene al 175 %) y <b>«Tipo de letra»</b> (Redonda —la de serie—, Normal, Cómic, Elegante o Retro). Al cambiarlos, el robot enseña una muestra 4 segundos; se guardan y cada robot tiene el suyo. Si el aviso no cabe en una línea, la app va arriba y el nombre debajo, cortado con «…». Los nombres con letras que ese tipo no tiene (griego, japonés…) salen en Normal, y los emojis se quitan.</p>
+<p>El móvil manda el aviso con la app <b>MacroDroid</b>, por la Wi-Fi de casa (móvil y robot en la misma red). Para cada tipo de aviso se crea una macro:</p>
+<ol>
+<li>Disparador <b>«Notificación recibida»</b>, eligiendo la app (por ejemplo WhatsApp).</li>
+<li>Acción <b>«Solicitud HTTP»</b>, método <b>POST</b>, a <code>http://192.168.1.235/phone</code> (David) o <code>http://192.168.1.243/phone</code> (Leti).</li>
+<li>En <b>«Cuerpo del Contenido»</b>, dos líneas: la primera es el nombre de la app (por ejemplo <code>WhatsApp</code>, o <code>Llamada</code> si es una llamada); la segunda, <code>{not_title}</code> (el título de la notificación). No pongas <code>{notification}</code>, que es el texto del mensaje. El tipo de contenido da igual.</li>
+<li><b>Imprescindible:</b> en Ajustes &gt; Aplicaciones &gt; MacroDroid &gt; Batería, ponlo en <b>«Sin restricciones»</b>; si no, la macro no salta sola, aunque «Probar acciones» sí funcione.</li>
+</ol>
+<p>Comprobado con WhatsApp en David. Para las llamadas, pon <code>Llamada</code> en la primera línea; para el correo, el nombre de tu app de correo.</p>
 </section>
 
 <section id="voz"><h2><span class="ico">🎤</span>Órdenes de voz (las entiende el PC)</h2>
@@ -310,12 +341,16 @@ main tr.me td{color:var(--ok)}
 <p><b>Nochevieja:</b> avisos a las 20, 21, 22, 23, 23:30, 23:45 y 23:55; cuenta atrás de 10 a 1 y doce campanadas, una cada 3 s, desde las 00:00. Es la única noche con excepción al silencio de 23 a 8 (hasta las 00:30), y solo para esto y las órdenes de voz. No cantan de verdad: recitan la letra sobre la melodía. Si dices «silencio», también callan los avisos de Nochevieja. Necesita el PC encendido y sin suspender, Claude Desktop abierto y los dos robots conectados.</p>
 <h3>Bailar al oír música</h3>
 <p>Si los micros de los robots oyen música en la habitación, los dos se ponen a bailar solos, sin pitidos. Tardan unos 10-20 segundos en darse cuenta, hacen hasta 3 bailes mientras suena la música y luego descansan 10 minutos. Las órdenes por voz siguen funcionando con la música puesta. «Parar» en /status corta el baile y empieza ese descanso. No bailan de 23 a 8 h, ni en silencio, dormidos, con el modo automático apagado, ni cuando suena la radio o la SD de los propios robots. Vía Claude (<code>stackchan_duo_music</code>): «¿está encendido lo de bailar con la música?», «apaga el baile con música», «enciende el baile con música». Necesita el PC encendido y Claude Desktop abierto; con música muy baja o gente hablando por encima puede que no bailen. Si uno de los dos se desconecta o está apagado, el otro baila solo y el que falta se une al volver. El sonido se analiza en el PC y no se guarda.</p>
+<h3>Luces al ritmo de la música</h3>
+<p>Además de bailar, los robots pueden poner las luces al ritmo de la música de la habitación, en su color o el que les hayas puesto. Tardan unos 10 segundos en coger el ritmo. Se enciende o apaga en /status, en la caja <b>Luces</b>, con <b>«Con la música»</b>; viene encendido y no funciona de 23 a 8. Aunque apagues las luces a mano, vuelven en cuanto hay música: para que no lo hagan, usa ese interruptor.</p>
 <h3>Juegan entre ellos</h3>
 <p>David y Leti también juegan solos entre ellos a piedra, papel o tijera y al tres en raya, como mucho una partida cada 25 minutos. En el tres en raya el tablero sale en las dos pantallas tras cada jugada. También puedes pedirlo por voz: «Chicos, jugad» (alternan los dos juegos), «Chicos, jugad a tres en raya» o «Chicos, jugad a piedra, papel o tijera». Con «jugamos» (en vez de «jugad») juegan contigo, como antes.</p>
 <h3>Se hacen fotos y las comentan</h3>
 <p>De vez en cuando, como mucho una vez cada hora, uno de los dos gira despacio la cabeza, hace una foto y el otro comenta lo que sale (una taza, el sofá, un gato, una persona…). Se turnan. La foto se analiza en el ordenador de casa y no sale a internet. Cada foto sustituye a la anterior en /fotos/ultima.jpg, en la SD del robot que la hace, así que no se llena. Si no reconocen nada, lo dicen con humor. Se ajusta en el <code>.env</code> con <code>STACKCHAN_PHOTO_EVERY_MIN</code> (minutos mínimos entre fotos; 60 por defecto, 0 = nunca).</p>
 <h3>Cumpleaños</h3>
 <p>El día que pongas en <code>STACKCHAN_BIRTHDAY</code> (formato «1 de enero», en el <code>.env</code> o en <code>.env.cumple</code>, que git ignora), los dos robots te felicitan la primera vez que te ven o les hablas: diálogo, canción a dúo, baile y luces, justo antes de los buenos días si es por la mañana. Si a las 20:00 no te han visto, te felicitan igual con la canción y guardan el baile para cuando aparezcas. Solo de 8:00 a 22:55; si el PC estaba apagado, al encenderlo ese día. Vía Claude: <code>stackchan_duo_birthday</code> (estado o ensayo, la fiesta entera de unos dos minutos).</p>
+<h3>Cara de concentración cuando trabaja Claude</h3>
+<p>Cuando Claude Desktop usa las herramientas de los robots, el robot pone cara de concentración (la mantiene unos 30 s) y cara contenta al terminar. Si Claude solo escribe en el chat, sin tocar los robots, no se entera. <small>(Idea tomada de Owly-Bot, licencia Apache 2.0.)</small></p>
 </section>
 
 <section id="extra"><h2><span class="ico">🎲</span>Recuerdos, juegos y otras cosas de Claude</h2>

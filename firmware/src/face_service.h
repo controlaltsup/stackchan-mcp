@@ -19,6 +19,35 @@ void setFaceExpression(FaceExpression expr);
 void setMouthOpen(float ratio);  // 0.0~1.0 for lip sync
 void setWhaleFace(WhaleFace face);  // Direct face control
 const char* getCurrentFaceName();
+
+// Which set of faces is drawn (30-dic, chosen in /status, saved in NVS
+// "face"/"style"): Stack-chan's own, the owl's (owl_face.h) or the cat's
+// (cat_face.h, which has the owl's moods and timing). The names used
+// by /face, the dances, the touch sensor... are the same for all.
+enum FaceStyle : uint8_t { FACE_STYLE_OFFICIAL = 0, FACE_STYLE_OWL = 1, FACE_STYLE_CAT = 2 };
+FaceStyle getFaceStyle();
+void setFaceStyle(FaceStyle style);
+const char* getFaceStyleName();  // "official", "owl" or "cat"
+// Owl and cat styles only: shows `face` for durationMs over whatever face is set (the
+// cable was plugged in, the battery is low...) without changing it.
+// bothStyles: also with the official faces (30-dic, the pet).
+void showFaceMoment(WhaleFace face, uint32_t durationMs, bool bothStyles = false);
+// Claude is working on the PC (30-dic): the resting faces look focused for
+// durationMs (the PC renews it); 0 ends it, happy for a moment if `done`.
+// Faces set by anything else win. Not asleep nor at night (23-8).
+void setClaudeWorking(uint32_t durationMs, bool done);
+bool isClaudeWorking();
+// Clock under the face (30-dic, chosen in /status, NVS "face"/"clock"), in the
+// letters of the phone notices. Its size in percent of 16 px (NVS "face"/"clockSize").
+static constexpr uint8_t CLOCK_SIZE_MIN = 100;
+static constexpr uint8_t CLOCK_SIZE_MAX = 250;
+static constexpr uint8_t CLOCK_SIZE_DEFAULT = 100;
+uint8_t getFaceClockSizePct();
+uint8_t setFaceClockSizePct(int pct);  // clamps, saves, redraws; returns the value kept
+void setFaceClock(bool on);
+bool isFaceClockOn();
+// The PC plays a web radio through this robot (status_service.cpp).
+void setFaceRadioOn(bool on);
 // Advances on every face command, including a same-face reassertion. This lets
 // temporary effects avoid restoring over a newer owner's explicit command.
 uint32_t getFaceCommandRevision();
@@ -40,6 +69,19 @@ static constexpr uint8_t SUBTITLE_SIZE_MAX = 150;
 static constexpr uint8_t SUBTITLE_SIZE_DEFAULT = 105;
 uint8_t getSubtitleSizePct();
 uint8_t setSubtitleSizePct(int pct);  // clamps, saves, redraws; returns the value kept
+
+// Notice from the phone (30-dic): a telephone icon and "app: from" at the bottom
+// of the face, before any subtitle. An empty app takes it away. Its letter size
+// is chosen in /status, in percent of 16 px like the subtitles (NVS "phone"/"size").
+void showPhoneNotice(const char* app, const char* from, uint32_t durationMs);
+static constexpr uint8_t PHONE_SIZE_MIN = 100;
+static constexpr uint8_t PHONE_SIZE_MAX = 250;
+static constexpr uint8_t PHONE_SIZE_DEFAULT = 175;
+uint8_t getPhoneSizePct();
+uint8_t setPhoneSizePct(int pct);  // clamps, saves, redraws; returns the value kept
+// Its letters: normal, redonda, comic, elegante, retro (NVS "phone"/"font").
+const char* getPhoneFontName();
+bool setPhoneFont(const char* name);  // false: no such letters
 
 // Temporarily show a short message (title + body, UTF-8) over the face, then
 // redraw the face. Uses the same gate as the camera preview.

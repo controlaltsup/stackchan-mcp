@@ -3,7 +3,8 @@ import time
 import wave
 
 from mcp_server import duo as duo_mod
-from mcp_server.voice_commands import Heard, VoiceListener, louder, parse_order, time_in_words, wav_levels
+from mcp_server.voice_commands import (Heard, VoiceListener, louder, parse_order, stands_out, time_in_words,
+                                       wav_levels)
 
 
 def order(text, need_name=True):
@@ -525,3 +526,52 @@ def test_the_old_names_still_work():
         assert (got.robot, got.command) == (mic, "animo")
     # "audio" is a normal word: only the very first one can be the name.
     assert order("se oye el audio de la tele muy alto hoy") is None
+
+
+def test_a_slow_silent_job_does_not_make_an_order_old(monkeypatch):
+    # 26-dic: the cat look (photos) kept the listener away and the order was dropped.
+    from mcp_server import voice_commands
+    for idle, gap, kept in ((600.0, 8.0, True), (2.0, 8.0, False), (600.0, 45.0, False)):
+        monkeypatch.setattr(voice_commands, "seconds_idle", lambda idle=idle: idle)
+        a = FakeRobot()
+        vl, _ = listener({"A": a, "B": FakeRobot()})
+        assert poll_now(vl) is None
+        vl.last_seen_empty["A"] = time.monotonic() - gap
+        a.ready = True
+        assert (poll_now(vl) is not None) is kept
+
+
+def test_only_a_voice_over_the_room_is_boosted_without_a_touch():
+    def clip(*levels):
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(16000)
+            for level in levels:
+                w.writeframes((level.to_bytes(2, "little", signed=True)
+                               + (-level).to_bytes(2, "little", signed=True)) * 4000)
+        return buf.getvalue()
+
+    assert stands_out(clip(30, 30, 600, 30))  # an order from across the room
+    assert not stands_out(clip(200, 200, 300, 200))  # steady noise
+    assert not stands_out(b"nada")
+
+
+def test_churus_and_clothes_need_the_name():
+    from mcp_server.voice_commands import parse_order
+
+    for text, command, arg in (("David, toma un churu", "churu", ""), ("Leti, ¿quieres un churro?", "churu", ""),
+                               ("Leti, ponte la bufanda", "ropa", "bufanda"), ("David, quítate el gorro", "ropa", "nada"),
+                               ("David, ponte el gorro de fiesta", "ropa", "fiesta")):
+        order = parse_order(text)
+        assert (order.command, order.arg) == (command, arg), text
+    # People say this to the cats and to each other all day long.
+    assert parse_order("¿Quieres un churu?") is None
+    assert parse_order("Ponte el gorro") is None
+    # Ordinary talk to them that only looks like it.
+    for text in ("David, hoy tengo mucho curro", "Leti, el dentista me ha puesto una corona"):
+        order = parse_order(text)
+        assert order is None or order.command not in {"churu", "ropa"}, text
+    assert parse_order("David, baila con la bufanda").command == "baila"
+    assert parse_order("David, ponte la bufanda sin prisa").arg == "bufanda"

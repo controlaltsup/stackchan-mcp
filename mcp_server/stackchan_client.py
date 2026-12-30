@@ -457,6 +457,21 @@ class StackchanClient:
             return self._json("post", "/pomodoro", {"stop": True})
         return self._json("get", "/pomodoro")
 
+    def claude_state(self, body: dict) -> dict:
+        """Claude works on the PC, or somebody used the robot (firmware 30-dic)."""
+        res = self.request("post", f"{self.base_url}/claude", json_body=body, timeout=3.0)
+        res.raise_for_status()  # 404: older firmware
+        return res.json()
+
+    def pet(self, churu: bool = False, wear: str = "") -> dict:
+        """The robot as a pet (firmware 30-dic): state, a churu, clothes."""
+        body: dict = {**({"churu": True} if churu else {}), **({"wear": wear} if wear else {})}
+        res = self.request("post" if body else "get", f"{self.base_url}/pet", json_body=body or None,
+                           timeout=self.config.http_command_timeout)
+        if res.status_code == 404:
+            return {"success": False, "error": "le falta el firmware nuevo"}
+        return res.json()  # {"success": false, "error": ...} if it has not earned that yet
+
     def set_face(self, face: str) -> dict:
         return self.request(
             "post",

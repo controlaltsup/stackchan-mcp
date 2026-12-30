@@ -34,6 +34,7 @@ import requests
 
 from .activity import note_activity
 from .dances import DanceButtons, current_state
+from .heard_log import HeardSender
 from .stackchan_client import StackchanClient
 from .stackchan_config import (
     PCM_SAMPLE_RATE,
@@ -1050,6 +1051,7 @@ class Radio:
         unsupported_until: dict[str, float] = {}
         last_state: dict[str, float] = {}
         dance_shown: dict[str, str] = {}
+        heard = HeardSender()
         while True:
             for robot, client in self.clients.items():
                 if client is None or time.monotonic() < unsupported_until.get(robot, 0.0):
@@ -1077,6 +1079,7 @@ class Radio:
                         last_state[robot] = time.monotonic()
                         client.request("post", f"{base}/radio/state", json_body={k: v for k, v in self.robot_state(robot).items() if k != "url"},
                                        timeout=1.5)
+                    heard.run(robot, client)  # what they heard, for /status
                 except (requests.RequestException, ValueError):
                     pass
                 except Exception:

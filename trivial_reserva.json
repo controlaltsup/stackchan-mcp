@@ -2,159 +2,6 @@
  "nota": "Reserva: si una semana no llegan preguntas nuevas, el programa pasa 15 a trivial_extra.json al arrancar.",
  "preguntas": [
   {
-   "q": "¿Cómo se llama el mago de barba gris de El señor de los anillos?",
-   "a": "Gandalf",
-   "ok": [
-    "gandalf",
-    "gandal"
-   ],
-   "hint": "Llega justo cuando quiere. Como los fontaneros."
-  },
-  {
-   "q": "¿Cómo se llama el dinosaurio verde amigo de Super Mario?",
-   "a": "Yoshi",
-   "ok": [
-    "yoshi",
-    "yosi",
-    "joshi",
-    "llosi",
-    "iosi"
-   ],
-   "hint": "Se lo come todo con la lengua. Qué modales."
-  },
-  {
-   "q": "¿Qué planeta tiene los anillos más famosos del sistema solar?",
-   "a": "Saturno",
-   "ok": [
-    "saturno"
-   ],
-   "hint": "Uno que se ha casado muchas veces."
-  },
-  {
-   "q": "¿Cómo se llama el copiloto peludo de Han Solo?",
-   "a": "Chewbacca",
-   "ok": [
-    "chewbacca",
-    "chubaca",
-    "chiubaca",
-    "chubaca",
-    "chewaca",
-    "chewie"
-   ],
-   "hint": "En verano lo pasa fatal."
-  },
-  {
-   "q": "¿Qué superhéroe es el rey de Wakanda?",
-   "a": "Pantera Negra",
-   "ok": [
-    "pantera",
-    "black panther"
-   ],
-   "hint": "Un gato muy grande. Que no se enteren los cojines."
-  },
-  {
-   "q": "¿Cómo se llama el villano morado que chasquea los dedos en Los Vengadores?",
-   "a": "Thanos",
-   "ok": [
-    "thanos",
-    "tanos",
-    "zanos"
-   ],
-   "hint": "Con lo que me gustaría a mí tener dedos."
-  },
-  {
-   "q": "¿Qué elemento químico tiene el símbolo Au?",
-   "a": "el oro",
-   "ok": [
-    "oro"
-   ],
-   "hint": "Suena a que le han pisado un pie."
-  },
-  {
-   "q": "¿Cómo se llama el mayordomo de Batman?",
-   "a": "Alfred",
-   "ok": [
-    "alfred",
-    "alfredo",
-    "alfre"
-   ],
-   "hint": "El único que friega en esa cueva."
-  },
-  {
-   "q": "¿Cuántas caras tiene un cubo de Rubik?",
-   "a": "seis",
-   "ok": [
-    "6",
-    "seis"
-   ],
-   "hint": "Demasiadas para acabarlo antes de cenar."
-  },
-  {
-   "q": "¿Cómo se llama el vaquero de Toy Story?",
-   "a": "Woody",
-   "ok": [
-    "woody",
-    "wudi",
-    "budi",
-    "gudi",
-    "woodi",
-    "wody"
-   ],
-   "hint": "Lleva una serpiente en la bota. Yo iría al médico."
-  },
-  {
-   "q": "¿Cómo se llama la princesa de Hyrule, la del videojuego de Nintendo?",
-   "a": "Zelda",
-   "ok": [
-    "zelda",
-    "celda",
-    "selda"
-   ],
-   "hint": "No es el chico de verde. Eso lo confunde todo el mundo."
-  },
-  {
-   "q": "¿Qué instrumento toca Lisa Simpson?",
-   "a": "el saxofón",
-   "ok": [
-    "saxofon",
-    "saxo",
-    "saxofono"
-   ],
-   "hint": "Uno que se sopla. A mí me falta el aire."
-  },
-  {
-   "q": "¿Cómo se llama el hada que ayuda a Peter Pan?",
-   "a": "Campanilla",
-   "ok": [
-    "campanilla",
-    "campanita",
-    "tinker bell"
-   ],
-   "hint": "Brilla más que mis luces, y me da rabia."
-  },
-  {
-   "q": "¿Quién escribió la novela Frankenstein?",
-   "a": "Mary Shelley",
-   "ok": [
-    "shelley",
-    "selley",
-    "sheli",
-    "seli",
-    "shelly",
-    "chelei",
-    "mary shelley"
-   ],
-   "hint": "Alguien con muchas piezas sueltas en casa."
-  },
-  {
-   "q": "¿Cuál es el planeta más grande del sistema solar?",
-   "a": "Júpiter",
-   "ok": [
-    "jupiter"
-   ],
-   "hint": "El que más ocupa en el sofá."
-  },
-  {
    "q": "¿Cómo se llama el mejor amigo pelirrojo de Harry Potter?",
    "a": "Ron Weasley",
    "ok": [
@@ -306,6 +153,149 @@
     "azules"
    ],
    "hint": "Como mis luces."
+  },
+  {
+   "q": "¿Cómo se llama el perro de los Simpson?",
+   "a": "Ayudante de Santa Claus",
+   "ok": [
+    "ayudante",
+    "santa claus",
+    "santa clos"
+   ],
+   "hint": "Tiene nombre de becario en Navidad."
+  },
+  {
+   "q": "¿En qué calle de Londres vive Sherlock Holmes?",
+   "a": "en Baker Street",
+   "ok": [
+    "baker",
+    "beiker",
+    "beker",
+    "baker street"
+   ],
+   "hint": "Elemental: en la suya."
+  },
+  {
+   "q": "¿Quién escribió la novela Drácula?",
+   "a": "Bram Stoker",
+   "ok": [
+    "stoker",
+    "estoquer",
+    "estoker",
+    "stocker",
+    "stoquer"
+   ],
+   "hint": "Uno que dormía con la luz encendida."
+  },
+  {
+   "q": "¿Cómo se llama el submarino del capitán Nemo?",
+   "a": "Nautilus",
+   "ok": [
+    "nautilus",
+    "nautilo"
+   ],
+   "hint": "No es amarillo. Ese es de otros."
+  },
+  {
+   "q": "En la novela de Julio Verne, ¿en cuántos días se da la vuelta al mundo?",
+   "a": "en ochenta",
+   "ok": [
+    "80",
+    "ochenta"
+   ],
+   "hint": "Yo tardo más en dar la vuelta a la mesa."
+  },
+  {
+   "q": "¿Cuál es el planeta más cercano al Sol?",
+   "a": "Mercurio",
+   "ok": [
+    "mercurio"
+   ],
+   "hint": "Allí no hace falta calefacción."
+  },
+  {
+   "q": "¿Qué fuerza hace que las cosas caigan al suelo?",
+   "a": "la gravedad",
+   "ok": [
+    "gravedad"
+   ],
+   "hint": "Los gatos la comprueban con los vasos."
+  },
+  {
+   "q": "¿Cuál es la comida favorita del gato Garfield?",
+   "a": "la lasaña",
+   "ok": [
+    "lasana",
+    "lasagna"
+   ],
+   "hint": "Churus no son. Qué raro."
+  },
+  {
+   "q": "¿Cómo se llama el perrito blanco de Tintín?",
+   "a": "Milú",
+   "ok": [
+    "milu",
+    "milou",
+    "mi lu"
+   ],
+   "hint": "Es más listo que su dueño. Pasa mucho."
+  },
+  {
+   "q": "¿Cómo se llama el amigo grandote de Astérix?",
+   "a": "Obélix",
+   "ok": [
+    "obelix",
+    "ovelix",
+    "obelis"
+   ],
+   "hint": "Dice que no está gordo. Yo le creo."
+  },
+  {
+   "q": "¿Dentro de qué fruta vive Bob Esponja?",
+   "a": "en una piña",
+   "ok": [
+    "pina"
+   ],
+   "hint": "Le va fatal a la pizza. O no. No quiero líos."
+  },
+  {
+   "q": "¿Cómo se llama el pequeño de orejas verdes al que protege el Mandaloriano?",
+   "a": "Grogu",
+   "ok": [
+    "grogu",
+    "grogo",
+    "grocu",
+    "gurogu"
+   ],
+   "hint": "Come ranas. No lo dejéis solo con la cena."
+  },
+  {
+   "q": "¿Cómo se llama el enemigo de Harry Potter al que nadie quiere nombrar?",
+   "a": "Voldemort",
+   "ok": [
+    "voldemort",
+    "voldemor",
+    "boldemort",
+    "boldemor",
+    "valdemort"
+   ],
+   "hint": "No me dejan decirlo. En serio."
+  },
+  {
+   "q": "¿Qué animal da nombre al aparato con el que se mueve la flecha del ordenador?",
+   "a": "el ratón",
+   "ok": [
+    "raton"
+   ],
+   "hint": "Los gatos lo miran mucho."
+  },
+  {
+   "q": "¿Cuál es el hueso más largo del cuerpo humano?",
+   "a": "el fémur",
+   "ok": [
+    "femur"
+   ],
+   "hint": "A mí no me preguntes, soy de plástico."
   }
  ]
 }

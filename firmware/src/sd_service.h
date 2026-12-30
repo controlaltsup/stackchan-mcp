@@ -56,7 +56,7 @@ bool sdSummary(String& out, size_t maxLines, size_t maxLineChars);
 bool sdList(const String& dir, JsonArray arr, bool* busy = nullptr);
 // Paths of the .mp3 files in the root and in /music, sorted (max maxCount).
 size_t sdFindMp3(String* out, size_t maxCount);
-// Paths of the .mp3 files of one folder (non-recursive), sorted.
+// Paths of the .mp3 files of one folder and its subfolders (3 levels), sorted.
 size_t sdFindMp3In(const String& dir, String* out, size_t maxCount);
 
 // Normalizes a path from a client: adds the leading "/", folds "//", and

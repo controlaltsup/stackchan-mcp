@@ -17,6 +17,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from .audio_server import start_audio_server
+from .claude_state import tool_call
 from .firmware_update import register_firmware_tools
 from .logsafe import make_logging_nonblocking
 from .mcp_tools import register_tools
@@ -65,6 +66,14 @@ class BearerAuthMiddleware(BaseHTTPMiddleware):
         return await call_next(request)
 
 
+class WatchedMCP(FastMCP):
+    """The robots look focused while Claude uses any of these tools (claude_state.py)."""
+
+    async def call_tool(self, name, arguments):
+        with tool_call():
+            return await super().call_tool(name, arguments)
+
+
 def create_mcp(
     config: StackchanConfig,
     *,
@@ -73,7 +82,7 @@ def create_mcp(
     port: int = 8002,
 ):
     client = StackchanClient(config)
-    mcp = FastMCP("stackchan", host=host, port=port) if http_mode else FastMCP("stackchan")
+    mcp = WatchedMCP("stackchan", host=host, port=port) if http_mode else WatchedMCP("stackchan")
     register_tools(mcp, client, config, Image)
     register_radio_tools(mcp, client, config)
     register_firmware_tools(mcp)

@@ -209,7 +209,7 @@ bool startDance(const char* name) {
         // A face chosen by the person comes back afterwards; short-lived ones do not.
         WhaleFace current = WHALE_CALM;
         whaleFaceFromName(getCurrentFaceName(), &current);
-        s_faceBefore = (current == WHALE_SMUG || current == WHALE_SHY) ? current : WHALE_CALM;
+        s_faceBefore = (current == WHALE_SMUG || current == WHALE_SHY || current >= WHALE_WINK_LEFT) ? current : WHALE_CALM;
         s_ownLights = false;
     }
     s_dancing = true;

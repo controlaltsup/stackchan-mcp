@@ -16,6 +16,16 @@ copyright (c) 2018 Ivan. Its license text is preserved in
 The copies in this repository include formatting, translation, and integration
 changes. Do not remove the upstream notice when redistributing them.
 
+### Owly-Bot (owl faces, beat and pet)
+
+`firmware/src/owl_face.h` is a modified port of the owl faces of Owly-Bot,
+<https://github.com/vilaksh01/Owly-Bot>, copyright 2026 Sumit (vilaksh01) and
+the Owly contributors, licensed under the Apache License 2.0. The changes are
+listed at the top of the file. `beat_follow.h`, `pet_rules.h`, `pet_wear.h`,
+`pet_service.*` and the hoot in `sound_fx.cpp` are adapted from its ideas and
+code, with changes. The notice and the license text are preserved in
+`firmware/licenses/Owly-Bot-LICENSE.txt`.
+
 ## Build-time dependencies
 
 The host application resolves its Python dependencies from `uv.lock`. Firmware
@@ -38,6 +48,14 @@ time of writing, that includes M5Unit-NFC, M5UnitUnified, M5HAL, M5Utility,
 and IRremoteESP8266 (LGPL-2.1-or-later via `StackChan-BSP`). Distributors must
 review the resolved lockstep package set in their build output, not just the
 direct declarations in `firmware/platformio.ini`.
+
+## Letters of the phone notices
+
+`firmware/src/phone_fonts.h` holds bitmaps made from Fredoka, Comic Neue, VT323
+and a serif derived from Lora (Lora is a Reserved Font Name; the derived one is
+not called Lora in this project), all under the SIL Open Font License 1.1. The
+license texts are in `firmware/licenses/Font-*-OFL.txt`. The bitmaps stay under
+that license.
 
 ## Face artwork
 

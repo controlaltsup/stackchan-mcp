@@ -40,6 +40,7 @@
 #include "audio_test.h"
 #include "reminder_service.h"
 #include "ota_service.h"
+#include "pet_service.h"
 
 // IR beacon search (robots finding each other). Off by default since 12-dic:
 // the person does not want the robots to search any more, and the always-on
@@ -192,11 +193,13 @@ void loop() {
     updateMotionService();
     updateLedEffect();
     updateBacklight();     // sleep, night mode and auto-dim (brightness_service)
+    updatePet();           // churus, clothes, level and "I missed you" (pet_service)
     updateReminders();     // reminders, pomodoro and their alarm (reminder_service)
     updateEnvOverlay();
     updateEnvHistory();    // 24 h chart: today's samples kept in a file (env_history)
     updateDhtService();
     updateStatusCache();
+    updatePowerFaces();    // owl faces: cable in, battery low, battery full (status_service)
 
     updatePlayback();
     updateMicrophone();

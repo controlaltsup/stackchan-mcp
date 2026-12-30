@@ -38,6 +38,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+from .activity import seconds_idle
 from .memories import after_name, parse_about_me, parse_memory
 from .news import normalize
 
@@ -78,6 +79,7 @@ NAME_PATTERNS = (
     ("both", r"chicos|chicas|robots|robotitos|los dos|ambos|stack ?chan|stackchans?|stakchan"),
 )
 _NAME_RE = [(robot, re.compile(rf"\b(?:{pattern})\b")) for robot, pattern in NAME_PATTERNS]
+OFFLINE_LOG_S = 300.0  # how often voz.log repeats that a robot does not answer
 SHORT_ORDER_WORDS = 4  # "¡Baila!", "cuéntame un chiste": an order even without the name
 NAME_MAX_WORD = 2  # the name must be among the first 3 words ("oye, David, ...")
 
@@ -102,6 +104,8 @@ COMMANDS = (
                  "no te oigo", "sube*", "baja el", "baja la", "bajad")),
     ("trivial", ("trivial*", "hazme preguntas", "hazme una pregunta", "preguntas frikis")),
     ("piedra", ("piedra*", "tijera*")),
+    ("churu", ("churu*", "churru*", "churro*", "chucheria*")),
+    ("ropa", ("gorro", "bufanda", "pajarita", "corona", "la ropa")),
     ("luz", ("luz", "luces", "led", "leds", "color", "colores")),
     ("hora", ("que hora", "hora es", "la hora")),
     ("temperatura", ("temperatura", "que calor", "que frio", "humedad", "grados", "cuanto calor",
@@ -166,7 +170,7 @@ FUZZY_MIN_LEN = 5
 _FUZZY_WORDS = [
     (cmd, tuple(t.rstrip("*") for t in terms
                 if " " not in t and len(t.rstrip("*")) >= FUZZY_MIN_LEN and not t.startswith("habl")))
-    for cmd, terms in COMMANDS if cmd not in {"navidad", "luz", "volumen", "saludo", "juego", "animo", "silencio", "despertar"}
+    for cmd, terms in COMMANDS if cmd not in {"churu", "ropa", "navidad", "luz", "volumen", "saludo", "juego", "animo", "silencio", "despertar"}
 ]
 
 
@@ -250,6 +254,9 @@ def parse_robot_game(text: str) -> str | None:
     return None
 
 
+_DRESS_RE = re.compile(r"\b(?:pon|ponte|ponle|poned|poneos|viste|vistete|vestios|lleva|quita\w*|fuera)\b")
+
+
 def parse_command(text: str) -> tuple[str | None, str]:
     """(command, arg) for normalized text without the name."""
     game = parse_robot_game(text)
@@ -257,6 +264,8 @@ def parse_command(text: str) -> tuple[str | None, str]:
         return "juegan", game
     for cmd, regex in _COMMAND_RE:
         if regex.search(text):
+            if cmd == "ropa" and not _DRESS_RE.search(text):
+                continue  # "me han puesto una corona", "baila con la bufanda"
             if cmd == "volumen":
                 down = re.search(r"\b(baj\w*|flojo|suave)\b", text)
                 return cmd, "down" if down else "up"
@@ -267,6 +276,13 @@ def parse_command(text: str) -> tuple[str | None, str]:
                     return cmd, "luces"
                 falta = re.search(r"\b(?:cuanto|cuantos|cuenta|nochevieja|campanadas)\b", text)
                 return cmd, "falta" if falta else ""
+            if cmd == "ropa":
+                if re.search(r"\b(?:quita\w*|fuera)\b", text):
+                    return cmd, "nada"
+                if "fiesta" in text:
+                    return cmd, "fiesta"
+                worn = re.search(r"\b(gorro|bufanda|pajarita|corona)\b", text)
+                return (cmd, worn.group(1)) if worn else (None, "")
             if cmd == "luz":
                 if re.search(r"\b(apaga\w*|quita\w*|fuera)\b", text):
                     return cmd, "off"
@@ -279,9 +295,10 @@ def parse_command(text: str) -> tuple[str | None, str]:
     if _CHAT_RE.search(text):
         return "charla", ""
     # Second try with sound-alike spelling ("payla" = "baila").
+    # Not for the churu: "curro" (work) sounds the same there.
     sounds = phonetic(text)
     for cmd, regex in _PHON_COMMAND_RE:
-        if cmd != "luz" and regex.search(sounds):
+        if cmd not in {"luz", "ropa", "churu"} and regex.search(sounds):
             return cmd, ""
     # Third try: one letter wrong in an order word ("maila" = "baila",
     # "hablas" = "hablad"; 19-dic). Only words of 5+ letters.
@@ -327,7 +344,7 @@ def parse_order(transcript: str, *, need_name: bool = True) -> Order | None:
     if not to_us:
         # The mic often cuts the first word ("David, baila" arrives as "¡Baila!"),
         # so a short phrase that is just an order also counts (13-dic test).
-        if command is None or command in {"saludo", "juego", "animo"} or len(text.split()) > SHORT_ORDER_WORDS:
+        if command is None or command in {"saludo", "juego", "animo", "churu", "ropa"} or len(text.split()) > SHORT_ORDER_WORDS:
             return None
     return Order(robot=robot, command=command, arg=arg, text=text)
 
@@ -376,6 +393,8 @@ def wav_seconds(data: bytes) -> float:
 
 BOOST_LEVEL = 0.08   # voice level (RMS) that louder() aims at
 MAX_BOOST = 10.0
+VOICE_OVER_ROOM = 4.0  # voice level / room level that makes a recording worth boosting
+FRESH_MAX_S = 30.0  # longest gap between two checks that still counts as listening
 TOUCH_KEEP_S = 30.0  # a question made by touching the head while the other robot talked: up to this old
 
 
@@ -431,6 +450,15 @@ def has_s_sound(data: bytes) -> bool:
     return False
 
 
+def stands_out(data: bytes) -> bool:
+    """True if something in the recording is clearly over the noise of the room."""
+    try:
+        voice, room = _voice_and_room(*_mono_samples(data))
+        return voice >= VOICE_OVER_ROOM * room
+    except Exception:
+        return False
+
+
 def louder(data: bytes) -> bytes:
     """A quiet recording made louder: Whisper's voice filter throws away speech
     that is too low (Leti's questions came out empty, 25-dic). The same
@@ -483,6 +511,10 @@ class VoiceListener:
         self.drop_next: dict[str, bool] = {"A": False, "B": False}
         self.touch_kept: dict[str, bool] = {"A": False, "B": False}  # see robots_talked()
         self.offline_until: dict[str, float] = {"A": 0.0, "B": 0.0}
+        self.offline_since: dict[str, float] = {}  # monotonic start of the current outage
+        self.offline_logged: dict[str, float] = {}
+        self.mic_off_since: dict[str, float] = {}  # mic in booth mode (off) since
+        self.mic_off_logged: dict[str, float] = {}
         self.followup: dict[str, float] = {"A": 0.0, "B": 0.0}  # name only: next phrase counts
         self.need_reset = True
         self.quiet_since = 0.0  # monotonic time the robots were last seen to stop talking
@@ -544,21 +576,47 @@ class VoiceListener:
             return None
         try:
             status = client.audio_status(timeout=self.probe_timeout)
-        except Exception:
-            if self.offline_until[robot] == 0.0 or now - self.offline_until[robot] > 60:
-                voice_log(f"{robot}: no responde, lo intento dentro de 30 s")
+        except Exception as exc:
+            # 26-dic: Leti failed here for 40 min with a single log line. Say it
+            # again every OFFLINE_LOG_S, with the error, and say when it is back.
+            since = self.offline_since.get(robot, 0.0)
+            if not since:
+                self.offline_since[robot] = now
+                voice_log(f"{robot}: no responde ({type(exc).__name__}), lo intento cada 30 s")
+            elif now - self.offline_logged.get(robot, since) >= OFFLINE_LOG_S:
+                voice_log(f"{robot}: sigue sin responder desde hace {(now - since) / 60:.0f} min "
+                          f"({type(exc).__name__}: {str(exc)[:120]}); no le llegan órdenes")
+                self.offline_logged[robot] = now
             self.offline_until[robot] = now + 30.0  # off or unreachable: try later
             self.last_seen_empty[robot] = 0.0
             return None
+        if self.offline_since.get(robot):
+            voice_log(f"{robot}: vuelve a responder tras {(now - self.offline_since[robot]) / 60:.0f} min")
+            self.offline_since[robot] = 0.0
+            self.offline_logged.pop(robot, None)
         if self.on_status is not None:
             self.on_status(robot, status)
         if status.get("booth_mode"):
+            # 26-dic: Leti kept its mic off for an hour after a failed resume and
+            # nothing said so. Say it after OFFLINE_LOG_S, and again every OFFLINE_LOG_S.
+            since = self.mic_off_since.setdefault(robot, now)
+            last = self.mic_off_logged.get(robot)
+            if now - since >= OFFLINE_LOG_S and (last is None or now - last >= OFFLINE_LOG_S):
+                voice_log(f"{robot}: micro apagado (modo salida) desde hace {(now - since) / 60:.0f} min; "
+                          "no le llegan órdenes")
+                self.mic_off_logged[robot] = now
             return None
+        if self.mic_off_since.pop(robot, None) is not None and self.mic_off_logged.pop(robot, None):
+            voice_log(f"{robot}: micro encendido otra vez")
         if not status.get("ready"):
             self.last_seen_empty[robot] = now
             return None
         source = str(status.get("source") or "voice").lower()
-        fresh = self.last_seen_empty[robot] > 0 and now - self.last_seen_empty[robot] <= self.poll_s * 3 + 1.0
+        seen_empty = self.last_seen_empty[robot]
+        gap = now - seen_empty
+        # A slow silent job between two checks (the cat look takes photos) does not make
+        # an order old (26-dic), unless a tool may have made the robots talk meanwhile.
+        fresh = seen_empty > 0 and (gap <= self.poll_s * 3 + 1.0 or gap <= min(FRESH_MAX_S, seconds_idle()))
         try:  # never download while it plays something (a robot hung on that, 13-dic)
             playback = client.playback_status(timeout=self.probe_timeout)
         except Exception:
@@ -585,7 +643,8 @@ class VoiceListener:
             return None
         if not fresh:
             logger.info("Voice orders: dropped an old recording of %s", robot)
-            voice_log(f"{robot}: grabación descartada (antigua, de durante una escena)")
+            why = "de durante una escena" if seen_empty <= 0 else f"hacía {gap:.0f} s que no miraba"
+            voice_log(f"{robot}: grabación descartada (antigua, {why})")
             return None
         seconds = wav_seconds(data)
         music = self.on_audio(robot, source, data) if self.on_audio is not None else 0.0
@@ -596,9 +655,11 @@ class VoiceListener:
             if self.on_transcribe is not None:
                 self.on_transcribe()
             self.busy_since = t0
-            # Only when somebody touched the head to talk: louder noise would
-            # only make Whisper invent phrases.
-            path.write_bytes(louder(data) if source == "touch" else data)
+            # Louder noise would only make Whisper invent phrases: without a touch,
+            # only a voice well over the room, and not music (26-dic: orders said
+            # from a distance came out empty).
+            boost = source == "touch" or (music < 0.2 and stands_out(data))
+            path.write_bytes(louder(data) if boost else data)
             text = self.transcribe(path) or ""
         except Exception as exc:
             logger.warning("Voice orders: transcription failed: %s", exc)

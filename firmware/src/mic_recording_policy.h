@@ -70,6 +70,45 @@ private:
     uint32_t quietSinceMs_ = 0;
 };
 
+// Has the person started talking? (26-dic) It used to take 4 loud frames in a row
+// (0.1 s each): one soft syllable started the count again, and an order said
+// without touching the head was often never recorded. Now 3 of the last 6 in a
+// quiet room, 4 of 6 in a noisy one (dishes, TV).
+class SpeechStartDetector {
+public:
+    void reset() { recent_ = 0; needed_ = 4; }
+
+    // roomRms: usual level of the room, 0 = not known yet.
+    void addFrame(float rms, float roomRms, float maxRms) {
+        const float level = threshold(roomRms, maxRms);
+        needed_ = level < maxRms ? 3 : 4;
+        recent_ = ((recent_ << 1) | (rms > level ? 1 : 0)) & 0x3F;
+    }
+
+    // Lower than maxRms (the old fixed level) only in a quiet room.
+    static float threshold(float roomRms, float maxRms) {
+        if (roomRms <= 0.0f) return maxRms;
+        const float level = roomRms * 4.0f > MIN_RMS ? roomRms * 4.0f : MIN_RMS;
+        return level < maxRms ? level : maxRms;
+    }
+
+    bool maybe() const { return recent_ != 0; }
+
+    // Someone seems to be talking right now (not a knock half a second ago).
+    bool talking() const { return recent_ & 1; }
+
+    bool started() const {
+        int loud = 0;
+        for (uint8_t bits = recent_; bits; bits >>= 1) loud += bits & 1;
+        return loud >= needed_;
+    }
+
+private:
+    static constexpr float MIN_RMS = 0.0065f;
+    uint8_t recent_ = 0;  // last 6 frames, 1 = loud
+    uint8_t needed_ = 4;
+};
+
 inline bool canReplaceWithTouch(MicState state, RecordingSource source) {
     return state == MIC_IDLE || state == MIC_TRIGGERING ||
            (state == MIC_RECORDING && source == RecordingSource::VOICE);

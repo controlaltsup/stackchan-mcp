@@ -1,6 +1,8 @@
 #include "led_service.h"
 #include <M5StackChan.h>
 #include "camera_service.h"
+#include "dance_service.h"
+#include "mic_service.h"
 #include <M5Unified.h>
 #include "idle_face.h"
 #include "time_service.h"
@@ -127,6 +129,12 @@ enum LedAnim : uint8_t { ANIM_NONE, ANIM_BREATHE, ANIM_WAVE, ANIM_RAINBOW, ANIM_
 static constexpr uint32_t ANIM_STEP_MS = 40;
 static LedAnim s_anim = ANIM_NONE;
 
+static uint32_t s_batReadMs = 0;
+static bool s_batLow = false;
+static uint32_t s_batPulseMs = 0;
+static bool s_batPulseOn = false;
+static uint32_t s_hostMs = 0;  // last colour or effect asked for: the beat lights wait
+
 bool setLedColor(int index, uint8_t r, uint8_t g, uint8_t b, const char** error) {
     // The camera owns the internal I2C bus during a burst session; the IO
     // expander that drives the LEDs lives on that same bus.
@@ -139,6 +147,7 @@ bool setLedColor(int index, uint8_t r, uint8_t g, uint8_t b, const char** error)
         return false;
     }
     s_fxActive = false;  // a new colour wins over any glow
+    s_hostMs = millis();
     s_anim = ANIM_NONE;  // and over any animation
     const bool wasDark = !s_outputOn;
     s_outputOn = true;   // a host colour is activity: show it now
@@ -257,6 +266,7 @@ bool setLedRainbow(const char** error) {
     }
     s_fxActive = false;
     s_anim = ANIM_NONE;
+    s_hostMs = millis();
     s_outputOn = true;
     for (int i = 0; i < LED_COUNT; ++i) {
         // 0-5 left and 6-11 right: each side gets the whole rainbow.
@@ -348,6 +358,7 @@ bool setLedAnimation(const char* name, bool hasColour, uint8_t r, uint8_t g, uin
     }
     const uint32_t now = millis();
     const bool wasShowing = s_anim != ANIM_NONE || s_fxActive;
+    s_hostMs = now;
     s_fxActive = false;
     if (a == ANIM_NONE) {
         const bool was = wasShowing;
@@ -507,6 +518,74 @@ void setLedHeartbeat(bool on, uint8_t r, uint8_t g, uint8_t b) {
     restoreAfterHeartbeat();
 }
 
+// ---- beat of the music ------------------------------------------------------------
+
+static constexpr uint32_t BEAT_WAIT_MS = 10000;  // after a colour or effect asked for
+static constexpr float BEAT_FLOOR = 0.08f;       // between beats: dim, not off
+static int8_t s_beatOn = -1;     // -1: not read from NVS yet
+static bool s_beatShowing = false;
+static bool s_beatRestore = false;  // over, but the LEDs still show it
+static int s_beatLevel = -1;     // last one drawn
+
+bool isBeatLightsEnabled() {
+    if (s_beatOn < 0) {
+        s_beatOn = 1;
+        Preferences prefs;
+        if (prefs.begin("ledbeat", true)) {
+            s_beatOn = prefs.getUChar("on", 1) ? 1 : 0;
+            prefs.end();
+        }
+    }
+    return s_beatOn == 1;
+}
+
+void setBeatLightsEnabled(bool on) {
+    if (isBeatLightsEnabled() == on) return;
+    s_beatOn = on ? 1 : 0;
+    Preferences prefs;
+    if (prefs.begin("ledbeat", false)) {
+        prefs.putUChar("on", (uint8_t)s_beatOn);
+        prefs.end();
+    }
+}
+
+bool isBeatShowing() { return s_beatShowing; }
+
+// True while the beat has the LEDs.
+static bool stepBeat(uint32_t now) {
+    // An effect dark because nobody is around leaves the LEDs free until somebody is.
+    const bool effect = s_anim != ANIM_NONE && (s_outputOn || msSinceActivity() < STACKCHAN_LED_IDLE_OFF_MS);
+    const float pulse = isBeatLightsEnabled() ? roomBeatPulse(now) : -1.0f;
+    const bool wanted = pulse >= 0.0f && !s_sleepLeds && !s_fxActive && !effect &&
+                        s_baseUniform && !s_batLow && !isDancing() &&
+                        (s_hostMs == 0 || now - s_hostMs > BEAT_WAIT_MS) && !isQuietHours();
+    if (!wanted) {
+        if (s_beatShowing) {
+            s_beatShowing = false;
+            s_beatRestore = !s_fxActive && !(effect && s_outputOn);
+        }
+        if (s_beatRestore) {
+            s_beatRestore = false;
+            if (s_outputOn) showBase();
+            else M5StackChan.showRgbColor(0, 0, 0);
+        }
+        return false;
+    }
+    if (!s_beatShowing) {
+        s_beatShowing = true;
+        s_beatLevel = -1;
+        s_batPulseOn = false;
+    }
+    const int level = (int)((BEAT_FLOOR + (1.0f - BEAT_FLOOR) * pulse) * 255.0f);
+    if (abs(level - s_beatLevel) < 4) return true;  // no I2C traffic for nothing
+    s_beatLevel = level;
+    uint8_t c[3] = {0, 80, 255};  // blue until the PC sends the own colour
+    if (s_base[0][0] || s_base[0][1] || s_base[0][2]) memcpy(c, s_base[0], 3);
+    else getLedOwnColour(c);
+    showAll(scale8(c[0], level), scale8(c[1], level), scale8(c[2], level));
+    return true;
+}
+
 void ledBootRainbow(uint32_t durationMs) {
     if (isCameraSessionActive() || durationMs < 3) return;
     uint8_t own[3];
@@ -548,10 +627,6 @@ void ledBootRainbow(uint32_t durationMs) {
 static constexpr uint32_t BAT_READ_MS = 30000;
 static constexpr uint32_t BAT_PULSE_EVERY_MS = 5000;
 static constexpr uint32_t BAT_PULSE_ON_MS = 400;
-static uint32_t s_batReadMs = 0;
-static bool s_batLow = false;
-static uint32_t s_batPulseMs = 0;
-static bool s_batPulseOn = false;
 
 bool isBatteryLow() { return s_batLow; }
 bool isLedOutputOn() { return s_outputOn; }
@@ -633,6 +708,8 @@ void updateLedEffect() {
         return;
     }
     restoreAfterHeartbeat();
+    readBattery(now);
+    if (stepBeat(now)) return;
     updateIdleGate(now);
     updateBatteryPulse(now);
     if (!s_outputOn) {  // dark (idle or sleep): never fade a glow back in
@@ -667,6 +744,7 @@ uint8_t getLedBrightnessPct() { return s_ledPct; }
 void setLedBrightnessPct(uint8_t pct) {
     if (pct > 100) pct = 100;
     s_ledPct = pct;
+    if (s_beatShowing) return;  // the next beat takes it up
     // Show the base colours again at the new level (a running glow picks it
     // up on its next fade step). The camera owns the bus during a session:
     // then the new level shows on the next LED write.

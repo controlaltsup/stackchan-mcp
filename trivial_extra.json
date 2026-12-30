@@ -1,5 +1,5 @@
 {
- "actualizado": "2026-12-25",
+ "actualizado": "2026-12-28",
  "preguntas": [
   {
    "q": "¿De qué color es la piel del maestro Yoda?",
@@ -193,6 +193,159 @@
     "dieciseis"
    ],
    "hint": "Hay letras y todo. Un lío. Pon que treinta."
+  },
+  {
+   "q": "¿Cómo se llama el mago de barba gris de El señor de los anillos?",
+   "a": "Gandalf",
+   "ok": [
+    "gandalf",
+    "gandal"
+   ],
+   "hint": "Llega justo cuando quiere. Como los fontaneros."
+  },
+  {
+   "q": "¿Cómo se llama el dinosaurio verde amigo de Super Mario?",
+   "a": "Yoshi",
+   "ok": [
+    "yoshi",
+    "yosi",
+    "joshi",
+    "llosi",
+    "iosi"
+   ],
+   "hint": "Se lo come todo con la lengua. Qué modales."
+  },
+  {
+   "q": "¿Qué planeta tiene los anillos más famosos del sistema solar?",
+   "a": "Saturno",
+   "ok": [
+    "saturno"
+   ],
+   "hint": "Uno que se ha casado muchas veces."
+  },
+  {
+   "q": "¿Cómo se llama el copiloto peludo de Han Solo?",
+   "a": "Chewbacca",
+   "ok": [
+    "chewbacca",
+    "chubaca",
+    "chiubaca",
+    "chubaca",
+    "chewaca",
+    "chewie"
+   ],
+   "hint": "En verano lo pasa fatal."
+  },
+  {
+   "q": "¿Qué superhéroe es el rey de Wakanda?",
+   "a": "Pantera Negra",
+   "ok": [
+    "pantera",
+    "black panther"
+   ],
+   "hint": "Un gato muy grande. Que no se enteren los cojines."
+  },
+  {
+   "q": "¿Cómo se llama el villano morado que chasquea los dedos en Los Vengadores?",
+   "a": "Thanos",
+   "ok": [
+    "thanos",
+    "tanos",
+    "zanos"
+   ],
+   "hint": "Con lo que me gustaría a mí tener dedos."
+  },
+  {
+   "q": "¿Qué elemento químico tiene el símbolo Au?",
+   "a": "el oro",
+   "ok": [
+    "oro"
+   ],
+   "hint": "Suena a que le han pisado un pie."
+  },
+  {
+   "q": "¿Cómo se llama el mayordomo de Batman?",
+   "a": "Alfred",
+   "ok": [
+    "alfred",
+    "alfredo",
+    "alfre"
+   ],
+   "hint": "El único que friega en esa cueva."
+  },
+  {
+   "q": "¿Cuántas caras tiene un cubo de Rubik?",
+   "a": "seis",
+   "ok": [
+    "6",
+    "seis"
+   ],
+   "hint": "Demasiadas para acabarlo antes de cenar."
+  },
+  {
+   "q": "¿Cómo se llama el vaquero de Toy Story?",
+   "a": "Woody",
+   "ok": [
+    "woody",
+    "wudi",
+    "budi",
+    "gudi",
+    "woodi",
+    "wody"
+   ],
+   "hint": "Lleva una serpiente en la bota. Yo iría al médico."
+  },
+  {
+   "q": "¿Cómo se llama la princesa de Hyrule, la del videojuego de Nintendo?",
+   "a": "Zelda",
+   "ok": [
+    "zelda",
+    "celda",
+    "selda"
+   ],
+   "hint": "No es el chico de verde. Eso lo confunde todo el mundo."
+  },
+  {
+   "q": "¿Qué instrumento toca Lisa Simpson?",
+   "a": "el saxofón",
+   "ok": [
+    "saxofon",
+    "saxo",
+    "saxofono"
+   ],
+   "hint": "Uno que se sopla. A mí me falta el aire."
+  },
+  {
+   "q": "¿Cómo se llama el hada que ayuda a Peter Pan?",
+   "a": "Campanilla",
+   "ok": [
+    "campanilla",
+    "campanita",
+    "tinker bell"
+   ],
+   "hint": "Brilla más que mis luces, y me da rabia."
+  },
+  {
+   "q": "¿Quién escribió la novela Frankenstein?",
+   "a": "Mary Shelley",
+   "ok": [
+    "shelley",
+    "selley",
+    "sheli",
+    "seli",
+    "shelly",
+    "chelei",
+    "mary shelley"
+   ],
+   "hint": "Alguien con muchas piezas sueltas en casa."
+  },
+  {
+   "q": "¿Cuál es el planeta más grande del sistema solar?",
+   "a": "Júpiter",
+   "ok": [
+    "jupiter"
+   ],
+   "hint": "El que más ocupa en el sofá."
   }
  ]
 }

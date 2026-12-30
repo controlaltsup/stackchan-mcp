@@ -2,7 +2,7 @@
 
 #include <string.h>
 
-static const int NUM_FACES = 9;
+static const int NUM_FACES = WHALE_FACE_COUNT;
 
 const char* whaleFaceName(WhaleFace face) {
     switch (face) {
@@ -15,6 +15,20 @@ const char* whaleFaceName(WhaleFace face) {
         case WHALE_POUTY:    return "pouty";
         case WHALE_SAD:      return "sad";
         case WHALE_DIZZY:    return "dizzy";
+        case WHALE_WINK_LEFT: return "wink_left";
+        case WHALE_WINK_RIGHT: return "wink_right";
+        case WHALE_BLINK: return "blink";
+        case WHALE_SURPRISED: return "surprised";
+        case WHALE_YAWN: return "yawn";
+        case WHALE_CURIOUS: return "curious";
+        case WHALE_LOOKING: return "looking";
+        case WHALE_PLAYFUL: return "playful";
+        case WHALE_GRUMPY: return "grumpy";
+        case WHALE_HOT: return "hot";
+        case WHALE_GROOVE: return "groove";
+        case WHALE_CHARGING: return "charging";
+        case WHALE_LOW: return "low";
+        case WHALE_FULL: return "full";
         default:             return "unknown";
     }
 }

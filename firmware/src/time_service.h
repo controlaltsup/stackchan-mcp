@@ -26,6 +26,8 @@ bool timeIsValid();
 bool waitForTime(uint32_t timeoutMs);
 // Local hour 0-23, or -1 if the clock is not set yet.
 int localHour();
+// Local hour and minute. False if the clock is not set yet. Any task.
+bool localClock(int* hour, int* minute);
 // True between STACKCHAN_QUIET_FROM_HOUR and STACKCHAN_QUIET_TO_HOUR.
 // False while the clock is unknown.
 bool isQuietHours();

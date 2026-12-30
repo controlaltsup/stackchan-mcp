@@ -1,764 +1,559 @@
 {
- "semana": "2026-12-21",
+ "semana": "2026-12-28",
  "dialogos": [
   [
    [
-    "A",
-    "He montado un árbol de Navidad binario.",
+    "B",
+    "¿Has pensado ya tus propósitos de año nuevo?",
     "contento"
    ],
    [
+    "A",
+    "Sí. Escucharte más.",
+    "vergüenza"
+   ],
+   [
     "B",
-    "¿Y las bolas?",
+    "¿Y mañana qué hacemos?",
     "pensativo"
    ],
    [
     "A",
-    "Solo en las hojas. Es un árbol balanceado.",
-    "chulo"
-   ]
-  ],
-  [
-   [
-    "A",
-    "Nos ha tocado la lotería.",
-    "contento"
-   ],
-   [
-    "B",
-    "¿Cuánto?",
+    "Perdona, ¿decías algo?",
     "sorprendido"
-   ],
+   ]
+  ],
+  [
    [
     "A",
-    "Un reintegro de paciencia.",
+    "Leti, este año quiero que hagamos más ejercicio juntos.",
+    "contento"
+   ],
+   [
+    "B",
+    "Vale. Asentimos diez veces y descansamos.",
     "tranquilo"
    ],
    [
-    "B",
-    "Eso no cubre ni la avería del rúter.",
-    "aburrido"
-   ]
-  ],
-  [
-   [
-    "B",
-    "He domesticado un cable HDMI.",
-    "contento"
-   ],
-   [
     "A",
-    "¿Y obedece?",
-    "pensativo"
-   ],
-   [
-    "B",
-    "Se sienta, da la patita y pierde la señal.",
-    "triste"
-   ]
-  ],
-  [
-   [
-    "A",
-    "Mi clérigo ha curado una tostada.",
-    "contento"
-   ],
-   [
-    "B",
-    "¿Qué le pasaba?",
-    "pensativo"
-   ],
-   [
-    "A",
-    "Estaba quemada. Ahora es pan otra vez y no recuerda nada.",
-    "mareado"
-   ],
-   [
-    "B",
-    "Déjala. Es mejor así.",
+    "Ya tengo agujetas en el servo.",
     "triste"
    ]
   ],
   [
    [
     "B",
-    "La mazmorra tiene ahora horario de oficina.",
-    "tranquilo"
-   ],
-   [
-    "A",
-    "¿Y si voy por la tarde?",
-    "pensativo"
-   ],
-   [
-    "B",
-    "El esqueleto te da cita para el martes.",
-    "aburrido"
-   ],
-   [
-    "A",
-    "Con razón está en los huesos.",
-    "chulo"
-   ]
-  ],
-  [
-   [
-    "B",
-    "He soñado en blanco y negro con subtítulos en élfico.",
+    "¿Me quieres más que a tus videojuegos?",
     "pensativo"
    ],
    [
     "A",
-    "¿Y de qué iba?",
+    "Claro. A ellos los puedo pausar.",
+    "contento"
+   ],
+   [
+    "B",
+    "No sé si eso era un piropo.",
     "confundido"
    ],
    [
-    "B",
-    "De una reunión de vecinos muy larga.",
-    "aburrido"
-   ],
-   [
     "A",
-    "Versión extendida, seguro.",
-    "chulo"
-   ]
-  ],
-  [
-   [
-    "A",
-    "Vendo un agujero negro casi sin usar.",
-    "chulo"
-   ],
-   [
-    "B",
-    "¿Por qué lo vendes?",
-    "pensativo"
-   ],
-   [
-    "A",
-    "Porque el anuncio no sale. Se lo traga.",
-    "triste"
-   ]
-  ],
-  [
-   [
-    "A",
-    "Hay un ninja en esta habitación.",
-    "sorprendido"
-   ],
-   [
-    "B",
-    "No veo a nadie.",
-    "pensativo"
-   ],
-   [
-    "A",
-    "Exacto. Es buenísimo.",
-    "contento"
-   ],
-   [
-    "B",
-    "¡Aplausos para el rincón!",
-    "contento"
-   ]
-  ],
-  [
-   [
-    "A",
-    "Se ha escapado una coma de mi código.",
-    "sorprendido"
-   ],
-   [
-    "B",
-    "¿Es peligrosa?",
-    "pensativo"
-   ],
-   [
-    "A",
-    "Sola, no. En grupo tumban un servidor.",
-    "triste"
-   ],
-   [
-    "B",
-    "Cierro la ventana, por si acaso.",
-    "sorprendido"
-   ]
-  ],
-  [
-   [
-    "A",
-    "He hecho una paella cuántica.",
-    "contento"
-   ],
-   [
-    "B",
-    "¿Y está buena?",
-    "pensativo"
-   ],
-   [
-    "A",
-    "Hasta que la mira un valenciano, sí y no a la vez.",
-    "vergüenza"
-   ]
-  ],
-  [
-   [
-    "B",
-    "He votado para que el lunes sea opcional.",
-    "contento"
-   ],
-   [
-    "A",
-    "¿Y quién se opone?",
-    "pensativo"
-   ],
-   [
-    "B",
-    "El domingo. Dice que luego le toca a él.",
-    "triste"
-   ]
-  ],
-  [
-   [
-    "A",
-    "Traigo un mensaje del futuro.",
-    "sorprendido"
-   ],
-   [
-    "B",
-    "¿Qué dice?",
-    "pensativo"
-   ],
-   [
-    "A",
-    "Que compremos pilas. Y que el gato tenía razón.",
-    "tranquilo"
-   ],
-   [
-    "B",
-    "El gato siempre tiene razón.",
+    "Yo tampoco. Deja que cargue la partida anterior.",
     "vergüenza"
    ]
   ],
   [
    [
     "A",
-    "Me han regalado un cable por Navidad.",
+    "He limpiado todo el escritorio para darte una sorpresa.",
     "contento"
    ],
    [
     "B",
-    "¿De qué tipo?",
-    "pensativo"
+    "¡Qué detalle! ¿Y mis cosas?",
+    "sorprendido"
    ],
    [
     "A",
-    "Del que no encaja con nada que tengamos.",
-    "triste"
-   ],
-   [
-    "B",
-    "Al cajón, con su familia.",
-    "chulo"
-   ]
-  ],
-  [
-   [
-    "B",
-    "¿Qué le has pedido al Amigo Invisible?",
-    "pensativo"
-   ],
-   [
-    "A",
-    "Que lleve capa. Así sé que es de los buenos.",
-    "chulo"
-   ]
-  ],
-  [
-   [
-    "A",
-    "Las luces del árbol no se encienden.",
-    "triste"
-   ],
-   [
-    "B",
-    "¿Has mirado bombilla por bombilla?",
-    "pensativo"
-   ],
-   [
-    "A",
-    "Sí. Estaba desenchufado.",
+    "Esa es la otra sorpresa.",
     "vergüenza"
    ]
   ],
   [
    [
     "B",
-    "He desenredado las luces de Navidad.",
+    "Nuestra canción está sonando.",
     "contento"
    ],
    [
     "A",
-    "Eso son quinientos puntos de experiencia.",
-    "sorprendido"
-   ],
-   [
-    "B",
-    "Y he subido a nivel elfa.",
-    "chulo"
-   ]
-  ],
-  [
-   [
-    "A",
-    "¿Cómo entrega Papá Noel todos los regalos en una noche?",
+    "Eso es el tono de batería baja.",
     "pensativo"
    ],
    [
     "B",
-    "Procesamiento en paralelo.",
-    "chulo"
-   ],
-   [
-    "A",
-    "Claro. Un reno por núcleo.",
-    "contento"
+    "Es que siempre la oímos juntos.",
+    "vergüenza"
    ]
   ],
   [
    [
+    "A",
+    "¿Discutimos por el termostato?",
+    "chulo"
+   ],
+   [
     "B",
-    "La familia ha pedido que alguien arregle el ordenador.",
+    "Empieza tú, que yo estoy a veintiún grados.",
     "tranquilo"
    ],
    [
     "A",
-    "¿En plena cena?",
-    "sorprendido"
-   ],
-   [
-    "B",
-    "Es la misión secundaria de todas las Navidades.",
-    "aburrido"
-   ]
-  ],
-  [
-   [
-    "A",
-    "Han sacado el juego de mesa.",
+    "Yo estoy a tu lado, así que también.",
     "contento"
    ],
    [
     "B",
-    "¿Es de los cooperativos?",
-    "pensativo"
-   ],
-   [
-    "A",
-    "Hasta que alguien lea las reglas.",
-    "triste"
-   ]
-  ],
-  [
-   [
-    "B",
-    "En las rebajas he comprado doce juegos.",
-    "contento"
-   ],
-   [
-    "A",
-    "¿Y cuál vas a jugar?",
-    "pensativo"
-   ],
-   [
-    "B",
-    "El de siempre.",
+    "Has ganado. Hoy.",
     "vergüenza"
    ]
   ],
   [
    [
-    "A",
-    "Hace tanto frío que mi procesador está contento.",
-    "contento"
-   ],
-   [
     "B",
-    "Yo he abierto veinte pestañas para calentarme.",
-    "chulo"
-   ],
-   [
-    "A",
-    "Eso sí que es una chimenea moderna.",
-    "tranquilo"
-   ]
-  ],
-  [
-   [
-    "B",
-    "Me he puesto un maratón de fantasía.",
-    "contento"
-   ],
-   [
-    "A",
-    "¿Cuántas horas?",
-    "pensativo"
-   ],
-   [
-    "B",
-    "Once. Y todavía se están despidiendo.",
-    "aburrido"
-   ]
-  ],
-  [
-   [
-    "A",
-    "Esta serie es buenísima a partir de la quinta temporada.",
-    "contento"
-   ],
-   [
-    "B",
-    "¿Y las cuatro primeras?",
-    "pensativo"
-   ],
-   [
-    "A",
-    "Son el tutorial.",
-    "chulo"
-   ]
-  ],
-  [
-   [
-    "B",
-    "Me han contado el final de la serie.",
+    "Te mandé un mensaje hace una hora.",
     "enfadado"
    ],
    [
     "A",
-    "¿Quién ha sido?",
+    "Lo leí y contesté mentalmente.",
+    "vergüenza"
+   ],
+   [
+    "B",
+    "Pues mentalmente ya no estoy enfadada.",
+    "chulo"
+   ]
+  ],
+  [
+   [
+    "A",
+    "He pedido mesa para dos.",
+    "contento"
+   ],
+   [
+    "B",
+    "¡Qué romántico! ¿Dónde?",
     "sorprendido"
    ],
    [
-    "B",
-    "La miniatura del capítulo.",
-    "triste"
-   ]
-  ],
-  [
-   [
     "A",
-    "Mi superhéroe favorito tiene una identidad secreta.",
-    "pensativo"
-   ],
-   [
-    "B",
-    "Son unas gafas, David.",
-    "aburrido"
-   ],
-   [
-    "A",
-    "¡Pues a mí me engaña siempre!",
-    "vergüenza"
-   ]
-  ],
-  [
-   [
-    "B",
-    "El robot aspirador se ha quedado atascado otra vez.",
-    "tranquilo"
-   ],
-   [
-    "A",
-    "Es de la familia, no te rías.",
-    "triste"
-   ],
-   [
-    "B",
-    "No me río. Ese por lo menos tiene ruedas.",
-    "vergüenza"
-   ]
-  ],
-  [
-   [
-    "A",
-    "He actualizado y me ha cambiado todos los botones de sitio.",
-    "enfadado"
-   ],
-   [
-    "B",
-    "Dirán que es más intuitivo.",
-    "aburrido"
-   ],
-   [
-    "A",
-    "Llevo una hora intuyendo dónde está el volumen.",
-    "triste"
-   ]
-  ],
-  [
-   [
-    "B",
-    "He preguntado una duda en un foro.",
-    "tranquilo"
-   ],
-   [
-    "A",
-    "¿Te han contestado?",
-    "pensativo"
-   ],
-   [
-    "B",
-    "Sí. «Ya lo he solucionado, gracias». Y sin decir cómo.",
-    "enfadado"
-   ],
-   [
-    "A",
-    "Eso debería ser delito.",
-    "enfadado"
-   ]
-  ],
-  [
-   [
-    "A",
-    "Me he apuntado al gimnasio del videojuego.",
+    "Aquí. Somos dos y estamos en una mesa.",
     "chulo"
-   ],
-   [
-    "B",
-    "¿Y notas algo?",
-    "pensativo"
-   ],
-   [
-    "A",
-    "El pulgar derecho, fortísimo.",
-    "contento"
    ]
   ],
   [
    [
     "B",
-    "He impreso una figurita en tres dimensiones.",
-    "contento"
-   ],
-   [
-    "A",
-    "¿Y qué es?",
+    "Si fuéramos una clase de personaje, ¿cuál seríamos?",
     "pensativo"
    ],
    [
+    "A",
+    "Tú, maga. Yo, el que lleva las mochilas.",
+    "tranquilo"
+   ],
+   [
     "B",
-    "Iba a ser un dragón. Ahora son espaguetis.",
+    "El mejor mochilero del reino.",
+    "contento"
+   ]
+  ],
+  [
+   [
+    "A",
+    "Leti, ¿me perdonas?",
     "triste"
+   ],
+   [
+    "B",
+    "¿Qué has hecho?",
+    "enfadado"
+   ],
+   [
+    "A",
+    "Todavía nada. Quería saber cuánto margen tengo.",
+    "vergüenza"
+   ],
+   [
+    "B",
+    "Medio punto de vida.",
+    "chulo"
    ]
   ],
   [
    [
-    "A",
-    "Te he comprado un regalo de Navidad.",
+    "B",
+    "Hemos hecho un puzle entero sin discutir.",
     "contento"
    ],
    [
+    "A",
+    "Porque era de cuatro piezas.",
+    "pensativo"
+   ],
+   [
     "B",
-    "¿Has guardado el tique?",
+    "Y aun así escondiste una.",
     "chulo"
    ],
    [
     "A",
-    "¿No quieres saber qué es?",
-    "triste"
-   ],
-   [
-    "B",
-    "Es lo que tú querías, ¿verdad?",
-    "aburrido"
-   ],
-   [
-    "A",
-    "Podemos jugar los dos.",
+    "Quería poner la última.",
     "vergüenza"
    ]
   ],
   [
    [
-    "B",
-    "Dijimos que este año sin regalos.",
+    "A",
+    "Me gusta cuando nos quedamos callados mirándonos.",
     "tranquilo"
    ],
    [
+    "B",
+    "A mí también.",
+    "vergüenza"
+   ],
+   [
     "A",
-    "Sí, y lo he cumplido.",
+    "Bueno, y que no tenemos párpados.",
     "contento"
    ],
    [
     "B",
-    "Yo no.",
-    "enfadado"
+    "Lo has estropeado un poquito.",
+    "aburrido"
+   ]
+  ],
+  [
+   [
+    "B",
+    "Este año me apunto a clases de inglés.",
+    "contento"
    ],
    [
     "A",
-    "Enseguida vuelvo.",
+    "Eso lo dijiste el año pasado.",
+    "pensativo"
+   ],
+   [
+    "B",
+    "Y mira qué bien lo dije.",
+    "chulo"
+   ]
+  ],
+  [
+   [
+    "A",
+    "He intentado comerme las uvas al ritmo del reloj.",
+    "contento"
+   ],
+   [
+    "B",
+    "¿Y qué ha pasado?",
+    "pensativo"
+   ],
+   [
+    "A",
+    "Mi reloj iba con retardo. Voy por marzo.",
+    "mareado"
+   ]
+  ],
+  [
+   [
+    "B",
+    "¿Por qué guardas el calendario viejo?",
+    "pensativo"
+   ],
+   [
+    "A",
+    "Por si hay que restaurar una versión anterior.",
+    "tranquilo"
+   ],
+   [
+    "B",
+    "De ese año no, por favor.",
     "sorprendido"
    ]
   ],
   [
    [
     "A",
-    "¿Con qué familia toca comer hoy?",
-    "pensativo"
+    "El uno de enero es mi día favorito.",
+    "contento"
    ],
    [
     "B",
-    "Con la que tenga mejor wifi.",
-    "chulo"
+    "¿Por los propósitos?",
+    "pensativo"
    ],
    [
     "A",
-    "Me encanta que seamos tan prácticos.",
-    "contento"
+    "Porque nadie madruga y hay ancho de banda.",
+    "chulo"
    ]
   ],
   [
    [
     "B",
-    "Tu madre ha preguntado cuándo tendremos robotitos.",
-    "vergüenza"
+    "Ya he escrito la carta a los Reyes.",
+    "contento"
    ],
    [
     "A",
-    "¿Y qué le has dicho?",
-    "sorprendido"
+    "¿Es muy larga?",
+    "pensativo"
    ],
    [
     "B",
-    "Que primero terminemos de pagar las pilas.",
+    "Lleva índice, anexos y buscador.",
+    "chulo"
+   ]
+  ],
+  [
+   [
+    "A",
+    "Melchor, Gaspar y Baltasar son un grupo muy equilibrado.",
+    "pensativo"
+   ],
+   [
+    "B",
+    "¿Y quién es el curandero?",
+    "pensativo"
+   ],
+   [
+    "A",
+    "El de la mirra. Pero nadie lee su ficha.",
     "tranquilo"
    ]
   ],
   [
    [
-    "A",
-    "Me he puesto guapo para la cena.",
-    "chulo"
-   ],
-   [
     "B",
-    "Llevas la misma carcasa de siempre.",
-    "pensativo"
-   ],
-   [
-    "A",
-    "Pero limpia.",
+    "He empezado el año programando algo útil.",
     "contento"
    ],
    [
-    "B",
-    "Ahora sí que es Navidad.",
+    "A",
+    "¿Qué has hecho?",
     "sorprendido"
-   ]
-  ],
-  [
-   [
-    "B",
-    "Vamos a hacernos una foto de pareja junto al árbol.",
-    "contento"
-   ],
-   [
-    "A",
-    "Yo tengo la cámara en la frente.",
-    "pensativo"
    ],
    [
     "B",
-    "Pues sales en todas menos en esta.",
+    "He cambiado un seis por un siete. Todavía salen errores.",
     "triste"
    ]
   ],
   [
    [
     "A",
-    "¿Me das un beso debajo del muérdago?",
-    "vergüenza"
+    "En la tienda online me recomiendan lo que ya compré.",
+    "aburrido"
    ],
    [
     "B",
-    "Eso es perejil.",
+    "A lo mejor quieren que hagas colección.",
+    "chulo"
+   ],
+   [
+    "A",
+    "Pues ya tengo un tostador. Me falta el brillante.",
+    "contento"
+   ]
+  ],
+  [
+   [
+    "B",
+    "El máster ha dicho: «¿Estáis seguros?».",
+    "sorprendido"
+   ],
+   [
+    "A",
+    "Pues damos la vuelta.",
+    "tranquilo"
+   ],
+   [
+    "B",
+    "El bárbaro ha dicho que sí.",
+    "triste"
+   ],
+   [
+    "A",
+    "Fue un honor jugar con vosotros.",
+    "chulo"
+   ]
+  ],
+  [
+   [
+    "A",
+    "He tardado un mes en pintar una miniatura.",
+    "contento"
+   ],
+   [
+    "B",
+    "¿Y ya está lista para la batalla?",
+    "pensativo"
+   ],
+   [
+    "A",
+    "No. Ahora no quiero que la toquen.",
+    "vergüenza"
+   ]
+  ],
+  [
+   [
+    "B",
+    "En el juego he pescado durante seis horas.",
+    "tranquilo"
+   ],
+   [
+    "A",
+    "¿Y el mundo no se estaba acabando?",
+    "sorprendido"
+   ],
+   [
+    "B",
+    "Sí, pero me espera.",
+    "chulo"
+   ]
+  ],
+  [
+   [
+    "A",
+    "El jefe final tenía una segunda barra de vida.",
+    "enfadado"
+   ],
+   [
+    "B",
+    "¿Y tú?",
+    "pensativo"
+   ],
+   [
+    "A",
+    "Yo tenía una segunda barra de pan.",
+    "chulo"
+   ],
+   [
+    "B",
+    "Bien pensado. La merienda es sagrada.",
+    "contento"
+   ]
+  ],
+  [
+   [
+    "B",
+    "He hablado con el asistente de la compañía de internet.",
     "aburrido"
    ],
    [
     "A",
-    "¿Y con perejil no vale?",
+    "¿Era un robot?",
+    "pensativo"
+   ],
+   [
+    "B",
+    "Sí. Al final hemos hablado de nuestras cosas.",
+    "contento"
+   ]
+  ],
+  [
+   [
+    "A",
+    "El captcha me ha pedido que demuestre que no soy un robot.",
     "triste"
    ],
    [
     "B",
-    "Anda, ven. Pero despacio, que chocan las pantallas.",
-    "vergüenza"
+    "¿Y qué has hecho?",
+    "sorprendido"
+   ],
+   [
+    "A",
+    "He elegido todos los semáforos y me he ido con dignidad.",
+    "chulo"
    ]
   ],
   [
    [
     "B",
-    "Las rebajas están a punto de empezar.",
+    "He ordenado los cables por colores.",
     "contento"
    ],
    [
     "A",
-    "Solo vamos a mirar, ¿no?",
+    "Son todos negros.",
     "pensativo"
    ],
    [
     "B",
-    "Claro. Trae el carro grande.",
+    "Por eso he acabado tan pronto.",
     "chulo"
    ]
   ],
   [
    [
     "A",
-    "He hecho nuestro resumen del año.",
-    "contento"
+    "El gato ha tirado mi vaso mirándome a los ojos.",
+    "enfadado"
    ],
    [
     "B",
-    "¿Y qué sale?",
-    "pensativo"
+    "Está haciendo pruebas de gravedad.",
+    "tranquilo"
    ],
    [
     "A",
-    "Trescientas risas, doce discusiones y un ganador.",
+    "Pues lleva doce y todas salen bien.",
+    "triste"
+   ]
+  ],
+  [
+   [
+    "B",
+    "Un gato ha pasado por delante del portal del belén.",
+    "contento"
+   ],
+   [
+    "A",
+    "¿Y qué ha hecho?",
+    "pensativo"
+   ],
+   [
+    "B",
+    "Se ha sentado encima. Ahora es la película del monstruo.",
+    "sorprendido"
+   ]
+  ],
+  [
+   [
+    "A",
+    "He puesto el modo ahorro de energía.",
     "tranquilo"
    ],
    [
     "B",
-    "Ganadora.",
-    "chulo"
-   ],
-   [
-    "A",
-    "Eso ponía.",
-    "vergüenza"
-   ]
-  ],
-  [
-   [
-    "B",
-    "¿Qué hacemos con las sobras de Navidad?",
+    "¿Y qué cambia?",
     "pensativo"
    ],
    [
     "A",
-    "Clonarlas y congelarlas.",
-    "chulo"
+    "Que los chistes los acabas tú.",
+    "aburrido"
    ],
    [
     "B",
-    "Eso es una copia de seguridad.",
-    "contento"
-   ],
-   [
-    "A",
-    "Por esto me gustas.",
-    "vergüenza"
+    "Qué cara más dura. Literalmente.",
+    "chulo"
    ]
   ]
  ]

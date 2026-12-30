@@ -5,6 +5,7 @@
 // stackchan-mcp come back instead.
 
 #include "face_service.h"
+#include "phone_letters.h"
 #include "config_loader.h"  // so config.h can set STACKCHAN_FACE_GIF
 #ifndef STACKCHAN_FACE_GIF
 #define STACKCHAN_FACE_GIF 0
@@ -14,10 +15,20 @@
 #include <AnimatedGIF.h>
 #else
 #include "avatar_face.h"
+#include "owl_face.h"
+#include "cat_face.h"
+#include "phone_banner.h"
+#include "dance_service.h"
 #include "jpeg_progressive.h"
+#include "led_service.h"
+#include "music_player.h"
+#include "pet_service.h"
+#include "pet_wear.h"
 #include "pcm_stream_service.h"
 #include "playback_service.h"
 #endif
+#include "idle_face.h"
+#include "time_service.h"
 #include <M5Unified.h>
 #include <Preferences.h>
 #include <SPIFFS.h>
@@ -135,6 +146,86 @@ void showSubtitle(const char* text, uint32_t durationMs) {
     s_captionChanged = true;
 }
 
+// The phone notice: NOTICE_MARK + app + "\n" + sender, so that it travels to the
+// face task as one more caption.
+static constexpr char NOTICE_MARK = '\x01';
+static char s_notice[112] = "";
+static uint32_t s_noticeUntilMs = 0;
+static volatile uint8_t s_phoneSizePct = 0;  // 0: not read from NVS yet
+
+static uint8_t clampPhoneSize(int pct) {
+    return pct < PHONE_SIZE_MIN ? PHONE_SIZE_MIN : pct > PHONE_SIZE_MAX ? PHONE_SIZE_MAX : (uint8_t)pct;
+}
+
+uint8_t getPhoneSizePct() {
+    if (s_phoneSizePct == 0) {
+        uint8_t pct = PHONE_SIZE_DEFAULT;
+        Preferences prefs;
+        if (prefs.begin("phone", true)) {
+            pct = prefs.getUChar("size", PHONE_SIZE_DEFAULT);
+            prefs.end();
+        }
+        s_phoneSizePct = clampPhoneSize(pct);
+    }
+    return s_phoneSizePct;
+}
+
+uint8_t setPhoneSizePct(int pct) {
+    const uint8_t kept = clampPhoneSize(pct);
+    s_phoneSizePct = kept;
+    Preferences prefs;
+    if (prefs.begin("phone", false)) {
+        prefs.putUChar("size", kept);
+        prefs.end();
+    }
+    s_captionChanged = true;  // redraw the notice at the new size
+    return kept;
+}
+
+static volatile int8_t s_phoneFont = -1;  // -1: not read from NVS yet
+
+static int phoneFont() {
+    if (s_phoneFont < 0) {
+        uint8_t font = phone::FONT_DEFAULT;
+        Preferences prefs;
+        if (prefs.begin("phone", true)) {
+            font = prefs.getUChar("font", phone::FONT_DEFAULT);
+            prefs.end();
+        }
+        s_phoneFont = font < phone::FONT_COUNT ? (int8_t)font : (int8_t)phone::FONT_DEFAULT;
+    }
+    return s_phoneFont;
+}
+
+const char* getPhoneFontName() { return phone::FONT_NAMES[phoneFont()]; }
+
+bool setPhoneFont(const char* name) {
+    const int font = phone::fontFromName(name);
+    if (font < 0) return false;
+    s_phoneFont = (int8_t)font;
+    Preferences prefs;
+    if (prefs.begin("phone", false)) {
+        prefs.putUChar("font", (uint8_t)font);
+        prefs.end();
+    }
+    s_captionChanged = true;
+    return true;
+}
+
+void showPhoneNotice(const char* app, const char* from, uint32_t durationMs) {
+    char joined[sizeof(s_notice) + 8] = "";
+    char clean[sizeof(s_notice)] = "";
+    if (app[0]) {
+        snprintf(joined, sizeof(joined), "%c%s\n%s", NOTICE_MARK, app, from);
+        copyUtf8Text(clean, joined, sizeof(clean));
+    }
+    portENTER_CRITICAL(&s_captionMux);
+    strlcpy(s_notice, clean, sizeof(s_notice));
+    s_noticeUntilMs = millis() + durationMs;
+    portEXIT_CRITICAL(&s_captionMux);
+    s_captionChanged = true;
+}
+
 void setFaceStatusLine(const char* text) {
     char clean[sizeof(s_statusLine)];
     copyUtf8Text(clean, text, sizeof(clean));
@@ -150,12 +241,127 @@ static void currentCaption(char* out, size_t outLen) {
     portENTER_CRITICAL(&s_captionMux);
     const bool sub = s_subtitle[0] && s_subtitleUntilMs &&
                      (int32_t)(millis() - s_subtitleUntilMs) < 0;
-    strlcpy(out, sub ? s_subtitle : s_statusLine, outLen);
+    if (s_notice[0] && (int32_t)(millis() - s_noticeUntilMs) >= 0) s_notice[0] = '\0';
+    strlcpy(out, s_notice[0] ? s_notice : sub ? s_subtitle : s_statusLine, outLen);
     portEXIT_CRITICAL(&s_captionMux);
 }
 
 static volatile WhaleFace currentFace = WHALE_CALM;
 static volatile bool      isTalking   = false;
+static volatile bool      isListening = false;  // recording what the person says
+static volatile uint8_t   s_faceStyle = FACE_STYLE_OFFICIAL;
+static volatile bool      s_faceRadioOn = false;
+static std::atomic<uint8_t>  s_momentFace{WHALE_CALM};
+static std::atomic<uint32_t> s_momentUntilMs{0};  // 0: none
+static std::atomic<bool>     s_momentBoth{false};  // not only for the owl
+static std::atomic<uint32_t> s_claudeUntilMs{0};   // 0: not working
+static volatile bool         s_clockOn = true;
+static volatile uint8_t      s_clockSizePct = CLOCK_SIZE_DEFAULT;
+
+static uint8_t clampClockSize(int pct) {
+    return pct < CLOCK_SIZE_MIN ? CLOCK_SIZE_MIN : pct > CLOCK_SIZE_MAX ? CLOCK_SIZE_MAX : (uint8_t)pct;
+}
+
+FaceStyle getFaceStyle() { return (FaceStyle)s_faceStyle; }
+const char* getFaceStyleName() {
+    const uint8_t style = s_faceStyle;
+    return style == FACE_STYLE_CAT ? "cat" : style == FACE_STYLE_OWL ? "owl" : "official";
+}
+
+static void loadFaceStyle() {
+    Preferences prefs;
+    if (!prefs.begin("face", true)) return;  // nothing saved yet
+    const uint8_t style = prefs.getUChar("style", FACE_STYLE_OFFICIAL);
+    if (style <= FACE_STYLE_CAT) s_faceStyle = style;
+    s_clockOn = prefs.getUChar("clock", 1) != 0;
+    s_clockSizePct = clampClockSize(prefs.getUChar("clockSize", CLOCK_SIZE_DEFAULT));
+    prefs.end();
+}
+
+void setFaceStyle(FaceStyle style) {
+    if (s_faceStyle == style) return;
+    s_faceStyle = style;  // the face task notices the change by itself
+    Preferences prefs;
+    if (prefs.begin("face", false)) {
+        prefs.putUChar("style", style);
+        prefs.end();
+    }
+}
+
+void showFaceMoment(WhaleFace face, uint32_t durationMs, bool bothStyles) {
+    if (s_faceStyle == FACE_STYLE_OFFICIAL && !bothStyles) return;
+    const uint32_t until = millis() + durationMs;
+    s_momentFace.store(face);
+    s_momentBoth.store(bothStyles);
+    s_momentUntilMs.store(until ? until : 1);
+}
+
+void setFaceClock(bool on) {
+    if (s_clockOn == on) return;
+    s_clockOn = on;  // the face task notices the change by itself
+    Preferences prefs;
+    if (prefs.begin("face", false)) {
+        prefs.putUChar("clock", on ? 1 : 0);
+        prefs.end();
+    }
+}
+bool isFaceClockOn() { return s_clockOn; }
+
+uint8_t getFaceClockSizePct() { return s_clockSizePct; }
+uint8_t setFaceClockSizePct(int pct) {
+    const uint8_t kept = clampClockSize(pct);
+    if (s_clockSizePct == kept) return kept;
+    s_clockSizePct = kept;  // the face task notices the change by itself
+    Preferences prefs;
+    if (prefs.begin("face", false)) {
+        prefs.putUChar("clockSize", kept);
+        prefs.end();
+    }
+    return kept;
+}
+
+bool isClaudeWorking() {
+    const uint32_t until = s_claudeUntilMs.load();
+    if (!until) return false;
+    if ((int32_t)(millis() - until) < 0) return true;
+    uint32_t expected = until;  // over: forget it, or it comes back when millis() wraps
+    s_claudeUntilMs.compare_exchange_strong(expected, 0);
+    return false;
+}
+
+void setClaudeWorking(uint32_t durationMs, bool done) {
+    const bool was = isClaudeWorking();
+    const uint32_t until = millis() + durationMs;
+    s_claudeUntilMs.store(durationMs == 0 ? 0 : (until ? until : 1));
+    const WhaleFace face = currentFace;
+    if (durationMs == 0 && done && was && (face == WHALE_CALM || face == WHALE_SLEEPY) &&
+        !isSleepMode() && !isQuietHours()) {
+        showFaceMoment(WHALE_HAPPY, 4000, true);
+    }
+}
+
+void setFaceRadioOn(bool on) { s_faceRadioOn = on; }
+
+// The closest face of the official style for the ones only the owl has.
+static WhaleFace officialFace(WhaleFace face) {
+    switch (face) {
+        case WHALE_WINK_LEFT:
+        case WHALE_WINK_RIGHT:
+        case WHALE_PLAYFUL:
+        case WHALE_GROOVE:
+        case WHALE_FULL:     return WHALE_HAPPY;
+        case WHALE_YAWN:
+        case WHALE_CHARGING: return WHALE_SLEEPY;
+        case WHALE_GRUMPY:   return WHALE_POUTY;
+        case WHALE_HOT:      return WHALE_THINKING;
+        case WHALE_LOW:      return WHALE_SAD;
+        case WHALE_BLINK:
+        case WHALE_SURPRISED:
+        case WHALE_CURIOUS:
+        case WHALE_LOOKING:  return WHALE_CALM;
+        default:             return face;
+    }
+}
 static uint32_t  faceCommandRevision = 0;
 
 #if STACKCHAN_FACE_GIF
@@ -380,6 +586,7 @@ static void applyFaceToAvatar(avatar::Face& f, WhaleFace face, bool talking) {
     using avatar::Emotion;
     f.talking = talking;
     f.mouthTilt = 0;
+    face = officialFace(face);
     // Speaking keeps the face it was given (so the duo dialogue can speak
     // happy, angry, sad...) and only adds the moving mouth. "thinking" is the
     // automatic busy face, so while talking it becomes plain calm eyes.
@@ -398,9 +605,153 @@ static void applyFaceToAvatar(avatar::Face& f, WhaleFace face, bool talking) {
     }
 }
 
+// ── Owl style (30-dic) ─────────────────────────────────────────────────────
+// Owl mood for each WhaleFace, in the order of the enum.
+static const owl::Mood OWL_MOOD[WHALE_FACE_COUNT] = {
+    owl::AWAKE, owl::FOCUSED, owl::HAPPY, owl::ASLEEP, owl::LOVE, owl::SIDE_EYE,
+    owl::ANGRY, owl::SAD, owl::DIZZY,
+    owl::WINK_LEFT, owl::WINK_RIGHT, owl::BLINK_TWICE, owl::SURPRISED, owl::YAWN,
+    owl::CURIOUS, owl::LOOKING, owl::PLAYFUL, owl::GRUMPY, owl::HOT, owl::GROOVE,
+    owl::CHARGING, owl::LOW_BATTERY, owl::FULL,
+};
+
+// What the owl shows for the current face and what the robot is doing.
+// Face task only.
+static owl::Mood owlMoodFor(WhaleFace wanted, bool talking, uint32_t now, bool restart) {
+    static uint32_t nextIdleMs = 0, idleUntilMs = 0;
+    static uint8_t idleTurn = 0;
+    static uint32_t sleepySinceMs = 0;
+    if (restart) {  // back from the official style: forget the old times
+        nextIdleMs = idleUntilMs = sleepySinceMs = 0;
+        s_momentUntilMs.store(0);
+    }
+    if (wanted != WHALE_SLEEPY) sleepySinceMs = 0;
+
+    const uint32_t until = s_momentUntilMs.load();
+    if (until) {
+        if ((int32_t)(now - until) >= 0) {
+            uint32_t expected = until;
+            s_momentUntilMs.compare_exchange_strong(expected, 0);
+        } else if (!isListening) {
+            return OWL_MOOD[s_momentFace.load()];
+        }
+    }
+    if (wanted == WHALE_THINKING) {  // the automatic "busy" face
+        if (isMusicPlaying() || (s_faceRadioOn && isPcmStreamActive())) return owl::GROOVE;
+        if (talking) return owl::AWAKE;
+        return isListening ? owl::CURIOUS : owl::FOCUSED;
+    }
+    if (wanted == WHALE_HAPPY && isDancing()) return owl::PLAYFUL;
+    if (wanted == WHALE_SLEEPY && !isSleepMode()) {  // a yawn, then asleep
+        if (sleepySinceMs == 0) sleepySinceMs = now ? now : 1;
+        if (now - sleepySinceMs < owl::YAWN_MS) return owl::YAWN;
+    }
+    if (wanted == WHALE_CALM && !talking) {  // a gesture now and then
+        static const struct { owl::Mood mood; uint16_t ms; } IDLE[] = {
+            {owl::WINK_LEFT, 900}, {owl::LOOKING, 3200}, {owl::BLINK_TWICE, 700},
+            {owl::CURIOUS, 2200}, {owl::WINK_RIGHT, 900},
+        };
+        static const uint8_t IDLE_COUNT = sizeof(IDLE) / sizeof(IDLE[0]);
+        if (nextIdleMs == 0) nextIdleMs = now + 6000;
+        if ((int32_t)(now - nextIdleMs) >= 0) {
+            idleTurn = (uint8_t)((idleTurn + 1) % IDLE_COUNT);
+            idleUntilMs = now + IDLE[idleTurn].ms;
+            nextIdleMs = idleUntilMs + 6000 + esp_random() % 9000;
+        }
+        if (idleUntilMs) {
+            if ((int32_t)(now - idleUntilMs) < 0) return IDLE[idleTurn].mood;
+            idleUntilMs = 0;
+        }
+    } else {
+        nextIdleMs = idleUntilMs = 0;
+    }
+    return OWL_MOOD[wanted];
+}
+
+// Red in the original drawings: blue on David, pink on Leti (the owner's rule).
+static uint32_t owlSignal() {
+    const char* name = getRobotName();
+    if (strcmp(name, "David") == 0) return owl::SIGNAL_BLUE;
+    if (strcmp(name, "Leti") == 0) return owl::SIGNAL_PINK;
+    return owl::SIGNAL_RED;
+}
+
+// The face to draw for `current`: a resting one looks focused while Claude works,
+// and a moment for both styles covers it (the owl shows its moments by itself).
+static WhaleFace faceToDraw(WhaleFace current, bool talking, uint32_t now, bool isOwl) {
+    if (!isOwl) {
+        const uint32_t until = s_momentUntilMs.load();
+        if (until && (int32_t)(now - until) >= 0) {
+            uint32_t expected = until;
+            s_momentUntilMs.compare_exchange_strong(expected, 0);
+        } else if (until && s_momentBoth.load() && !isListening) {
+            return (WhaleFace)s_momentFace.load();
+        }
+    }
+    if (!talking && (current == WHALE_CALM || current == WHALE_SLEEPY) && isClaudeWorking() &&
+        !isSleepMode() && !isQuietHours()) {
+        return WHALE_THINKING;
+    }
+    return current;
+}
+
+// What goes over the face: clothes, a churu, the clock.
+struct FaceExtras {
+    uint8_t wear = pet::WEAR_NONE;
+    int churu = -1;    // 0-60 while it eats
+    int minute = -1;   // of the day; -1: no clock
+    int clockPx = 0, clockFont = 0;
+    bool operator!=(const FaceExtras& o) const {
+        return wear != o.wear || churu != o.churu || minute != o.minute || clockPx != o.clockPx || clockFont != o.clockFont;
+    }
+};
+
+static FaceExtras currentExtras() {
+    FaceExtras x;
+    x.wear = petWearNow();
+    const float t = petChuruProgress();
+    if (t >= 0.0f) x.churu = (int)(t * 60.0f);
+    int h, m;
+    if (s_clockOn && localClock(&h, &m)) x.minute = h * 60 + m;
+    x.clockPx = 16 * s_clockSizePct / 100;
+    x.clockFont = phoneFont();
+    return x;
+}
+
+static void drawExtras(M5Canvas& canvas, const FaceExtras& x, const avatar::Face& face, const owl::Face& owlFace,
+                       bool isOwl, bool isCat, bool caption) {
+    // The cat wears its hat a little lower, between the ears.
+    const pet::Place place = isOwl ? pet::Place{160 + owlFace.shake, owlFace.y - (isCat ? 46 : 52), 186}
+                                   : pet::Place{160, 72 + avatar::mapRange(face.breath, -100, 100, -16, 16), 190};
+    // With headphones on there is no room for a hat.
+    const bool phones = isOwl && owlFace.mood == owl::GROOVE;
+    if (!(phones && pet::onHead(x.wear))) pet::drawWear(canvas, x.wear, place, owlSignal());
+    if (x.churu >= 0) pet::drawChuru(canvas, place.x, isOwl ? owlFace.y + (isCat ? 68 : 56) : 146, x.churu / 60.0f);
+    if (x.minute >= 0 && !caption) {
+        char text[8];
+        snprintf(text, sizeof(text), "%02d:%02d", x.minute / 60, x.minute % 60);
+        const phone::Letters letters = phone::letters(x.clockFont, text, x.clockPx);
+        canvas.setFont(letters.font);
+        canvas.setTextSize(letters.scale);
+        canvas.setTextColor(canvas.color565(0x9A, 0x9A, 0xA4));
+        // A big one makes room for the hanging end of the scarf (right of the middle).
+        const int half = canvas.textWidth(text) / 2;
+        const int cx = x.wear == pet::WEAR_SCARF ? min<int>(canvas.width() / 2, place.x + 30 - half) : canvas.width() / 2;
+        canvas.setTextDatum(textdatum_t::baseline_center);
+        canvas.drawString(text, cx, canvas.height() - 4 - x.clockPx / 10);
+        canvas.setTextSize(1);
+        canvas.setTextDatum(textdatum_t::top_left);
+        canvas.setFont(&fonts::Font0);
+    }
+}
+
 static void faceTask(void* param) {
     (void)param;
     static avatar::Face face;
+    static owl::Face owlFace;
+    owlFace.seed = (uint32_t)esp_random() | 1u;
+    uint8_t shownStyle = s_faceStyle;
+    uint32_t owlFrameMs = 0;
     face.seed = (uint32_t)esp_random() | 1u;
     M5Canvas canvas(&M5.Display);
     canvas.setColorDepth(16);
@@ -415,7 +766,10 @@ static void faceTask(void* param) {
     bool first = true;
     char caption[192] = "";
     char shownCaption[192] = "";
-    getSubtitleSizePct();  // read the saved size once, before drawing
+    FaceExtras shownExtras;
+    getSubtitleSizePct();  // read the saved sizes once, before drawing
+    getPhoneSizePct();
+    phoneFont();
 
     while (true) {
         if (bootSplashHolding()) {  // Wi-Fi toast / portal own the screen
@@ -432,9 +786,17 @@ static void faceTask(void* param) {
             gif_changed = true;
         }
 
-        const WhaleFace wanted = currentFace;
+        const uint8_t style = s_faceStyle;
         const bool talking = isTalking || isPlaybackActive() || isPcmStreamActive();
+        const WhaleFace wanted = faceToDraw(currentFace, talking, millis(), style != FACE_STYLE_OFFICIAL);
         bool dirty = false;
+        if (style != shownStyle) {
+            shownStyle = style;
+            owlFace.started = false;  // its timers stood still
+            dirty = true;
+        }
+        const bool isCat = style == FACE_STYLE_CAT;
+        const bool isOwl = isCat || style == FACE_STYLE_OWL;  // the cat is the owl with another drawing
         if (first || wanted != shownFace || talking != shownTalking) {
             applyFaceToAvatar(face, wanted, talking);
             shownFace = wanted;
@@ -446,7 +808,30 @@ static void faceTask(void* param) {
             gif_changed = false;
             dirty = true;
         }
-        if (face.tick(millis())) dirty = true;
+        const FaceExtras extras = currentExtras();
+        if (extras != shownExtras) {
+            shownExtras = extras;
+            dirty = true;
+        }
+        if (!isOwl) {
+            if (face.tick(millis())) dirty = true;
+        } else {
+            // The owl moves all the time: 15 pictures a second at most, and few
+            // while there is sound, because the LCD shares its bus with the SD
+            // card and its core with the audio. Only changes are drawn.
+            const uint32_t now = millis();
+            const uint32_t every = isSleepMode() ? 1000
+                                 : (talking || isMusicPlaying()) ? 180
+                                 : wanted == WHALE_SLEEPY ? 200
+                                 : wanted == WHALE_THINKING ? 120 : 66;
+            if (dirty || now - owlFrameMs >= every) {
+                owlFrameMs = now;
+                owlFace.talking = talking;
+                owlFace.signal = owlSignal();
+                owlFace.drop = pet::onHead(extras.wear) ? 22 : 0;
+                if (owlFace.update(owlMoodFor(wanted, talking, now, !owlFace.started), now)) dirty = true;
+            }
+        }
         currentCaption(caption, sizeof(caption));
         if (s_captionChanged || strcmp(caption, shownCaption) != 0) {
             s_captionChanged = false;
@@ -455,8 +840,27 @@ static void faceTask(void* param) {
         }
 
         if (dirty) {
-            avatar::draw(canvas, face, canvas.width(), canvas.height());
-            if (shownCaption[0]) {
+            if (isCat) cat::draw(canvas, owlFace);
+            else if (isOwl) owl::draw(canvas, owlFace);
+            else avatar::draw(canvas, face, canvas.width(), canvas.height());
+            drawExtras(canvas, shownExtras, face, owlFace, isOwl, isCat, shownCaption[0] != '\0');
+            if (shownCaption[0] == NOTICE_MARK) {
+                char app[sizeof(shownCaption)];
+                strlcpy(app, shownCaption + 1, sizeof(app));
+                const int px = 16 * getPhoneSizePct() / 100;
+                const phone::Letters letters = phone::letters(phoneFont(), app, px);
+                char* from = strchr(app, '\n');
+                if (from) *from++ = '\0';
+                const uint32_t rgb = owlSignal();
+                canvas.setFont(letters.font);
+                canvas.setTextSize(letters.scale);
+                canvas.setTextDatum(textdatum_t::top_left);
+                phone::drawBanner(canvas, app, from ? from : "", px,
+                                  canvas.color565((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF),
+                                  (uint16_t)TFT_WHITE, (uint16_t)TFT_BLACK);
+                canvas.setTextSize(1);
+                canvas.setFont(&fonts::Font0);
+            } else if (shownCaption[0]) {
                 // Two lines at most, white on black, at the bottom. 16 px
                 // font scaled by the size chosen in /status (19-dic; default
                 // 105 %); the strip is as tall as two lines. The PC sends long
@@ -498,10 +902,10 @@ static void faceTask(void* param) {
 
 // ── Internal helpers ───────────────────────────────────────────────────────
 static void switchToFace(WhaleFace face) {
-    if (face < 0 || face > WHALE_DIZZY) face = WHALE_CALM;
+    if (face < 0 || face >= WHALE_FACE_COUNT) face = WHALE_CALM;
     currentFace      = face;
 #if STACKCHAN_FACE_GIF
-    WhaleFace gifFace = face;
+    WhaleFace gifFace = officialFace(face);
     if (gifFace == WHALE_SAD) gifFace = WHALE_POUTY;        // no GIF for these two
     if (gifFace == WHALE_DIZZY) gifFace = WHALE_THINKING;
     current_gif_data = GIF_ASSETS[gifFace].data;
@@ -535,6 +939,7 @@ void initFace() {
 #endif
     gif_changed      = true;
     currentFace      = WHALE_CALM;
+    loadFaceStyle();
 
     display_mutex = xSemaphoreCreateMutex();
     if (display_mutex == nullptr) {
@@ -584,6 +989,7 @@ void setFaceExpression(FaceExpression expr) {
             break;
     }
 
+    isListening = expr == FACE_LISTENING;
     ++faceCommandRevision;
     if (target != currentFace) {
         switchToFace(target);
@@ -599,6 +1005,7 @@ void setMouthOpen(float ratio) {
 
 void setWhaleFace(WhaleFace face) {
     isTalking = false;
+    isListening = false;
     ++faceCommandRevision;
     switchToFace(face);
 }

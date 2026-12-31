@@ -99,11 +99,21 @@ static uint8_t dimmed(uint8_t v) {
     return (uint8_t)((uint16_t)v * s_ledPct / 100);
 }
 
+// A phone notice blinks: nobody else writes the LEDs until it ends. What the
+// others wanted is kept in their own state and shown by endNotice().
+static bool s_noticeOn = false;
+
+static void showDark() {
+    if (!s_noticeOn) M5StackChan.showRgbColor(0, 0, 0);
+}
+
 static void showAll(uint8_t r, uint8_t g, uint8_t b) {
+    if (s_noticeOn) return;
     M5StackChan.showRgbColor(dimmed(r), dimmed(g), dimmed(b));
 }
 
 static void setOne(int index, uint8_t r, uint8_t g, uint8_t b) {
+    if (s_noticeOn) return;
     M5StackChan.setRgbColor(static_cast<uint8_t>(index), dimmed(r), dimmed(g), dimmed(b));
 }
 
@@ -236,7 +246,7 @@ void setLedSleep(bool sleeping) {
     if (sleeping) s_fxActive = false;
     if (isCameraSessionActive()) return;  // applied by updateLedEffect() later
     if (sleeping) {
-        if (s_outputOn) M5StackChan.showRgbColor(0, 0, 0);
+        if (s_outputOn) showDark();
         s_outputOn = false;
     } else if (!s_outputOn) {
         s_outputOn = true;
@@ -498,7 +508,7 @@ static void restoreAfterHeartbeat() {
     if (!s_heartRestore || isCameraSessionActive()) return;  // tried again from loop()
     s_heartRestore = false;
     if (s_outputOn) showBase();  // an animation goes on from its next step
-    else M5StackChan.showRgbColor(0, 0, 0);
+    else showDark();
 }
 
 void setLedHeartbeat(bool on, uint8_t r, uint8_t g, uint8_t b) {
@@ -567,7 +577,7 @@ static bool stepBeat(uint32_t now) {
         if (s_beatRestore) {
             s_beatRestore = false;
             if (s_outputOn) showBase();
-            else M5StackChan.showRgbColor(0, 0, 0);
+            else showDark();
         }
         return false;
     }
@@ -645,7 +655,7 @@ static void updateIdleGate(uint32_t now) {
     (void)now;
     if (s_sleepLeds) {
         if (s_outputOn) {
-            M5StackChan.showRgbColor(0, 0, 0);
+            showDark();
             s_outputOn = false;
         }
         return;
@@ -653,7 +663,7 @@ static void updateIdleGate(uint32_t now) {
 #if STACKCHAN_LED_IDLE_OFF_MS > 0
     const bool idle = msSinceActivity() >= STACKCHAN_LED_IDLE_OFF_MS;
     if (s_outputOn && idle && !s_fxActive && !animKeepsLedsOn()) {
-        M5StackChan.showRgbColor(0, 0, 0);
+        showDark();
         s_outputOn = false;
         s_batPulseOn = false;
     } else if (!s_outputOn && !idle) {
@@ -669,7 +679,7 @@ static void updateBatteryPulse(uint32_t now) {
     if (s_outputOn) return;  // only while dark
     if (!s_batLow) {
         if (s_batPulseOn) {
-            M5StackChan.showRgbColor(0, 0, 0);
+            showDark();
             s_batPulseOn = false;
         }
         return;
@@ -680,7 +690,7 @@ static void updateBatteryPulse(uint32_t now) {
         M5StackChan.showRgbColor(40, 0, 0);  // dim red, not scaled by led_pct
     } else if (s_batPulseOn && now - s_batPulseMs >= BAT_PULSE_ON_MS) {
         s_batPulseOn = false;
-        M5StackChan.showRgbColor(0, 0, 0);
+        showDark();
     }
 }
 
@@ -693,6 +703,52 @@ void getLedState(uint8_t rgb[3], bool& uniform, bool& effectActive, uint8_t effe
     effectActive = s_fxActive;
 }
 
+// ---- phone notice --------------------------------------------------------------
+
+static constexpr uint32_t NOTICE_BLINK_MS = 500;  // on, and the same off
+static uint8_t s_noticeRgb[3] = {};
+static uint32_t s_noticeStartMs = 0;
+static uint32_t s_noticeMs = 0;
+static int8_t s_noticeLit = -1;  // last one drawn; -1: none yet
+
+void startLedNotice(uint8_t r, uint8_t g, uint8_t b, uint32_t durationMs) {
+    if (s_heartOn) return;  // updating: its heartbeat stays
+    if (!durationMs && !s_noticeOn) return;
+    s_noticeRgb[0] = r;
+    s_noticeRgb[1] = g;
+    s_noticeRgb[2] = b;
+    s_noticeStartMs = millis();
+    s_noticeMs = durationMs;
+    s_noticeLit = -1;
+    s_noticeOn = true;  // drawn, and ended, by updateLedEffect()
+}
+
+static void endNotice(uint32_t now) {
+    s_noticeOn = false;
+    s_beatLevel = -1;  // the beat draws again
+    s_batPulseOn = false;
+    if (!s_outputOn) showDark();
+    else if (s_fxActive && now - s_fxStartMs < s_fxHoldMs) showAll(s_fx[0], s_fx[1], s_fx[2]);
+    else showBase();  // an animation or a fade goes on from its next step
+}
+
+// True while the notice has the LEDs.
+static bool stepNotice(uint32_t now) {
+    if (!s_noticeOn) return false;
+    const uint32_t t = now - s_noticeStartMs;
+    if (s_heartOn || t >= s_noticeMs) {
+        endNotice(now);
+        return false;
+    }
+    const int8_t lit = t / NOTICE_BLINK_MS % 2 == 0;
+    if (lit != s_noticeLit) {  // only the changes go over the I2C bus
+        s_noticeLit = lit;
+        if (lit) M5StackChan.showRgbColor(dimmed(s_noticeRgb[0]), dimmed(s_noticeRgb[1]), dimmed(s_noticeRgb[2]));
+        else M5StackChan.showRgbColor(0, 0, 0);
+    }
+    return true;
+}
+
 static uint8_t mix(uint8_t from, uint8_t to, uint32_t k, uint32_t n) {
     return (uint8_t)((from * (n - k) + to * k) / n);
 }
@@ -703,6 +759,7 @@ void updateLedEffect() {
     // leaving the LEDs stuck on the glow colour.
     if (isCameraSessionActive()) return;
     const uint32_t now = millis();
+    if (stepNotice(now)) return;
     if (s_heartOn) {
         stepHeartbeat(now);
         return;

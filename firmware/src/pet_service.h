@@ -5,7 +5,7 @@
 
 // The robot as a pet (30-dic): level by caresses, churus, clothes, being glad
 // to see you after a day alone, and the soft hoot or purr when it is stroked
-// with the owl or the cat face. Rules in pet_rules.h, drawings in pet_wear.h. Saved in NVS "pet".
+// with the owl, cat or otter face. Rules in pet_rules.h, drawings in pet_wear.h. Saved in NVS "pet".
 // All of it from the main loop, except the two getters the face task uses.
 
 // Call from loop().
@@ -17,7 +17,7 @@ void petCaress();
 // is if nobody had for a day or more.
 void petSeen();
 
-// What is done to its body, with the owl or the cat face (motion and touch
+// What is done to its body, with the owl, cat or otter face (motion and touch
 // services): a face, and a soft call when it may sound.
 void petLifted(bool dozing);
 void petTilted(uint32_t faceMs);

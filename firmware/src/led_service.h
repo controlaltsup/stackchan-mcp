@@ -20,6 +20,10 @@ uint32_t startLedFlash(uint8_t r, uint8_t g, uint8_t b, uint32_t holdMs, uint32_
 // End the current glow early (it fades back to the base colour now).
 // id 0: whatever glow is showing; otherwise only that glow (if it still is).
 void endLedFlash(uint32_t id = 0);
+// Phone notice: all LEDs blink in this colour for durationMs, above everything
+// else (idle, sleep mode, effects, colours); then they go back to what is due.
+// durationMs 0 ends it.
+void startLedNotice(uint8_t r, uint8_t g, uint8_t b, uint32_t durationMs);
 // Call from loop() (steps the fade every ~30 ms).
 void updateLedEffect();
 // Status page: base colour (LED 0 when not uniform) and the running glow.

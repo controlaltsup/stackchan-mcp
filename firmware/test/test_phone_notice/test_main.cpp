@@ -53,6 +53,26 @@ void test_icon_from_the_first_word() {
     TEST_ASSERT_EQUAL(phone::ICON_OTHER, phone::iconFor("Ba"));
 }
 
+void test_light_colours() {
+    uint8_t c[3] = {1, 2, 3};
+    TEST_ASSERT_FALSE(phone::lightFor(phone::ICON_OTHER, c));
+    TEST_ASSERT_EQUAL(1, c[0]);  // left as it was
+    TEST_ASSERT_TRUE(phone::lightFor(phone::iconFor("Llamada"), c));
+    TEST_ASSERT_TRUE(c[0] == 255 && c[1] == 0 && c[2] == 0);
+    TEST_ASSERT_TRUE(phone::lightFor(phone::iconFor("Gmail"), c));
+    TEST_ASSERT_TRUE(c[0] == 255 && c[1] == 255 && c[2] == 255);
+    TEST_ASSERT_TRUE(phone::lightFor(phone::iconFor("telegram"), c));
+    TEST_ASSERT_TRUE(c[2] == 255 && c[0] == 0);
+    TEST_ASSERT_EQUAL(phone::ICON_CLAUDE, phone::iconFor("Claude"));
+    TEST_ASSERT_TRUE(phone::lightFor(phone::ICON_CLAUDE, c));
+}
+
+void test_speak_names() {
+    TEST_ASSERT_EQUAL(phone::SPEAK_NO, phone::speakFromName("no"));
+    TEST_ASSERT_EQUAL(phone::SPEAK_ALL, phone::speakFromName("all"));
+    TEST_ASSERT_EQUAL(-1, phone::speakFromName(""));
+}
+
 void test_join() {
     char out[40];
     TEST_ASSERT_TRUE(phone::parse("Banco:\nPago", &n));
@@ -69,6 +89,8 @@ int main() {
     UNITY_BEGIN();
     RUN_TEST(test_app_and_sender);
     RUN_TEST(test_icon_from_the_first_word);
+    RUN_TEST(test_light_colours);
+    RUN_TEST(test_speak_names);
     RUN_TEST(test_join);
     RUN_TEST(test_call_and_crlf);
     RUN_TEST(test_missing_parts);

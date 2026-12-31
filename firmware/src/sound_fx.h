@@ -9,9 +9,9 @@ bool playCameraClick();
 bool playHelloChime();
 // Alarm: three short beeps (~0.45 s) for reminders and pomodoro.
 bool playAlarmBeep();
-// A soft call of the owl or the cat, up to ~0.9 s (pet_voice.h).
+// A soft call of the owl, the cat or the otter (`style`: FaceStyle), up to ~0.9 s (pet_voice.h).
 namespace pet { enum class Call : uint8_t; }
-bool playPetCall(bool cat, pet::Call call);
+bool playPetCall(uint8_t style, pet::Call call);
 // One soft purr, out and in (~1.4 s), when the cat is stroked.
 bool playCatPurr();
 #endif

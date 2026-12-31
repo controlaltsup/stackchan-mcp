@@ -22,14 +22,14 @@ void setWhaleFace(WhaleFace face);  // Direct face control
 const char* getCurrentFaceName();
 
 // Which set of faces is drawn (30-dic, chosen in /status, saved in NVS
-// "face"/"style"): Stack-chan's own, the owl's (owl_face.h) or the cat's
-// (cat_face.h, which has the owl's moods and timing). The names used
+// "face"/"style"): Stack-chan's own, the owl's (owl_face.h), the cat's
+// (cat_face.h) or the otter's (otter_face.h); both have the owl's moods and timing. The names used
 // by /face, the dances, the touch sensor... are the same for all.
-enum FaceStyle : uint8_t { FACE_STYLE_OFFICIAL = 0, FACE_STYLE_OWL = 1, FACE_STYLE_CAT = 2 };
+enum FaceStyle : uint8_t { FACE_STYLE_OFFICIAL = 0, FACE_STYLE_OWL = 1, FACE_STYLE_CAT = 2, FACE_STYLE_OTTER = 3 };
 FaceStyle getFaceStyle();
 void setFaceStyle(FaceStyle style);
-const char* getFaceStyleName();  // "official", "owl" or "cat"
-// Owl and cat styles only: shows `face` for durationMs over whatever face is set (the
+const char* getFaceStyleName();  // "official", "owl", "cat" or "otter"
+// Owl, cat and otter styles only: shows `face` for durationMs over whatever face is set (the
 // cable was plugged in, the battery is low...) without changing it.
 // bothStyles: also with the official faces (30-dic, the pet).
 void showFaceMoment(WhaleFace face, uint32_t durationMs, bool bothStyles = false);
@@ -75,6 +75,7 @@ uint8_t setSubtitleSizePct(int pct);  // clamps, saves, redraws; returns the val
 // face, before any subtitle. An empty text takes it away. Its letter size
 // is chosen in /status, in percent of 16 px like the subtitles (NVS "phone"/"size").
 void showPhoneNotice(const char* text, phone::Icon icon, uint32_t durationMs);
+bool isPhoneNoticeShowing();  // the screen lights up for it even asleep
 static constexpr uint8_t PHONE_SIZE_MIN = 100;
 static constexpr uint8_t PHONE_SIZE_MAX = 250;
 static constexpr uint8_t PHONE_SIZE_DEFAULT = 175;

@@ -70,6 +70,7 @@ from .navidad import SCENE_WEIGHT as NAVIDAD_WEIGHT, Navidad, duo_colours
 from .news import (DEFAULT_NEWS_RSS, fetch_all_headlines, fetch_random_headline, normalize,
                    parse_answer, remember_told)
 from .notices import Notices, register_notices
+from .phone_voice import PhoneVoice
 from .photo_talk import PhotoTalk
 from .radio import set_dance_buttons
 from .robot_games import RobotGames
@@ -930,7 +931,7 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
         return result
 
     def play_line(robot: str, text: str, wav_path: Any = None) -> str:
-        duo.mark(f"hablar {robot}: {text[:30]}")
+        duo.mark(f"hablar {robot} ({len(text)} letras)")
         gain = get_volume(robot) / 100.0
         if abs(gain - 1.0) >= 0.01:
             if wav_path is None and prepare_wav is not None:
@@ -2263,6 +2264,10 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
     # Focused faces while Claude works (30-dic).
     claude_watch = ClaudeWatch(lambda r: duo.clients.get(r), AutopilotLock(
         os.path.join(tempfile.gettempdir(), "stackchan_claude_watch.json")))
+    # The notices of the phone, out loud (31-dic).
+    phone_voice = PhoneVoice(lambda r: duo.clients.get(r), stackchan_duo_say, AutopilotLock(
+        os.path.join(tempfile.gettempdir(), "stackchan_phone_voice.json")),
+        lambda: AutopilotLock().in_scene(), auto.in_quiet_hours)
 
     @mcp.tool()
     def stackchan_duo_pet(robot: str = "both", action: str = "status") -> str:
@@ -2332,6 +2337,8 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
         auto.jokes.start()
         if os.environ.get("STACKCHAN_CLAUDE_FACE", "1").strip() not in {"0", "false", "no"}:
             claude_watch.start()
+        if os.environ.get("STACKCHAN_PHONE_VOICE", "1").strip() not in {"0", "false", "no"}:
+            phone_voice.start()
 
     @mcp.tool()
     def stackchan_duo_morning(action: str = "status", robot: str = "A") -> str:

@@ -1,6 +1,8 @@
 #include "sound_fx.h"
 #include <Arduino.h>
 #include <math.h>
+#include "face_service.h"
+#include "otter_voice.h"
 #include "pet_voice.h"
 #include "playback_service.h"
 
@@ -49,15 +51,17 @@ bool playHelloChime() {
     return playPcmBuffer(buf, samples, "hello-chime-");
 }
 
-// The voice of the owl or the cat (pet_voice.h). The cat's love is its purr.
-bool playPetCall(bool cat, pet::Call call) {
+// The voice of the owl or the cat (pet_voice.h) or the otter (otter_voice.h). The cat's love is its purr.
+bool playPetCall(uint8_t style, pet::Call call) {
+    const bool cat = style == FACE_STYLE_CAT, otter = style == FACE_STYLE_OTTER;
     if (cat && call == pet::Call::LOVE) return playCatPurr();
     static_assert(FX_SAMPLE_RATE == pet::VOICE_RATE, "pet_voice.h renders at another rate");
-    const size_t samples = pet::callSamples(cat, call);
+    const size_t samples = otter ? pet::otterCallSamples(call) : pet::callSamples(cat, call);
     int16_t* buf = samples ? allocFx(samples) : nullptr;
     if (!buf) return false;
-    pet::renderCall(cat, call, buf + FX_LEAD_SAMPLES, samples);
-    return playPcmBuffer(buf, samples, cat ? "cat-call-" : "owl-call-");
+    if (otter) pet::renderOtterCall(call, buf + FX_LEAD_SAMPLES, samples);
+    else pet::renderCall(cat, call, buf + FX_LEAD_SAMPLES, samples);
+    return playPcmBuffer(buf, samples, otter ? "otter-call-" : cat ? "cat-call-" : "owl-call-");
 }
 
 // A purr is a train of small thumps, about 26 a second, out and in with the

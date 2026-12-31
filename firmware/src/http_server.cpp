@@ -815,7 +815,7 @@ static void handleAudioSessionStop() {
 // ────────────────────────────────────────────
 // POST /face
 // body: {"face": "calm"|"thinking"|"happy"|...} (names in face_names.cpp)
-//       and/or {"style": "official"|"owl"|"cat"} (saved)
+//       and/or {"style": "official"|"owl"|"cat"|"otter"} (saved)
 // → Switch face expression and/or the set of faces
 // ────────────────────────────────────────────
 static void handleFace() {
@@ -839,9 +839,10 @@ static void handleFace() {
     const char* face = doc["face"] | "";
     const char* style = doc["style"] | "";
     WhaleFace wf = WHALE_CALM;
-    const bool isOwl = strcmp(style, "owl") == 0, isCat = strcmp(style, "cat") == 0;
-    if (style[0] && !isOwl && !isCat && strcmp(style, "official") != 0) {
-        server.send(400, "application/json", "{\"success\":false,\"error\":\"style must be official, owl or cat\"}");
+    const bool isOwl = strcmp(style, "owl") == 0, isCat = strcmp(style, "cat") == 0,
+               isOtter = strcmp(style, "otter") == 0;
+    if (style[0] && !isOwl && !isCat && !isOtter && strcmp(style, "official") != 0) {
+        server.send(400, "application/json", "{\"success\":false,\"error\":\"style must be official, owl, cat or otter\"}");
         return;
     }
     const bool onlyStyle = style[0] && !face[0];
@@ -852,7 +853,7 @@ static void handleFace() {
     }
 
     wakeForCommand();
-    if (style[0]) setFaceStyle(isCat ? FACE_STYLE_CAT : isOwl ? FACE_STYLE_OWL : FACE_STYLE_OFFICIAL);
+    if (style[0]) setFaceStyle(isOtter ? FACE_STYLE_OTTER : isCat ? FACE_STYLE_CAT : isOwl ? FACE_STYLE_OWL : FACE_STYLE_OFFICIAL);
     if (!onlyStyle) setWhaleFace(wf);
     Serial.printf("[HTTP] POST /face -> %s %s\n", face, style);
     server.send(200, "application/json", "{\"success\":true}");
@@ -877,7 +878,8 @@ static bool rejectInVoiceBuild(const char* what) {
 
 // ────────────────────────────────────────────
 // GET /snapshot
-// → Capture JPEG from camera and return it
+// → Capture JPEG from camera and return it. light=1: adjust the exposure to the
+//   light first (up to ~4 s more; what it did is in GET /camera/tune "light").
 // ────────────────────────────────────────────
 static void handleSnapshot() {
     noteActivity(3000);
@@ -891,7 +893,8 @@ static void handleSnapshot() {
     uint8_t* jpgBuf = nullptr;
     size_t jpgLen = 0;
 
-    if (!captureJpeg(&jpgBuf, &jpgLen, 80)) {
+    const bool fitLight = server.hasArg("light") && server.arg("light") == "1";
+    if (!captureJpeg(&jpgBuf, &jpgLen, 80, fitLight)) {
         server.send(500, "application/json", "{\"success\":false,\"error\":\"capture failed\"}");
         return;
     }
@@ -1009,7 +1012,14 @@ static void handleCameraTune() {
             return;
         }
     }
-    String body = String("{\"success\":true,\"contrast\":") + contrast + ",\"exposure\":" + exposure + "}";
+    String body = String("{\"success\":true,\"contrast\":") + contrast + ",\"exposure\":" + exposure;
+    const CameraLightResult light = lastCameraLight();
+    if (light.frames) {
+        body += String(",\"light\":{\"before\":") + light.meanBefore + ",\"after\":" + light.meanAfter +
+                ",\"longer\":" + light.longer + ",\"dimmer\":" + light.dimmer +
+                ",\"frames\":" + light.frames + ",\"ms\":" + light.ms + "}";
+    }
+    body += "}";
     server.send(200, "application/json", body);
 }
 
@@ -1527,13 +1537,18 @@ static void handleSubtitle() {
 
 // ────────────────────────────────────────────
 // Phone notices (30-dic): POST /phone, sent by the Android phone over Wi-Fi
-//   text/plain "WhatsApp\nAna" → surprised face (owl style), a glow in the
-//   robot's colour and "WhatsApp: Ana" under the face. "Llamada\nAna" stays longer.
+//   text/plain "WhatsApp\nAna" → surprised face (owl style), the lights
+//   blinking in the colour of its kind and "WhatsApp: Ana" under the face.
+//   "Llamada\nAna" stays longer. The robot makes no sound, so it shows at any
+//   hour and asleep too.
 //   {"enabled":bool,"size_pct":100-250} → notices on/off (saved, on by default)
 //   and/or their letter size (saved, 175 %; shows a sample)
 //   {"font":"normal|redonda|comic|elegante|retro"} → their letters (saved; sample)
-// Only the app and the name: never the message. Not logged. Nothing is shown
-// from 23 to 8 or in sleep mode.
+//   {"speak":"no|app|all"} → what the PC says out loud (saved, "app")
+// GET /phone: the PC asks every moment whether there is something to say. The
+// notice is given for a minute, and not from 23 to 8 or in sleep mode; those sent
+// with /phone?said=1 never, because the PC says them itself (Claude's).
+// Only the app and the name: never the message. Not logged.
 // ────────────────────────────────────────────
 static constexpr uint32_t PHONE_NOTICE_MS = 8000;
 static constexpr uint32_t PHONE_CALL_MS = 20000;
@@ -1550,6 +1565,48 @@ bool phoneNoticesEnabled() {  // also used by status_service.cpp
         }
     }
     return s_phoneOn == 1;
+}
+
+static int8_t s_phoneSpeak = -1;  // phone::Speak; -1: not read from NVS yet
+
+const char* phoneSpeakName() {  // also used by status_service.cpp
+    if (s_phoneSpeak < 0) {
+        Preferences prefs;
+        uint8_t v = phone::SPEAK_APP;
+        if (prefs.begin("phone", true)) {
+            v = prefs.getUChar("speak", phone::SPEAK_APP);
+            prefs.end();
+        }
+        s_phoneSpeak = v <= phone::SPEAK_ALL ? v : phone::SPEAK_APP;
+    }
+    return phone::SPEAK_NAMES[s_phoneSpeak];
+}
+
+// The last notice, for the PC to say it. The number starts at random, so that a
+// restart does not repeat an old one.
+static constexpr uint32_t PHONE_SPEAK_MS = 60000;
+static phone::Notice s_toSay;
+static uint32_t s_toSayMs = 0;
+static uint32_t s_toSayId = 0;
+
+static void handlePhoneGet() {
+    JsonDocument doc;
+    doc["success"] = true;
+    doc["enabled"] = phoneNoticesEnabled();
+    doc["speak"] = phoneSpeakName();
+    doc["music"] = isMusicPlaying();
+    const uint32_t age = millis() - s_toSayMs;
+    if (s_toSay.app[0] && (age > PHONE_SPEAK_MS || !phoneNoticesEnabled())) s_toSay = phone::Notice();
+    if (s_toSay.app[0] && s_phoneSpeak != phone::SPEAK_NO && !isQuietHours() && !isSleepMode()) {
+        JsonObject n = doc["notice"].to<JsonObject>();
+        n["id"] = s_toSayId;
+        n["age_ms"] = age;
+        n["app"] = s_toSay.app;
+        if (s_phoneSpeak == phone::SPEAK_ALL) n["from"] = s_toSay.from;
+    }
+    String out;
+    serializeJson(doc, out);
+    server.send(200, "application/json", out);
 }
 
 static bool sdJsonRequest();  // defined with the SD files
@@ -1572,8 +1629,14 @@ static void handlePhone() {
         const bool hasEnabled = parsed && doc["enabled"].is<bool>();
         const bool hasSize = parsed && doc["size_pct"].is<int>();
         const char* font = parsed ? doc["font"] | "" : "";
-        if (!hasEnabled && !hasSize && !font[0]) {
-            sendJsonError(400, "give {\"enabled\": true|false}, {\"size_pct\": 100-250} and/or {\"font\": name}");
+        const char* speak = parsed ? doc["speak"] | "" : "";
+        if (!hasEnabled && !hasSize && !font[0] && !speak[0]) {
+            sendJsonError(400, "give {\"enabled\": true|false}, {\"size_pct\": 100-250}, {\"font\": name} and/or {\"speak\": name}");
+            return;
+        }
+        const int speakMode = phone::speakFromName(speak);
+        if (speak[0] && speakMode < 0) {
+            sendJsonError(400, "speak must be no, app or all");
             return;
         }
         if (font[0] && !setPhoneFont(font)) {
@@ -1587,7 +1650,18 @@ static void handlePhone() {
                 prefs.putUChar("on", (uint8_t)s_phoneOn);
                 prefs.end();
             }
-            if (!s_phoneOn) showPhoneNotice("", phone::ICON_OTHER, 0);
+            if (!s_phoneOn) {
+                showPhoneNotice("", phone::ICON_OTHER, 0);
+                startLedNotice(0, 0, 0, 0);
+            }
+        }
+        if (speak[0]) {
+            s_phoneSpeak = (int8_t)speakMode;
+            Preferences prefs;
+            if (prefs.begin("phone", false)) {
+                prefs.putUChar("speak", (uint8_t)speakMode);
+                prefs.end();
+            }
         }
         if (hasSize) setPhoneSizePct(doc["size_pct"].as<int>());
         if (hasSize || font[0]) showPhoneNotice("WhatsApp: Begoña", phone::ICON_WHATSAPP, 4000);  // to judge it on the robot
@@ -1600,8 +1674,6 @@ static void handlePhone() {
         return;
     }
     if (!phoneNoticesEnabled()) return sendPhoneSkipped("off");
-    if (isQuietHours()) return sendPhoneSkipped("quiet");
-    if (isSleepMode()) return sendPhoneSkipped("sleep");
     if (isFaceOverlayActive()) return sendPhoneSkipped("busy");  // photo, video or message on screen
     // Android updates the same notification several times in a row.
     static phone::Notice last;
@@ -1617,12 +1689,17 @@ static void handlePhone() {
     const uint32_t shownMs = call ? PHONE_CALL_MS : PHONE_NOTICE_MS;
     char text[sizeof(notice.app) + sizeof(notice.from) + 2];
     phone::joinNotice(notice, text, sizeof(text));
-    noteActivity(0);
-    showFaceMoment(WHALE_SURPRISED, shownMs);
+    if (!server.hasArg("said")) {
+        s_toSay = notice;
+        s_toSayMs = now;
+        s_toSayId = s_toSayId ? s_toSayId + 1 : esp_random();
+    }
+    if (!isQuietHours()) noteActivity(0);  // at night the screen stays dim
+    if (!isSleepMode()) showFaceMoment(WHALE_SURPRISED, shownMs);  // asleep it sleeps on
     showPhoneNotice(text, notice.icon, shownMs);
     uint8_t c[3] = {0, 80, 255};  // blue until the PC sends the own colour
-    getLedOwnColour(c);
-    startLedFlash(c[0], c[1], c[2], call ? 8000 : 2000, 1000);
+    if (!phone::lightFor(notice.icon, c)) getLedOwnColour(c);
+    startLedNotice(c[0], c[1], c[2], shownMs);
     Serial.println("[HTTP] POST /phone shown");
     server.send(200, "application/json", "{\"success\":true,\"shown\":true}");
 }
@@ -2472,6 +2549,7 @@ void initHttpServer() {
     httpServer.on("/subtitles",    HTTP_POST, handleSubtitles);
     httpServer.on("/subtitle",     HTTP_POST, handleSubtitle);
     httpServer.on("/phone",        HTTP_POST, handlePhone);
+    httpServer.on("/phone",        HTTP_GET,  handlePhoneGet);
     httpServer.on("/pet",          HTTP_GET,  handlePet);
     httpServer.on("/pet",          HTTP_POST, handlePet);
     httpServer.on("/claude",       HTTP_POST, handleClaude);

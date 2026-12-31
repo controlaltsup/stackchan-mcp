@@ -37,7 +37,21 @@ int lastCameraError();
 // Last captured JPEG (PSRAM copy, loop task only); nullptr if none yet.
 const uint8_t* lastPhoto(size_t* len, uint32_t* ageMs, uint32_t* seq);
 
-bool captureJpeg(uint8_t** outBuf, size_t* outLen, int quality = 80);
+// fitLight: first watch the light for up to ~4 s and adjust the exposure to it,
+// for this photo only (ignored inside a burst session: every start of the
+// camera goes back to the saved tuning).
+bool captureJpeg(uint8_t** outBuf, size_t* outLen, int quality = 80, bool fitLight = false);
+
+// What the last fitLight photo did; frames is 0 if there was none.
+struct CameraLightResult {
+    int frames = 0;
+    uint32_t ms = 0;
+    int meanBefore = 0;  // brightness 0-255 once settled, before adjusting
+    int meanAfter = 0;
+    int longer = 0;      // steps of longer exposure (0-2)
+    int dimmer = 0;      // steps of lower exposure (0-2)
+};
+CameraLightResult lastCameraLight();
 
 // GC0308 tuning (tanda 3, 18-dic), saved in NVS "camtune" and applied each
 // time the camera starts. contrast and exposure (AE target) go -2..2; 0 is the

@@ -8,6 +8,15 @@ from mcp_server.notices import MAX_CHARS, REPEAT_S, SAME_ROBOT_S, Notices, compo
 class FakeClient:
     def __init__(self):
         self.states = [{}]
+        self.info = {}      # older firmware
+        self.screen = []
+
+    def phone_info(self):
+        return self.info
+
+    def phone_notice(self, body):
+        self.screen.append(body)
+        return {"success": True, "shown": True}
 
     def playback_status(self, timeout=None):
         state = self.states.pop(0) if len(self.states) > 1 else self.states[0]
@@ -116,3 +125,74 @@ def test_compose():
     assert compose("Ya está el acta", "MARE") == "Aviso de MARE. Ya está el acta."
     assert compose("¡Listo!") == "Aviso. ¡Listo!"
     assert len(compose("palabra " * 100)) < MAX_CHARS + 20
+
+
+def new_firmware(rig, a="all", b="all"):
+    rig.clients["A"].info = {"enabled": True, "speak": a}
+    rig.clients["B"].info = {"enabled": True, "speak": b}
+
+
+def test_on_both_screens_and_one_voice(rig):
+    new_firmware(rig)
+    rig.notices.notify("Ya está el acta", "MARE", "tarea")
+    assert rig.clients["A"].screen == rig.clients["B"].screen == ["Claude\ntarea terminada (MARE). Ya está el acta"]
+    assert rig.spoken == [("A", "Claude ha terminado una tarea de MARE. Ya está el acta.")]
+
+
+def test_only_the_kind_is_said_if_so_chosen(rig):
+    new_firmware(rig, "app", "app")
+    rig.notices.notify("Ya está el acta", "", "paso")
+    assert rig.spoken == [("A", "Claude ha terminado un paso.")]
+
+
+def test_the_robot_that_may_speak_does(rig):
+    new_firmware(rig, "no", "app")
+    rig.notices.notify("Ya", kind="hilo")
+    assert rig.spoken == [("B", "Claude ha terminado un hilo.")]
+
+
+def test_no_voice_chosen(rig):
+    new_firmware(rig, "no", "no")
+    assert "sin voz" in rig.notices.notify("Ya", kind="hilo")
+    assert rig.spoken == [] and len(rig.clients["A"].screen) == 1
+
+
+def test_at_night_only_the_screen_and_once(rig):
+    new_firmware(rig)
+    rig.quiet = True
+    assert "pantalla" in rig.notices.notify("Ya", kind="tarea")
+    assert "ya se dio" in rig.notices.notify("Ya", kind="tarea")
+    assert rig.spoken == [] and len(rig.clients["B"].screen) == 1
+
+
+def test_asleep_only_the_screen(rig):
+    new_firmware(rig)
+    for c in rig.clients.values():
+        c.states = [{"sleep_mode": True}]
+    assert "sin voz" in rig.notices.notify("Ya", kind="tarea")
+    assert rig.spoken == [] and len(rig.clients["B"].screen) == 1
+
+
+def test_notices_switched_off(rig):
+    for c in rig.clients.values():
+        c.info = {"enabled": False, "speak": "all"}
+    assert "apagados" in rig.notices.notify("Ya", kind="tarea")
+    assert rig.spoken == [] and rig.clients["A"].screen == []
+
+
+def test_older_firmware_speaks_as_before(rig):
+    rig.notices.notify("Ya está", "MARE", "tarea")
+    assert rig.spoken == [("A", "Aviso de MARE. Ya está.")] and rig.clients["A"].screen == []
+
+
+def test_no_answer_is_not_older_firmware(rig):
+    def fail():
+        raise OSError()
+    for c in rig.clients.values():
+        c.phone_info = fail
+    rig.notices.notify("Ya está", "MARE", "tarea")
+    assert rig.spoken == [("A", "Claude ha terminado una tarea de MARE.")]
+
+
+def test_wrong_kind(rig):
+    assert "kind" in rig.notices.notify("Ya", kind="cosa")

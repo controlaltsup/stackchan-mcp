@@ -12,8 +12,9 @@ namespace phone {
 
 // What the first word says (30-dic, chosen by the person): a red telephone for
 // "Llamada", banknotes for "Banco", an envelope for "Gmail" and "Correo", a green
-// telephone for "WhatsApp", a paper plane for "Telegram" and a bell for the rest. Capitals do not matter.
-enum Icon : uint8_t { ICON_OTHER = 0, ICON_CALL, ICON_BANK, ICON_MAIL, ICON_WHATSAPP, ICON_TELEGRAM };
+// telephone for "WhatsApp", a paper plane for "Telegram",
+// an orange burst for "Claude" and a bell for the rest. Capitals do not matter.
+enum Icon : uint8_t { ICON_OTHER = 0, ICON_CALL, ICON_BANK, ICON_MAIL, ICON_WHATSAPP, ICON_TELEGRAM, ICON_CLAUDE };
 
 struct Notice {
     char app[161] = "";
@@ -34,7 +35,39 @@ inline Icon iconFor(const char* text) {
     if (startsWithIgnoringCase(text, "gmail") || startsWithIgnoringCase(text, "correo")) return ICON_MAIL;
     if (startsWithIgnoringCase(text, "whatsapp")) return ICON_WHATSAPP;
     if (startsWithIgnoringCase(text, "telegram")) return ICON_TELEGRAM;
+    if (startsWithIgnoringCase(text, "claude")) return ICON_CLAUDE;
     return ICON_OTHER;
+}
+
+// Colour of the lights while the notice shows (31-dic, chosen by the person).
+// False: none of its own, the robot's colour then.
+inline bool lightFor(Icon icon, uint8_t rgb[3]) {
+    uint32_t v;
+    switch (icon) {
+        case ICON_CALL:     v = 0xFF0000; break;
+        case ICON_BANK:     v = 0xFFB400; break;  // yellow on these LEDs
+        case ICON_TELEGRAM: v = 0x0050FF; break;
+        case ICON_MAIL:     v = 0xFFFFFF; break;
+        case ICON_WHATSAPP: v = 0x00FF20; break;
+        case ICON_CLAUDE:   v = 0xFF4800; break;  // orange
+        default: return false;
+    }
+    rgb[0] = (uint8_t)(v >> 16);
+    rgb[1] = (uint8_t)(v >> 8);
+    rgb[2] = (uint8_t)v;
+    return true;
+}
+
+// What the PC says out loud (8 to 23): nothing, "Tienes un WhatsApp", or also
+// what the second line has.
+enum Speak : uint8_t { SPEAK_NO = 0, SPEAK_APP, SPEAK_ALL };
+static const char* const SPEAK_NAMES[3] = {"no", "app", "all"};
+
+inline int speakFromName(const char* name) {
+    for (int i = 0; i < 3; ++i) {
+        if (strcmp(name, SPEAK_NAMES[i]) == 0) return i;
+    }
+    return -1;
 }
 
 // "app: from", or only the app.

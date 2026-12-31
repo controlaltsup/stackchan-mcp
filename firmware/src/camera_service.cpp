@@ -1,4 +1,5 @@
 #include "camera_service.h"
+#include "camera_light.h"
 #include "music_player.h"
 #include "mic_service.h"
 #include "grove_bus.h"
@@ -358,7 +359,65 @@ uint32_t cameraSessionIdleTimeoutMs() {
     return cameraSessionDeadlineMs - now;
 }
 
-bool captureJpeg(uint8_t** outBuf, size_t* outLen, int quality) {
+// ── Fitting the exposure to the light (31-dic) ──────
+static constexpr uint32_t FIT_LIGHT_MAX_MS = 4000;
+static CameraLightResult s_lastLight;
+
+CameraLightResult lastCameraLight() { return s_lastLight; }
+
+// Discards frames while the exposure settles and adjusts it. False only if the
+// camera gives no frame (each try waits 4 s: do not try again); with any other
+// problem the photo is taken with what there is. The registers go back to the
+// saved tuning by themselves the next time the camera starts.
+static bool fitCameraToLight() {
+    sensor_t* s = esp_camera_sensor_get();
+    if (!s || !s->set_reg || s->id.PID != GC0308_PID) return true;
+    camera_light::Fitter fitter;
+    CameraLightResult result;
+    const uint32_t start = millis();
+    bool adjusted = false;
+    bool gotFrame = true;
+    while (millis() - start < FIT_LIGHT_MAX_MS) {
+        camera_fb_t* fb = esp_camera_fb_get();
+        if (!fb) {
+            gotFrame = false;
+            break;
+        }
+        const camera_light::Brightness now = camera_light::measure(fb->buf, fb->len);
+        esp_camera_fb_return(fb);
+        result.frames++;
+        result.meanAfter = now.mean;
+        if (!adjusted) result.meanBefore = now.mean;
+        const camera_light::Step step = fitter.feed(now);
+        if (step == camera_light::Step::READY) break;
+        if (step == camera_light::Step::WAIT) continue;
+        adjusted = true;
+        int err = s->set_reg(s, 0xfe, 0xff, 0x00);  // page 0
+        if (step == camera_light::Step::LONGER) {
+            const uint16_t lines = camera_light::EXPOSURE_LINES[fitter.longer];
+            err |= s->set_reg(s, 0xea, 0xff, lines >> 8);    // exposure level 4
+            err |= s->set_reg(s, 0xeb, 0xff, lines & 0xff);
+            err |= s->set_reg(s, 0xec, 0xff, 0x30);          // allow up to level 4
+        } else {
+            err |= s->set_reg(s, 0xd3, 0xff,                 // AEC_TARGET_Y
+                              0x48 + 0x08 * s_camExposure - 0x10 * fitter.dimmer);
+        }
+        if (err) {
+            Serial.println("[CAM] Light: register write failed");
+            break;
+        }
+    }
+    result.ms = millis() - start;
+    result.longer = fitter.longer;
+    result.dimmer = fitter.dimmer;
+    s_lastLight = result;
+    Serial.printf("[CAM] Light: %d -> %d, longer %d, dimmer %d (%d frames, %u ms)\n",
+                  result.meanBefore, result.meanAfter, result.longer, result.dimmer,
+                  result.frames, (unsigned)result.ms);
+    return gotFrame;
+}
+
+bool captureJpeg(uint8_t** outBuf, size_t* outLen, int quality, bool fitLight) {
     if (!outBuf || !outLen) {
         return false;
     }
@@ -388,10 +447,20 @@ bool captureJpeg(uint8_t** outBuf, size_t* outLen, int quality) {
     }
     refreshCameraSessionDeadline();
 
+    bool cameraAlive = true;
+    if (fitLight) s_lastLight = CameraLightResult();
+    const bool fitting = fitLight && ownsCamera;
+    if (fitting) {
+        // Counts as a burst session meanwhile: the other tasks (sound stream,
+        // LEDs) keep off the I2C bus the camera is using.
+        cameraSessionActive = true;
+        cameraAlive = fitCameraToLight();
+    }
+
     bool captureOk = false;
     // With CAMERA_GRAB_WHEN_EMPTY, the driver captures one frame immediately
     // after esp_camera_fb_return(). Discard it to force a fresh capture.
-    camera_fb_t* stale = esp_camera_fb_get();
+    camera_fb_t* stale = cameraAlive ? esp_camera_fb_get() : nullptr;
     if (!stale) {
         Serial.println("[CAM] Stale flush failed");
         s_lastCameraError = ESP_ERR_TIMEOUT;
@@ -411,6 +480,7 @@ bool captureJpeg(uint8_t** outBuf, size_t* outLen, int quality) {
         }
     }
 
+    if (fitting) cameraSessionActive = false;
     const bool touchRestored = ownsCamera ? releaseCameraBus() : true;
 
     if (!captureOk || !touchRestored) {

@@ -66,6 +66,19 @@ void drawPlane(Canvas& c, int x, int y, int s) {
     c.fillTriangle(px(98), py(8), px(48), py(66), px(80), py(88), wing);
 }
 
+// Claude's orange burst: twelve uneven rays from the middle.
+template <typename Canvas>
+void drawBurst(Canvas& c, int x, int y, int s) {
+    static const int8_t RAYS[12][2] = {  // ends, in percent of the side from the middle
+        {3, -48}, {25, -39}, {42, -25}, {48, -3}, {42, 20}, {27, 41},
+        {2, 48}, {-23, 40}, {-41, 27}, {-48, 3}, {-43, -21}, {-24, -42}};
+    const uint16_t orange = c.color565(0xD9, 0x77, 0x57);
+    const float cx = x + s / 2.0f, cy = y + s / 2.0f;
+    for (const auto& ray : RAYS) {
+        c.drawWedgeLine(cx, cy, cx + s * ray[0] / 100.0f, cy + s * ray[1] / 100.0f, s * 0.055f, s * 0.035f, orange);
+    }
+}
+
 template <typename Canvas>
 void drawBell(Canvas& c, int x, int y, int s, uint16_t colour) {
     const int cx = x + s / 2, r = s * 27 / 100;
@@ -87,6 +100,7 @@ void drawIcon(Canvas& c, Icon icon, int x, int y, int s, uint16_t own) {
         case ICON_BANK:     drawBills(c, x, y, s); break;
         case ICON_MAIL:     drawEnvelope(c, x, y, s); break;
         case ICON_TELEGRAM: drawPlane(c, x, y, s); break;
+        case ICON_CLAUDE:   drawBurst(c, x, y, s); break;
         default:            drawBell(c, x, y, s, own); break;
     }
 }

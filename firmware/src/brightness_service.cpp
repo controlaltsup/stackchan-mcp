@@ -4,6 +4,7 @@
 #include <math.h>
 #include "config_loader.h"
 #include "camera_service.h"
+#include "face_service.h"
 #include "led_service.h"
 #include "idle_face.h"
 #include "reminder_service.h"
@@ -127,8 +128,11 @@ void updateBacklight() {
     const uint32_t now = millis();
     if (s_autoDim) readLight(now);
 
+    // A phone notice is seen at the normal level, also at night and asleep; then
+    // the screen goes back to what it had (31-dic, asked by the person).
+    const bool notice = isPhoneNoticeShowing();
     int target;
-    if (isSleepMode()) {
+    if (isSleepMode() && !notice) {
         target = 0;
     } else {
         target = s_display;
@@ -138,7 +142,7 @@ void updateBacklight() {
             if (target < floorLevel) target = floorLevel;          // never above the saved level
         }
         // An alarm in quiet hours keeps the night level (card readable, not glaring).
-        const bool night = isNightMode() || (isQuietHours() && isAlarmRinging());
+        const bool night = !notice && (isNightMode() || (isQuietHours() && isAlarmRinging()));
         if (night != s_lastNight) {  // night mode started or ended: apply now
             s_lastNight = night;
             s_dirty = true;

@@ -118,7 +118,7 @@ bool canSound() {
 
 bool isPetFace() { return getFaceStyle() != FACE_STYLE_OFFICIAL; }
 
-bool callNow(pet::Call call) { return playPetCall(getFaceStyle() == FACE_STYLE_CAT, call); }
+bool callNow(pet::Call call) { return playPetCall(getFaceStyle(), call); }
 
 void callSoon(pet::Call call, uint32_t delayMs, bool handsOff) {
     load();
@@ -192,7 +192,7 @@ void petCaress() {
         lastHungryMs = now;
         showSubtitle("Tengo hambre... ¿un churu?", 5000);
     }
-    // The owl hoots and the cat purrs, softly, and never at night.
+    // The owl hoots, the cat purrs and the otter chuckles, softly, and never at night.
     if (soundsOn && isPetFace() && canSound() &&
         (!lastHootMs || now - lastHootMs > HOOT_EVERY_MS)) {
         lastHootMs = now;

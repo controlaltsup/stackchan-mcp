@@ -463,6 +463,23 @@ class StackchanClient:
         res.raise_for_status()  # 404: older firmware
         return res.json()
 
+    def phone_info(self) -> dict:
+        """GET /phone (firmware 31-dic): what to say out loud and the last notice.
+        Empty with older firmware."""
+        res = self.request("get", f"{self.base_url}/phone", timeout=3.0)
+        if res.status_code in (404, 405):
+            return {}
+        res.raise_for_status()
+        return res.json()
+
+    def phone_notice(self, text: str) -> dict:
+        """Two lines on the screen, with their icon and lights. said=1: whoever sends
+        it also says it."""
+        res = self.request("post", f"{self.base_url}/phone?said=1", data=text.encode("utf-8"),
+                           headers={"Content-Type": "text/plain; charset=utf-8"}, timeout=3.0)
+        res.raise_for_status()
+        return res.json()
+
     def pet(self, churu: bool = False, wear: str = "") -> dict:
         """The robot as a pet (firmware 30-dic): state, a churu, clothes."""
         body: dict = {**({"churu": True} if churu else {}), **({"wear": wear} if wear else {})}

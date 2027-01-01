@@ -12,6 +12,11 @@
 static constexpr uint8_t AUDIO_VOLUME_MIN = 13;  // ~5 %: never fully silent
 
 void initAudioVolume();          // setup(), before the first sound
+// Work hours (1-ene: Mon-Thu 8:00-17:30, Fri 8:00-15:00): everything at
+// AUDIO_VOLUME_MIN, and the /status slider shows it. A change made in those
+// hours lasts until they end and is not saved; then the saved volume is back.
+// loop(), and setup() once the clock is set: follows the start and the end.
+void updateAudioVolume();
 uint8_t getAudioVolume();        // 13..255
 int getAudioVolumePct();         // 5..100
 // Clamps to AUDIO_VOLUME_MIN..255, applies it to M5.Speaker and saves it

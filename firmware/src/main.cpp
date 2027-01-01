@@ -159,6 +159,7 @@ void setup() {
     // Ready (17-dic): a short rainbow on the LEDs and a hello chime, the
     // chime only outside quiet hours (23-8; played if the clock is unknown).
     const bool timeOk = waitForTime(1500);
+    updateAudioVolume();  // work hours: before the chime
     if (!isQuietHours()) {
         ledBootRainbow(1500);
         petHello();
@@ -174,6 +175,7 @@ void setup() {
 }
 
 void loop() {
+    updateAudioVolume();
     updateCameraService();
     // The GC0308 owns the internal I2C pins during a burst session. The BSP
     // update polls the top touch sensor on that bus, so leave it paused until

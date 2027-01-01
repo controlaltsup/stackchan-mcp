@@ -94,27 +94,35 @@ def format_speech_confirmation(text: str) -> str:
     return f"🗣️ Stack-chan is saying: \"{preview}{suffix}\""
 
 
-def _subtitle_pieces(text: str, limit: int = 64) -> list[str]:
-    """Split a sentence into pieces that fit the robot's two subtitle lines."""
+SUBTITLE_LINES = 3  # the robot draws up to three (1-ene; the PC only filled two)
+
+
+def _subtitle_pieces(text: str, per_line: int = 38) -> list[str]:
+    """Split a sentence into pieces that fill at most the robot's three subtitle
+    lines, wrapped by whole words as it does (firmware/src/text_wrap.h)."""
     pieces: list[str] = []
-    cur = ""
+    cur: list[str] = []
+    lines, used = 1, 0
     for word in text.split():
-        if cur and len(cur) + 1 + len(word) > limit:
-            pieces.append(cur)
-            cur = word
-        else:
-            cur = f"{cur} {word}" if cur else word
+        # Letters outside ASCII may be drawn twice as wide in the robot's font:
+        # counting them as two never makes a fourth line, which would be lost.
+        width = sum(1 if ch.isascii() else 2 for ch in word)
+        if used and used + 1 + width > per_line:
+            lines, used = lines + 1, 0
+        if cur and lines > SUBTITLE_LINES:
+            pieces.append(" ".join(cur))
+            cur, lines, used = [], 1, 0
+        cur.append(word)
+        used += width + (1 if used else 0)
     if cur:
-        pieces.append(cur[:limit * 2])
+        pieces.append(" ".join(cur))
     return pieces
 
 
-def _subtitle_limit(size_pct: int) -> int:
-    """Characters per piece for the robot's two subtitle lines at this letter
-    size (16 px font, 8 px per letter at 100 %, 308 px usable): 64 at up to
-    ~110 %, fewer when the letters are bigger (set from /status)."""
-    per_line = int(308 / (8 * max(50, size_pct) / 100))
-    return max(20, min(64, 2 * per_line - 6))
+def _subtitle_line(size_pct: int) -> int:
+    """Letters per subtitle line at this letter size (16 px font, 8 px per
+    letter at 100 %, 308 px usable; the size is set from /status)."""
+    return int(308 / (8 * max(50, size_pct) / 100))
 
 
 # 24-dic: subtitles came out before the voice (both robots). The robot first
@@ -176,7 +184,7 @@ def _start_subtitles(client: Any, text: str, delay: float = 1.0, *,
                 return  # never started (or already over): no subtitle
             time.sleep(delay)  # roughly when the voice is heard
             size = client.subtitle_size_cached() if hasattr(client, "subtitle_size_cached") else 100
-            pieces = _subtitle_pieces(text, _subtitle_limit(size))
+            pieces = _subtitle_pieces(text, _subtitle_line(size))
             chars = max(1, sum(len(p) for p in pieces))
             per_char_ms = 75.0
             if audio_seconds and audio_seconds > 0.3:

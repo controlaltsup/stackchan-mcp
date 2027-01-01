@@ -14,8 +14,11 @@ as a video (video.py). Without them, it just tells it.
   STACKCHAN_WEATHER_ASK="1"            0 = never ask
   STACKCHAN_WEATHER_ASK_PLACE="Lugo"   town, or "name: latitude, longitude";
                                        empty = STACKCHAN_WEATHER_PLACE; none = never ask.
-                                       It can also be the only line of .env.tiempo, next
+                                       It can also be a line of .env.tiempo, next
                                        to .env (git ignores both: this repository is public)
+  STACKCHAN_WEATHER_METEOGALICIA="27028"  INE code of a Galician municipality, in .env or
+                                       .env.tiempo: MeteoGalicia's forecast (1-ene), and
+                                       Open-Meteo's for the place above only if it fails
   STACKCHAN_WEATHER_ASK_HOURS="10-22"  hours in which it may ask
 """
 
@@ -59,15 +62,16 @@ def in_work_hours(now: datetime) -> bool:
     return WORK_START <= now.hour * 60 + now.minute < WORK_END.get(now.weekday(), 0)
 
 
-def configured_place() -> str:
-    value = os.environ.get("STACKCHAN_WEATHER_ASK_PLACE", "").strip()
+def setting(name: str) -> str:
+    """From .env or, if it is not there, from .env.tiempo."""
+    value = os.environ.get(name, "").strip()
     if not value:
         with contextlib.suppress(OSError, UnicodeDecodeError):
             for line in ENV_FILE.read_text(encoding="utf-8-sig").splitlines():
                 key, _, rest = line.partition("=")
-                if key.strip() == "STACKCHAN_WEATHER_ASK_PLACE":
+                if key.strip() == name:
                     value = rest.strip().strip("\"'")
-    return value or os.environ.get("STACKCHAN_WEATHER_PLACE", "")
+    return value
 
 
 def parse_place(value: str) -> tuple[str, str]:
@@ -110,7 +114,8 @@ def describe_hours(when: str, hours: list[tuple]) -> str:
     codes = [int(h[0]) for h in hours if h[0] is not None]
     sky, wet = weather.SKY.get(max(codes), ("", False)) if codes else ("", False)
     low, high = weather.degrees(min(temps)), weather.degrees(max(temps))
-    degrees = f"unos {low} grados" if low == high else f"entre {low} y {high} grados"
+    mean = weather.degrees(sum(temps) / len(temps))
+    degrees = f"unos {low} grados" if low == high else f"entre {low} y {high} grados, con {mean} de media"
     text = f"{when}, {sky}, {degrees}." if sky else f"{when}, {degrees}."
     if wet or max((h[2] or 0 for h in hours), default=0) >= 50:
         text += " Llévate el paraguas."
@@ -152,7 +157,10 @@ class WeatherOffer:
         self.parse = parse
         self.state_file = state_file
         self.enabled = os.environ.get("STACKCHAN_WEATHER_ASK", "1").strip().lower() not in {"0", "false", "no"}
-        self.name, self.place = parse_place(configured_place())
+        self.name, self.place = parse_place(setting("STACKCHAN_WEATHER_ASK_PLACE")
+                                            or os.environ.get("STACKCHAN_WEATHER_PLACE", ""))
+        self.concello = setting("STACKCHAN_WEATHER_METEOGALICIA")
+        self.source = "MeteoGalicia" if self.concello else "Open-Meteo"
         self.hours = parse_hours(os.environ.get("STACKCHAN_WEATHER_ASK_HOURS", ""), (10, 22))
         self.next_try = 0.0  # monotonic
 
@@ -190,6 +198,22 @@ class WeatherOffer:
         self.postpone(30.0)  # look at the clock and the file less often
         return False
 
+    # ---- the forecast ---------------------------------------------------------
+
+    def read(self) -> list[tuple[str, str]]:
+        """Both days, from MeteoGalicia if it is set up; Open-Meteo if it fails."""
+        now = datetime.now()
+        if self.concello:
+            try:
+                days = describe(weather.meteogalicia_hourly(self.concello), now)
+                self.source = "MeteoGalicia"
+                return days
+            except Exception as exc:  # noqa: BLE001 - off, or it changed its format
+                voice_log(f"tiempo: MeteoGalicia no responde bien ({type(exc).__name__}: {str(exc)[:120]}), "
+                          "uso Open-Meteo")
+        self.source = "Open-Meteo"
+        return forecast(self.place, now)
+
     # ---- the icon -------------------------------------------------------------
 
     def show_icon(self, robot: str, icon: str) -> bool:
@@ -225,7 +249,7 @@ class WeatherOffer:
             self.postpone(300.0)
             return f"tiempo omitido ({robot}: micro ocupado)"
         try:
-            days = forecast(self.place, datetime.now())
+            days = self.read()
         except Exception as exc:  # noqa: BLE001 - no internet, odd answer...
             self.postpone(NO_FORECAST_S)
             voice_log(f"tiempo: sin previsión ({type(exc).__name__})")
@@ -252,7 +276,7 @@ class WeatherOffer:
                 shown += self.show_icon(robot, icon)
                 auto._speak(robot, text, "tranquilo")
             self._save(told=True)
-            return f"tiempo ({robot}): contado, {shown} de {len(days)} iconos ({', '.join(i for _, i in days)})"
+            return f"tiempo ({robot}): contado, {shown} de {len(days)} iconos ({', '.join(i for _, i in days)}), de {self.source}"
         auto._speak(robot, "Vale, otro rato." if answer == "no" else
                     "No te he entendido. Luego te lo vuelvo a preguntar.", "tranquilo")
         return f"tiempo ({robot}): respuesta «{transcript}» → {'no' if answer == 'no' else 'no entendida'}"
@@ -271,4 +295,4 @@ class WeatherOffer:
         else:
             when = "pendiente de preguntar hoy"
         return (f"🌦️ Ofrecer el tiempo{f' de {self.name}' if self.name else ''}: {when} "
-                f"(de {self.hours[0]} a {self.hours[1]} h, fuera del horario laboral).")
+                f"(de {self.hours[0]} a {self.hours[1]} h, fuera del horario laboral). Previsión de {self.source}.")

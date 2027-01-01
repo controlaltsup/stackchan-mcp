@@ -16,10 +16,11 @@ FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 # WMO weather codes -> (what the day will be like, does it already say it rains)
 SKY = {
     0: ("cielo despejado", False), 1: ("casi despejado", False), 2: ("nubes y claros", False),
-    3: ("cielo cubierto", False), 45: ("niebla", False), 48: ("niebla helada", False),
+    3: ("cielo cubierto", False), 5: ("calima", False), 45: ("niebla", False), 48: ("niebla helada", False),
     51: ("algo de llovizna", True), 53: ("llovizna", True), 55: ("bastante llovizna", True),
     56: ("llovizna helada", True), 57: ("llovizna helada", True),
     61: ("lluvia suave", True), 63: ("lluvia", True), 65: ("lluvia fuerte", True),
+    68: ("aguanieve", True), 89: ("granizo", True),
     66: ("lluvia helada", True), 67: ("lluvia helada fuerte", True),
     71: ("algo de nieve", True), 73: ("nieve", True), 75: ("mucha nieve", True), 77: ("algo de nieve", True),
     80: ("chubascos", True), 81: ("chubascos", True), 82: ("chubascos fuertes", True),
@@ -80,3 +81,60 @@ def today(place: str, timeout: float = WEATHER_TIMEOUT) -> str:
                  "precipitation_probability_max,wind_gusts_10m_max"})
     resp.raise_for_status()
     return describe(resp.json().get("daily") or {})
+
+
+# ---- MeteoGalicia (1-ene): hour by hour for each Galician municipality, no key --
+# https://meteo-estaticos.xunta.gal/datosred/infoweb/meteo/docs/rss/JSON_Pred_Horaria_Concello_es.pdf
+
+METEOGALICIA_URL = "https://servizos.meteogalicia.gal/mgrss/predicion"
+# Its sky codes without the hundreds (1xx by day, 2xx by night) -> WMO code.
+METEOGALICIA_SKY = {
+    1: 0, 2: 1, 3: 2, 4: 2, 5: 3, 6: 45, 7: 81, 8: 81, 9: 85, 10: 53, 11: 63, 12: 73, 13: 95,
+    14: 45, 15: 45, 16: 3, 17: 61, 18: 80, 19: 95, 20: 68, 21: 89, 22: 80, 23: 85, 24: 5, 25: 3,
+}
+
+
+def _known(value: float | None) -> float | None:
+    return None if value is None or value == -9999 else value
+
+
+def meteogalicia_wind(code: int | None) -> int | None:
+    """km/h that stand for a wind code: light, moderate, strong (mean over 40) or
+    very strong (over 70), eight directions each from 301; 299-300 is calm."""
+    if _known(code) is None:
+        return None
+    return 0 if code <= 300 else (15, 30, 60, 80)[min(3, (code - 301) // 8)]
+
+
+def _part_of_day(hour: int) -> str:
+    return "manha" if hour < 14 else "tarde" if hour < 21 else "noite"
+
+
+def meteogalicia_hourly(concello: str, timeout: float = WEATHER_TIMEOUT) -> dict:
+    """Forecast of a municipality (its INE code) as an Open-Meteo "hourly" block.
+    The chance of rain comes from the daily forecast, by morning, afternoon and
+    night; if that one fails, it is left unknown."""
+    resp = requests.get(f"{METEOGALICIA_URL}/jsonPredHorariaConcellos.action",
+                        params={"idConc": concello}, timeout=timeout)
+    resp.raise_for_status()
+    hours = [h for day in resp.json()["predHoraria"]["listaPredDiaHoraria"] for h in day["listaPredHora"]]
+    rain: dict[str, dict] = {}
+    try:
+        daily = requests.get(f"{METEOGALICIA_URL}/jsonPredConcellos.action",
+                             params={"idConc": concello}, timeout=timeout)
+        daily.raise_for_status()
+        rain = {d["dataPredicion"][:10]: d.get("pchoiva") or {}
+                for d in daily.json()["predConcello"]["listaPredDiaConcello"]}
+    except (requests.RequestException, ValueError, KeyError, TypeError):
+        pass
+    sky = [_known(h.get("icoCeo")) for h in hours]
+    return {
+        "time": [h["dataPredicion"] for h in hours],
+        "weather_code": [None if c is None else METEOGALICIA_SKY.get(c % 100) for c in sky],
+        "temperature_2m": [_known(h.get("tMedia")) for h in hours],
+        "precipitation_probability": [
+            _known(rain.get(h["dataPredicion"][:10], {}).get(_part_of_day(int(h["dataPredicion"][11:13]))))
+            for h in hours],
+        "wind_gusts_10m": [meteogalicia_wind(h.get("icoVento")) for h in hours],
+        "is_day": [int(c is None or c < 200) for c in sky],
+    }

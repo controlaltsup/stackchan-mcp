@@ -84,11 +84,12 @@ def test_work_hours():
 def test_describe_uses_only_what_is_left_of_today():
     data = hourly(temp=12.0)
     data["weather_code"][9], data["temperature_2m"][9] = 65, 3.0  # this morning: gone
-    data["weather_code"][30], data["temperature_2m"][30] = 61, 15.0
+    data["weather_code"][30] = 61
+    data["temperature_2m"][30:38] = [15.0] * 8
     data["wind_gusts_10m"][31] = 70
     assert describe(data, FRIDAY) == [
         ("Hoy, cielo cubierto, unos 12 grados.", "nube_hoy"),
-        ("Mañana, lluvia suave, entre 12 y 15 grados. Llévate el paraguas. Y ojo, que sopla mucho viento.",
+        ("Mañana, lluvia suave, entre 12 y 15 grados, con 13 de media. Llévate el paraguas. Y ojo, que sopla mucho viento.",
          "lluvia_manana")]
     assert describe(data, FRIDAY.replace(hour=23))[0][0].startswith("Lo que queda de hoy, ")
 
@@ -205,3 +206,60 @@ def test_once_told_not_again_until_tomorrow(offer, monkeypatch):
             return super().today() + timedelta(days=1)
     monkeypatch.setattr(mod, "date", Tomorrow)
     assert offer().due()
+
+
+# ---- MeteoGalicia ---------------------------------------------------------------
+
+def galicia(monkeypatch, sky, wind=306, rain=None, day="2027-01-01"):
+    """Answers like the real ones; `sky`: code by hour of the two days."""
+    first = datetime.fromisoformat(day)
+    hours = [{"dataPredicion": (first + timedelta(hours=h)).strftime("%Y-%m-%dT%H:00:00"),
+              "icoCeo": sky(h), "icoVento": wind, "tMedia": 10 + h // 24} for h in range(48)]
+    asked = []
+
+    def get(url, params, timeout):
+        asked.append((url.rsplit("/", 1)[1], params.get("idConc")))
+        if "Horaria" in url:
+            data = {"predHoraria": {"listaPredDiaHoraria": [
+                {"dia": d, "listaPredHora": hours[d * 24:d * 24 + 24]} for d in (0, 1)]}}
+        elif rain is None:
+            raise mod.weather.requests.ConnectionError("down")
+        else:
+            data = {"predConcello": {"listaPredDiaConcello": [
+                {"dataPredicion": hours[d * 24]["dataPredicion"], "pchoiva": rain} for d in (0, 1)]}}
+        return SimpleNamespace(json=lambda: data, raise_for_status=lambda: None)
+    monkeypatch.setattr(mod.weather.requests, "get", get)
+    return asked
+
+
+def test_meteogalicia_first(offer, monkeypatch, tmp_path):
+    (tmp_path / ".env.tiempo").write_text("STACKCHAN_WEATHER_METEOGALICIA=27028\n", encoding="utf-8")
+    asked = galicia(monkeypatch, lambda h: 211 if h == 22 else 205 if h < 24 else 108)
+    o = offer("Sí, sí.")
+    assert o.play("A").endswith("de MeteoGalicia") and ("jsonPredHorariaConcellos.action", "27028") in asked
+    assert o.auto.said == ["Hoy, lluvia, unos 10 grados. Llévate el paraguas.",
+                           "Mañana, chubascos, unos 11 grados. Llévate el paraguas."]
+
+
+def test_meteogalicia_rain_chance_wind_and_missing_values(monkeypatch):
+    galicia(monkeypatch, lambda h: 201 if h < 24 else -9999, wind=322, rain={"manha": 5, "tarde": -9999, "noite": 60})
+    days = describe(mod.weather.meteogalicia_hourly("27028"), FRIDAY)
+    assert days[0] == ("Hoy, cielo despejado, unos 10 grados. Llévate el paraguas. Y ojo, que sopla mucho viento.",
+                       "viento_hoy")
+    assert days[1][0].startswith("Mañana, unos 11 grados.")
+
+
+def test_meteogalicia_down_uses_open_meteo(offer, monkeypatch):
+    monkeypatch.setenv("STACKCHAN_WEATHER_METEOGALICIA", "27028")
+    for answer in ({}, {"predHoraria": {"listaPredDiaHoraria": []}}):
+        monkeypatch.setattr(mod.weather.requests, "get", lambda *a, answer=answer, **k: SimpleNamespace(
+            json=lambda: answer, raise_for_status=lambda: None))
+        o = offer()
+        assert o.read()[0][0] == "Hoy, sol." and o.source == "Open-Meteo"
+
+
+def test_every_meteogalicia_code_has_a_phrase():
+    assert sorted(mod.weather.METEOGALICIA_SKY) == list(range(1, 26))
+    assert set(mod.weather.METEOGALICIA_SKY.values()) <= set(mod.weather.SKY)
+    assert [mod.weather.meteogalicia_wind(c) for c in (-9999, 299, 301, 308, 309, 316, 317, 324, 325, 332)] == [
+        None, 0, 15, 15, 30, 30, 60, 60, 80, 80]

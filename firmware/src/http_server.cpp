@@ -1553,7 +1553,7 @@ static void handleSubtitle() {
 // ?after=<id>: the one that came after that, so that several messages in a row
 // are all said (the last four are kept). Without it, the newest. Not logged.
 // ────────────────────────────────────────────
-static constexpr uint32_t PHONE_NOTICE_MS = 8000;
+static constexpr uint32_t PHONE_NOTICE_MS = 12000;
 static constexpr uint32_t PHONE_CALL_MS = 20000;
 static constexpr uint32_t PHONE_REPEAT_MS = 10000;
 static int8_t s_phoneOn = -1;  // -1: not read from NVS yet

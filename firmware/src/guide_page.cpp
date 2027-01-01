@@ -146,7 +146,7 @@ main tr.me td{color:var(--ok)}
 <tr><td>1 min sin usarlo</td><td>Cara dormida; los LEDs se apagan y vuelven al hablar o tocar</td></tr>
 <tr><td>5 min sin usarlo</td><td>Mira al frente y se queda quieto. Un toque o una orden lo despierta</td></tr>
 <tr><td>Modo dormir (se lo pides a Claude)</td><td>Pantalla y LEDs apagados. Un toque en la cabeza lo despierta</td></tr>
-<tr><td>Pasar una tarjeta NFC por el lector</td><td>Sale en la pantalla con el estilo retro del arranque (fondo negro, verde, «&gt; ») mientras la tarjeta está en el lector (al menos 1 s y hasta ~1 s tras quitarla); también queda en /status («Tarjetas NFC») y Claude lo puede leer</td></tr>
+<tr><td>Pasar una tarjeta NFC por el lector</td><td>Sale en la pantalla con el estilo retro del arranque (fondo negro, verde, «&gt; ») mientras la tarjeta está en el lector (al menos 1 s y hasta ~1 s tras quitarla). Muestra «ID» con el identificador de la tarjeta, el tipo de chip (por ejemplo NTAG215) y, debajo, el contenido guardado cuando se puede leer (un texto, una dirección web, el nombre de un contacto, «Datos de Wi-Fi», una app…). Si la primera lectura falla, lo reintenta mientras la tarjeta siga puesta. Las tarjetas sin contenido (como las MIFARE Classic) muestran solo el ID y el tipo. También queda en /status («Tarjetas NFC») y Claude lo puede leer</td></tr>
 </table>
 <p><small>En diálogos y en el modo automático hace como mucho un gesto de cabeza cada 20 s. Al arrancar saluda con un sonido corto y un arcoíris de LEDs (sin sonido de 23 a 8). Al encender, enseña en la pantalla «Hola, soy» y su nombre.</small></p>
 <h3>Botones</h3>

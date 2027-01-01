@@ -1,7 +1,8 @@
 #pragma once
 // Phone notices (30-dic): what the Android phone sends to POST /phone.
 // Plain text so a name with quotes cannot break it: first line the app (or
-// "Llamada"), second line who it is from. No Arduino here: tested on the PC.
+// "Llamada"), second line who it is from, and from the third on the message, which
+// is only said out loud, never shown. No Arduino here: tested on the PC.
 #include <ctype.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -19,6 +20,7 @@ enum Icon : uint8_t { ICON_OTHER = 0, ICON_CALL, ICON_BANK, ICON_MAIL, ICON_WHAT
 struct Notice {
     char app[161] = "";
     char from[161] = "";
+    char text[401] = "";
     Icon icon = ICON_OTHER;
 };
 
@@ -59,7 +61,7 @@ inline bool lightFor(Icon icon, uint8_t rgb[3]) {
 }
 
 // What the PC says out loud (8 to 23): nothing, "Tienes un WhatsApp", or also
-// what the second line has.
+// who it is from and the message.
 enum Speak : uint8_t { SPEAK_NO = 0, SPEAK_APP, SPEAK_ALL };
 static const char* const SPEAK_NAMES[3] = {"no", "app", "all"};
 
@@ -120,7 +122,7 @@ inline bool sameIgnoringCase(const char* a, const char* b) {
     return *a == *b;
 }
 
-// False if there is no app name. Lines after the second are ignored.
+// False if there is no app name. The lines after the second are one text.
 inline bool parse(const char* body, Notice* out) {
     *out = Notice();
     const char* end = body + strcspn(body, "\r\n");
@@ -129,7 +131,10 @@ inline bool parse(const char* body, Notice* out) {
     // One line break only: an empty sender must not pick up a later line.
     if (*end == '\r') ++end;
     if (*end == '\n') ++end;
-    cleanLine(end, strcspn(end, "\r\n"), out->from, sizeof(out->from));
+    const size_t fromLen = strcspn(end, "\r\n");
+    cleanLine(end, fromLen, out->from, sizeof(out->from));
+    end += fromLen;
+    cleanLine(end, strlen(end), out->text, sizeof(out->text));
     // "WhatsApp / WhatsApp" (Android's group summary): the name once is enough.
     if (sameIgnoringCase(out->app, out->from)) out->from[0] = '\0';
     out->icon = iconFor(out->app);

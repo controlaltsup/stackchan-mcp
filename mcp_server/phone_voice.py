@@ -3,7 +3,7 @@
 The phone sends its notices to the robots (POST /phone, MacroDroid). They have no
 voice of their own, so this asks them (GET /phone) and one of them speaks, never
 both. What is said is chosen in /status, each robot its own: nothing, only the kind
-("Tienes un WhatsApp") or also what the notice shows. From 23 to 8 and asleep the
+("Tienes un WhatsApp") or who it is from and the message. From 23 to 8 and asleep the
 robots do not hand the notice over. Nothing of a notice is written in the logs; to be
 spoken it goes to the voice service, like everything the robots say.
 """
@@ -28,11 +28,12 @@ OFFLINE_S = 60.0     # a robot that is off, or with older firmware, is left alon
 BUSY_S = 5.0         # one that was only slow to answer
 MAX_AGE_S = 60.0     # an older notice is not news any more
 MAX_AGE_CALL_S = 18.0
-REPEAT_S = 60.0      # a chat with many messages: the same sentence once a minute
+REPEAT_S = 30.0      # a chat with many messages: the same sentence every 30 s at most
 REPEAT_CALL_S = 20.0
 MIC_WAIT_S = 6.0     # somebody may be giving an order; a television never stops
 MIC_BUSY = ("trigger", "record", "send")
 MAX_CHARS = 160
+MAX_TEXT = 300       # of the message: about twenty seconds
 
 
 def _split(app: str, sender: str) -> tuple[str, str]:
@@ -42,11 +43,11 @@ def _split(app: str, sender: str) -> tuple[str, str]:
     return app.strip(" :"), sender.strip()
 
 
-def _clean(text: str) -> str:
+def _clean(text: str, limit: int = MAX_CHARS) -> str:
     text = re.sub(r"\(\d+ mensajes?[^)]*\)", "", text)  # "Ana (3 mensajes)"
     text = " ".join(re.sub(r"https?://\S+", "un enlace", text).split())
-    if len(text) > MAX_CHARS:
-        text = text[:MAX_CHARS].rsplit(" ", 1)[0].rstrip(",;:")
+    if len(text) > limit:
+        text = text[:limit].rsplit(" ", 1)[0].rstrip(",;:")
     return text.rstrip(".")
 
 
@@ -54,10 +55,21 @@ def is_call(app: str) -> bool:
     return app.casefold().startswith("llamada")
 
 
-def phrase(app: str, sender: str = "", read: bool = False) -> str:
-    """What the robot says. read: also what the notice shows."""
+def _message(sender: str, text: str) -> str:
+    """The message ready to be said: without the name in front if it has it already."""
+    text = _clean(text, MAX_TEXT)
+    if sender and text.casefold().startswith(sender.casefold() + ":"):
+        text = text[len(sender) + 1:].strip()
+    if not text or text.casefold() == sender.casefold():
+        return ""
+    return text if text[-1] in "?!…" else text + "."
+
+
+def phrase(app: str, sender: str = "", read: bool = False, text: str = "") -> str:
+    """What the robot says. read: also who it is from and the message."""
     app, sender = _split(app, sender)
     what = _clean(sender) if read else ""
+    message = _message(what, text) if read else ""
     key = app.casefold()
     if key.startswith("llamada perdida"):
         return f"Tienes una llamada perdida de {what}." if what else "Tienes una llamada perdida."
@@ -66,11 +78,14 @@ def phrase(app: str, sender: str = "", read: bool = False) -> str:
     for start, one in (("whatsapp", "un WhatsApp"), ("telegram", "un Telegram"),
                        ("gmail", "un correo"), ("correo", "un correo")):
         if key.startswith(start):
+            if message:
+                return f"{one[3:][0].upper()}{one[4:]} de {what}: {message}" if what else f"Tienes {one}: {message}"
             return f"Tienes {one} de {what}." if what else f"Tienes {one}."
+    rest = " ".join(part for part in (f"{what}." if what else "", message) if part)
     if key.startswith("banco"):
-        return f"Aviso del banco. {what}." if what else "Tienes un aviso del banco."
+        return f"Aviso del banco. {rest}" if rest else "Tienes un aviso del banco."
     app = _clean(app)[:40]
-    return f"Aviso de {app}. {what}." if what else f"Tienes un aviso de {app}."
+    return f"Aviso de {app}. {rest}" if rest else f"Tienes un aviso de {app}."
 
 
 class PhoneVoice:
@@ -110,12 +125,12 @@ class PhoneVoice:
             except Exception as exc:
                 logger.debug("Phone voice: %s", type(exc).__name__)
 
-    def _ask(self, robot: str) -> dict[str, Any]:
+    def _ask(self, robot: str, after: int = 0) -> dict[str, Any]:
         client = self.clients(robot)
         if client is None or self.clock() < self.offline_until.get(robot, 0.0):
             return {}
         try:
-            return client.phone_info() or {}
+            return client.phone_info(after) or {}
         except Exception as exc:
             slow = isinstance(exc, requests.Timeout) and not isinstance(exc, requests.ConnectTimeout)
             self.offline_until[robot] = self.clock() + (BUSY_S if slow else OFFLINE_S)
@@ -124,7 +139,7 @@ class PhoneVoice:
     def tick(self) -> None:
         order = ("A", "B") if self.last_robot == "B" else ("B", "A")  # they take turns
         for robot in order:
-            info = self._ask(robot)
+            info = self._ask(robot, self.seen.get(robot, 0))
             notice = info.get("notice")
             if not isinstance(notice, dict) or not notice.get("app"):
                 continue
@@ -136,21 +151,27 @@ class PhoneVoice:
             call = is_call(app)
             age = float(notice.get("age_ms") or 0) / 1000.0
             until = self.clock() + (MAX_AGE_CALL_S if call else MAX_AGE_S) - age
-            text = phrase(app, sender, read=info.get("speak") == "all")
-            # The same notice reaches both robots, and they may say it in
-            # different words: what counts is its first line.
-            keys = (text, "app:" + app.casefold())
+            full = info.get("speak") == "all"
+            text = phrase(app, sender, read=full, text=str(notice.get("text") or ""))
+            # The same notice reaches both robots. If each says it in its own words,
+            # what counts is its first line; if both read it, the sentence is enough.
+            key = "app:" + app.casefold()
+            other_robot = "B" if robot == "A" else "A"
             now = self.clock()
-            self.said = {k: t for k, t in self.said.items() if now - t < REPEAT_S}
-            if now - self.said.get(text, -1e9) < (REPEAT_CALL_S if call else REPEAT_S):
+            self.said = {k: t for k, t in self.said.items() if now - t < MAX_AGE_S}
+            if now - self.said.get(f"{robot}|{text}", -1e9) < (REPEAT_CALL_S if call else REPEAT_S):
                 continue
-            other = self.said.get(f"{keys[1]}:{'B' if robot == 'A' else 'A'}", -1e9)
+            # One that could not be reached for a while may get it late: as long as it keeps it.
+            if now - self.said.get(f"{other_robot}|{text}", -1e9) < (REPEAT_CALL_S if call else MAX_AGE_S):
+                continue
+            other = max(self.said.get(f"{key}:{other_robot}:{mode}", -1e9)
+                        for mode in (True, False) if not (mode and full))
             if now - other < MAX_AGE_CALL_S:
                 continue  # the other robot has just said it
             if self.speak(robot, text, until):
                 now = self.clock()
-                self.said[text] = now
-                self.said[f"{keys[1]}:{robot}"] = now
+                self.said[f"{robot}|{text}"] = now
+                self.said[f"{key}:{robot}:{full}"] = now
                 self.last_robot = robot
 
     def _free(self, ignore_mic: bool) -> bool:

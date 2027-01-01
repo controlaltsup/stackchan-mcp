@@ -9,14 +9,18 @@ from mcp_server.phone_voice import PhoneVoice, phrase
 class Robot:
     def __init__(self):
         self.audio = {}
+        self.queue = []
         self.speak, self.notice, self.status, self.music, self.fail = "app", None, {}, False, None
 
-    def phone_info(self):
+    def phone_info(self, after=0):
         if self.fail:
             raise self.fail
         if self.speak is None:
             return {}  # older firmware
         out = {"enabled": True, "speak": self.speak, "music": self.music}
+        if self.queue:  # like the robot: the one after `after`, or the newest
+            later = [n for n in self.queue if n["id"] > after]
+            self.notice = (later[0] if after else later[-1]) if later else None
         return {**out, "notice": self.notice} if self.notice and self.speak != "no" else out
 
     def playback_status(self, timeout=None):
@@ -57,6 +61,62 @@ def rig(monkeypatch):
 def test_phrases(app, sender, short, full):
     assert phrase(app, sender) == short
     assert phrase(app, sender, read=True) == full
+
+
+@pytest.mark.parametrize("app,sender,text,said", [
+    ("WhatsApp", "Ana (2 mensajes)", "¿Vienes a cenar?", "WhatsApp de Ana: ¿Vienes a cenar?"),
+    ("WhatsApp", "Ana", "Ana: voy", "WhatsApp de Ana: voy."),
+    ("WhatsApp", "Ana", "", "Tienes un WhatsApp de Ana."),
+    ("Telegram", "", "hola", "Tienes un Telegram: hola."),
+    ("Correo", "Ana", "Factura. Mira https://a.b/c", "correo de Ana: Factura. Mira un enlace."),
+    ("Banco", "Mi banco", "Cargo de 5 €", "Aviso del banco. Mi banco. Cargo de 5 €."),
+    ("Calendario", "Dentista", "A las 10", "Aviso de Calendario. Dentista. A las 10."),
+    ("Llamada", "Mamá", "Llamada entrante", "Te está llamando Mamá."),
+])
+def test_reads_the_message(app, sender, text, said):
+    assert phrase(app, sender, read=True, text=text).casefold() == said.casefold()
+    assert text not in phrase(app, sender, text=text) or not text
+
+
+def test_a_long_message_is_cut():
+    assert len(phrase("WhatsApp", "Ana", read=True, text="palabra " * 100)) < 330
+
+
+def test_several_messages_in_a_row_are_all_read_once(rig):
+    first = {"id": 1, "age_ms": 0, "app": "WhatsApp", "from": "Ana", "text": "cero"}
+    for r in (rig.A, rig.B):
+        r.speak, r.queue = "all", [first]
+    rig.voice.tick()
+    for r in (rig.A, rig.B):
+        r.queue = [first] + [{**first, "id": i, "text": t} for i, t in ((2, "uno"), (3, "dos"), (4, "tres"))]
+    for _ in range(8):
+        rig.now += 1.5
+        rig.voice.tick()
+    assert [t for _, t in rig.spoken] == [f"WhatsApp de Ana: {t}." for t in ("cero", "uno", "dos", "tres")]
+
+
+def test_a_robot_that_gets_it_late_does_not_repeat_it(rig):
+    rig.arrive("WhatsApp", "Ana", robots="A")
+    rig.voice.tick()
+    rig.now += 45
+    rig.B.notice = {**rig.A.notice, "age_ms": 45000}
+    rig.voice.tick()
+    assert len(rig.spoken) == 1
+    rig.arrive("WhatsApp", "Ana")  # another one: every 30 s at most
+    rig.voice.tick()
+    assert len(rig.spoken) == 2
+
+
+def test_a_voice_error_does_not_carry_the_text(monkeypatch):
+    from mcp_server import audio_processing as ap
+
+    def fail(cmd, **kw):
+        raise ap.subprocess.TimeoutExpired(cmd, 25)
+    monkeypatch.setattr(ap.subprocess, "run", fail)
+    monkeypatch.setattr(ap, "require_executable", lambda name: name)
+    with pytest.raises(ap.subprocess.TimeoutExpired) as err:
+        ap.tts_edge("secreto", "es-ES-ElviraNeural", SimpleNamespace(edge_tts_bin="edge-tts"))
+    assert "secreto" not in str(err.value)
 
 
 def test_only_one_robot_speaks_and_they_take_turns(rig):

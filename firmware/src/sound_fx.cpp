@@ -4,6 +4,7 @@
 #include "face_service.h"
 #include "otter_voice.h"
 #include "pet_voice.h"
+#include "squirrel_voice.h"
 #include "playback_service.h"
 
 static constexpr uint32_t FX_SAMPLE_RATE = 24000;  // same as the PCM stream path
@@ -51,17 +52,20 @@ bool playHelloChime() {
     return playPcmBuffer(buf, samples, "hello-chime-");
 }
 
-// The voice of the owl or the cat (pet_voice.h) or the otter (otter_voice.h). The cat's love is its purr.
+// The voice of the owl or the cat (pet_voice.h), the otter (otter_voice.h)
+// or the squirrel (squirrel_voice.h). The cat's love is its purr.
 bool playPetCall(uint8_t style, pet::Call call) {
-    const bool cat = style == FACE_STYLE_CAT, otter = style == FACE_STYLE_OTTER;
+    const bool cat = style == FACE_STYLE_CAT, otter = style == FACE_STYLE_OTTER,
+               squirrel = style == FACE_STYLE_SQUIRREL;
     if (cat && call == pet::Call::LOVE) return playCatPurr();
     static_assert(FX_SAMPLE_RATE == pet::VOICE_RATE, "pet_voice.h renders at another rate");
-    const size_t samples = otter ? pet::otterCallSamples(call) : pet::callSamples(cat, call);
+    const size_t samples = squirrel ? pet::squirrelCallSamples(call) : otter ? pet::otterCallSamples(call) : pet::callSamples(cat, call);
     int16_t* buf = samples ? allocFx(samples) : nullptr;
     if (!buf) return false;
-    if (otter) pet::renderOtterCall(call, buf + FX_LEAD_SAMPLES, samples);
+    if (squirrel) pet::renderSquirrelCall(call, buf + FX_LEAD_SAMPLES, samples);
+    else if (otter) pet::renderOtterCall(call, buf + FX_LEAD_SAMPLES, samples);
     else pet::renderCall(cat, call, buf + FX_LEAD_SAMPLES, samples);
-    return playPcmBuffer(buf, samples, otter ? "otter-call-" : cat ? "cat-call-" : "owl-call-");
+    return playPcmBuffer(buf, samples, squirrel ? "squirrel-call-" : otter ? "otter-call-" : cat ? "cat-call-" : "owl-call-");
 }
 
 // A purr is a train of small thumps, about 26 a second, out and in with the

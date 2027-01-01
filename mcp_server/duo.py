@@ -78,6 +78,7 @@ from .stackchan_client import StackchanClient
 from .stackchan_config import PCM_SAMPLE_RATE, VALID_FACES, StackchanConfig
 from .voice_commands import Order, VoiceListener, find_name, has_s_sound, time_in_words, voice_log, whisper_hint
 from .voice_inbox import append_event
+from .weather_offer import WeatherOffer
 
 logger = logging.getLogger(__name__)
 
@@ -2353,6 +2354,18 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
         return safe(lambda: f"☀️ {auto.morning.greet(duo.name(robot))}")
 
     @mcp.tool()
+    def stackchan_duo_weather(action: str = "status", robot: str = "") -> str:
+        """Una vez al día un robot pregunta si la persona quiere saber el tiempo y, si dice
+        que sí, cuenta la previsión de hoy y de mañana. action: status (cómo está) o ask
+        (que lo pregunte ahora; robot A o B, vacío = al azar)."""
+        act = (action or "status").strip().lower()
+        if act == "status":
+            return auto.weather.describe()
+        if act != "ask":
+            return "❌ action: status o ask"
+        return safe(lambda: f"🌦️ {auto.weather.play(duo.name(robot) if robot else '')}")
+
+    @mcp.tool()
     def stackchan_duo_air(action: str = "status") -> str:
         """Aire de la habitación según el sensor de gases ENV Pro, comparado con el aire más
         limpio de los últimos 3 días (no mide CO2). Cuando está muy cargado los robots piden
@@ -3009,6 +3022,7 @@ class Autopilot:
         self.morning = Morning(duo, tools)   # weather, agenda and a headline, once a day
         self.birthday = Birthday(duo, tools, self.morning, self._new_scene)  # once a year
         self.morning.birthday = self.birthday
+        self.weather = WeatherOffer(self, parse_titular_answer)  # "¿quieres saber el tiempo?", once a day
         self.cats: CatWatch | None = None  # cushion guard (23-dic), set by register_duo_tools
         self.photo_talk: PhotoTalk | None = None  # a photo and a comment (26-dic), set there too
         self.music: MusicEar | None = None  # dancing to music in the room, set by register_duo_tools
@@ -3172,7 +3186,7 @@ class Autopilot:
         if (self.in_quiet_hours() or time.monotonic() < self.paused_until
                 or seconds_idle() < AUTOPILOT_RECENT_USE_S or self.duo.lock.locked()):
             return False
-        scene = next((s for s in (self.birthday, self.air, self.morning) if s.due()), None)
+        scene = next((s for s in (self.birthday, self.air, self.morning, self.weather) if s.due()), None)
         if scene is None:
             return False
         try:

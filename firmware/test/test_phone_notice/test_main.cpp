@@ -20,6 +20,24 @@ void test_call_and_crlf() {
     TEST_ASSERT_EQUAL_STRING("Mamá", n.from);
 }
 
+void test_the_message_goes_apart() {
+    char out[40];
+    TEST_ASSERT_TRUE(phone::parse("WhatsApp\r\nAna\r\nHola \xF0\x9F\x98\x80\r\n\r\n¿vienes?\n", &n));
+    TEST_ASSERT_EQUAL_STRING("Ana", n.from);
+    TEST_ASSERT_EQUAL_STRING("Hola ¿vienes?", n.text);
+    phone::joinNotice(n, out, sizeof(out));
+    TEST_ASSERT_EQUAL_STRING("WhatsApp: Ana", out);  // not on the screen
+    TEST_ASSERT_TRUE(phone::parse("Gmail\n\nthe message", &n));
+    TEST_ASSERT_EQUAL_STRING("the message", n.text);
+    TEST_ASSERT_TRUE(phone::parse("Gmail\nAna", &n));
+    TEST_ASSERT_EQUAL_STRING("", n.text);
+    static char body[3000];
+    strcpy(body, "Gmail\nAna\n");
+    for (int i = 0; i < 1200; ++i) strcat(body, "ñ");
+    TEST_ASSERT_TRUE(phone::parse(body, &n));
+    TEST_ASSERT_EQUAL(400, strlen(n.text));
+}
+
 void test_missing_parts() {
     TEST_ASSERT_FALSE(phone::parse("", &n));
     TEST_ASSERT_FALSE(phone::parse("   \nAna", &n));
@@ -93,6 +111,7 @@ int main() {
     RUN_TEST(test_speak_names);
     RUN_TEST(test_join);
     RUN_TEST(test_call_and_crlf);
+    RUN_TEST(test_the_message_goes_apart);
     RUN_TEST(test_missing_parts);
     RUN_TEST(test_emoji_and_broken_bytes);
     RUN_TEST(test_long_name_is_cut_between_characters);

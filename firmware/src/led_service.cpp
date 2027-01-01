@@ -24,7 +24,14 @@ static uint8_t s_ledPct = STACKCHAN_LED_BRIGHTNESS_PCT;
 #ifndef STACKCHAN_LED_IDLE_OFF_MS
 #define STACKCHAN_LED_IDLE_OFF_MS 60000UL
 #endif
-static bool s_outputOn = true;   // false: LEDs dark (idle or sleep), base kept
+// Rest light (31-dic, chosen by the person): from 8 to 23, idle LEDs show the
+// base colours at this percent instead of going dark. Asleep, in the quiet
+// hours (23-8) and on low battery they are dark as before. 0: always dark.
+#ifndef STACKCHAN_LED_REST_PCT
+#define STACKCHAN_LED_REST_PCT 20
+#endif
+static bool s_outputOn = true;   // false: LEDs resting or dark (idle or sleep), base kept
+static bool s_restLit = false;   // while s_outputOn is false: the rest light was drawn
 static bool s_sleepLeds = false; // sleep mode: dark until wake
 
 // Own colour of this robot (sent by the PC, saved in NVS "ledown").
@@ -186,6 +193,33 @@ bool setLedColor(int index, uint8_t r, uint8_t g, uint8_t b, const char** error)
 
 static uint32_t s_fxId = 0;  // identifies the glow currently showing
 
+// What the LEDs show while s_outputOn is false: the rest light or nothing.
+static bool restLightWanted() {
+    return STACKCHAN_LED_REST_PCT > 0 && !s_sleepLeds && !s_batLow && !isQuietHours();
+}
+
+static void showRest() {
+    s_restLit = restLightWanted();
+    if (!s_restLit) {
+        showDark();
+        return;
+    }
+    // The LED driver keeps 5-6 bits per channel (below 8 is off): with a low
+    // overall brightness the rest light is raised so the colour still shows.
+    uint32_t top = 0;
+    for (const auto& c : s_base) top = max(top, (uint32_t)max(c[0], max(c[1], c[2])));
+    uint32_t pct = STACKCHAN_LED_REST_PCT;
+    if (top && s_ledPct) pct = min((uint32_t)100, max(pct, (160000 + top * s_ledPct - 1) / (top * s_ledPct)));
+    const auto soft = [pct](uint8_t v) { return (uint8_t)(v * pct / 100); };
+    if (s_baseUniform) {
+        showAll(soft(s_base[0][0]), soft(s_base[0][1]), soft(s_base[0][2]));
+        return;
+    }
+    if (s_noticeOn) return;
+    for (int i = 0; i < LED_COUNT; ++i) setOne(i, soft(s_base[i][0]), soft(s_base[i][1]), soft(s_base[i][2]));
+    M5StackChan.refreshRgb();
+}
+
 uint32_t startLedFlash(uint8_t r, uint8_t g, uint8_t b, uint32_t holdMs, uint32_t fadeMs) {
     if (isCameraSessionActive() || s_sleepLeds) return 0;  // asleep: no glows
     const uint32_t now = millis();
@@ -246,8 +280,8 @@ void setLedSleep(bool sleeping) {
     if (sleeping) s_fxActive = false;
     if (isCameraSessionActive()) return;  // applied by updateLedEffect() later
     if (sleeping) {
-        if (s_outputOn) showDark();
         s_outputOn = false;
+        showRest();  // asleep: dark
     } else if (!s_outputOn) {
         s_outputOn = true;
         showBase();
@@ -508,7 +542,7 @@ static void restoreAfterHeartbeat() {
     if (!s_heartRestore || isCameraSessionActive()) return;  // tried again from loop()
     s_heartRestore = false;
     if (s_outputOn) showBase();  // an animation goes on from its next step
-    else showDark();
+    else showRest();
 }
 
 void setLedHeartbeat(bool on, uint8_t r, uint8_t g, uint8_t b) {
@@ -577,7 +611,7 @@ static bool stepBeat(uint32_t now) {
         if (s_beatRestore) {
             s_beatRestore = false;
             if (s_outputOn) showBase();
-            else showDark();
+            else showRest();
         }
         return false;
     }
@@ -596,7 +630,19 @@ static bool stepBeat(uint32_t now) {
     return true;
 }
 
+// Once, at boot: until the PC sends a colour (it may be off), the base is the
+// robot's own colour instead of black.
+static void seedBase() {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    uint8_t c[3];
+    if (s_hostMs != 0 || !getLedOwnColour(c)) return;
+    for (auto& led : s_base) memcpy(led, c, 3);
+}
+
 void ledBootRainbow(uint32_t durationMs) {
+    seedBase();
     if (isCameraSessionActive() || durationMs < 3) return;
     uint8_t own[3];
     const bool hasOwn = getLedOwnColour(own);  // own colour known: a sweep in it
@@ -654,22 +700,24 @@ static void readBattery(uint32_t now) {
 static void updateIdleGate(uint32_t now) {
     (void)now;
     if (s_sleepLeds) {
-        if (s_outputOn) {
-            showDark();
+        if (s_outputOn || s_restLit) {
             s_outputOn = false;
+            showRest();  // asleep: dark
         }
         return;
     }
 #if STACKCHAN_LED_IDLE_OFF_MS > 0
     const bool idle = msSinceActivity() >= STACKCHAN_LED_IDLE_OFF_MS;
     if (s_outputOn && idle && !s_fxActive && !animKeepsLedsOn()) {
-        showDark();
         s_outputOn = false;
         s_batPulseOn = false;
+        showRest();
     } else if (!s_outputOn && !idle) {
         s_outputOn = true;
         s_batPulseOn = false;
         showBase();
+    } else if (!s_outputOn && s_restLit != restLightWanted()) {
+        showRest();  // 23:00, 8:00 or the battery changed while idle
     }
 #endif
 }
@@ -679,7 +727,7 @@ static void updateBatteryPulse(uint32_t now) {
     if (s_outputOn) return;  // only while dark
     if (!s_batLow) {
         if (s_batPulseOn) {
-            showDark();
+            showRest();
             s_batPulseOn = false;
         }
         return;
@@ -727,7 +775,7 @@ static void endNotice(uint32_t now) {
     s_noticeOn = false;
     s_beatLevel = -1;  // the beat draws again
     s_batPulseOn = false;
-    if (!s_outputOn) showDark();
+    if (!s_outputOn) showRest();
     else if (s_fxActive && now - s_fxStartMs < s_fxHoldMs) showAll(s_fx[0], s_fx[1], s_fx[2]);
     else showBase();  // an animation or a fade goes on from its next step
 }
@@ -757,6 +805,7 @@ void updateLedEffect() {
     // The camera owns the internal bus: pause the glow (keep it active) so
     // it fades back to the base colour after the session instead of
     // leaving the LEDs stuck on the glow colour.
+    seedBase();
     if (isCameraSessionActive()) return;
     const uint32_t now = millis();
     if (stepNotice(now)) return;
@@ -769,7 +818,7 @@ void updateLedEffect() {
     if (stepBeat(now)) return;
     updateIdleGate(now);
     updateBatteryPulse(now);
-    if (!s_outputOn) {  // dark (idle or sleep): never fade a glow back in
+    if (!s_outputOn) {  // resting or dark (idle or sleep): never fade a glow back in
         s_fxActive = false;
         return;
     }
@@ -805,6 +854,11 @@ void setLedBrightnessPct(uint8_t pct) {
     // Show the base colours again at the new level (a running glow picks it
     // up on its next fade step). The camera owns the bus during a session:
     // then the new level shows on the next LED write.
-    if (isCameraSessionActive() || s_fxActive || s_anim != ANIM_NONE || !s_outputOn) return;
+    if (isCameraSessionActive()) return;
+    if (!s_outputOn) {
+        if (s_restLit) showRest();
+        return;
+    }
+    if (s_fxActive || s_anim != ANIM_NONE) return;
     showBase();
 }

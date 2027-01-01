@@ -59,8 +59,8 @@ static void drawEar(C& c, const Face& f, int side) {
 }
 
 template <class C>
-static void drawEye(C& c, const Face& f, int side, int x, int y, const Eye& eye) {
-    const uint16_t fur = ink(FUR), line = ink(LINE), signal = ink(f.signal);
+static void drawEye(C& c, const Face& f, int side, int x, int y, const Eye& eye, uint32_t coat = FUR) {
+    const uint16_t fur = ink(coat), line = ink(LINE), signal = ink(f.signal);
     if (eye.open < (f.mood == owl::YAWN ? 0.5f : 0.25f)) {  // shut
         if (eye.shut > 0) c.fillArc(x, y + 16, 25, 31, 208, 332, line);
         else c.fillArc(x, y - 12, 25, 31, 28, 152, line);
@@ -183,9 +183,9 @@ static void drawMuzzle(C& c, const Face& f) {
 }
 
 template <class C>
-static void drawPaw(C& c, int x, int y) {
+static void drawPaw(C& c, int x, int y, uint32_t coat = FUR_DARK) {
     oval(c, x, y, 16, 18, LINE, FUR);
-    oval(c, x, y, 14, 16, FUR_DARK, LINE);
+    oval(c, x, y, 14, 16, coat, LINE);
     for (int i = -1; i <= 1; i++) c.drawWideLine(x + i * 6, y - 13, x + i * 6, y - 6, 1, ink(LINE));
 }
 

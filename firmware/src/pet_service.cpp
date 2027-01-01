@@ -192,7 +192,7 @@ void petCaress() {
         lastHungryMs = now;
         showSubtitle("Tengo hambre... ¿un churu?", 5000);
     }
-    // The owl hoots, the cat purrs and the otter chuckles, softly, and never at night.
+    // The owl hoots, the cat purrs, the otter chuckles and the squirrel mucks, softly, and never at night.
     if (soundsOn && isPetFace() && canSound() &&
         (!lastHootMs || now - lastHootMs > HOOT_EVERY_MS)) {
         lastHootMs = now;

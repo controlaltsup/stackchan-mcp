@@ -72,7 +72,7 @@ void setRobotName(const char* name);
 const char* getRobotName();
 // Battery at 15 % or less and not on USB power (read every 30 s).
 bool isBatteryLow();
-// False while the LEDs are dark because of idle time or sleep mode.
+// False while idle (soft rest light from 8 to 23, dark at night) or in sleep mode.
 bool isLedOutputOn();
 // Overall LED brightness in percent (0-100) of every colour shown.
 uint8_t getLedBrightnessPct();

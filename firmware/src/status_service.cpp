@@ -95,7 +95,7 @@ void updateStatusCache() {
     if (s_imuValid) M5.Imu.getGyro(&s_gx, &s_gy, &s_gz);
 }
 
-// The owl, the cat and the otter notice the cable and the battery, once each time, as in Owly-Bot.
+// The animals notice the cable and the battery, once each time, as in Owly-Bot.
 // Every 5 s, never during sound or a camera session (the power chip shares
 // the internal I2C bus).
 void updatePowerFaces() {
@@ -509,7 +509,7 @@ input[type=file]::file-selector-button{font:inherit;color:var(--btnfg);backgroun
 <div class="ag">
 <div class="ac full"><h3>Cara y reposo</h3>
 <div class="two">
-<div class="ab g"><b>Estilo</b><div class="bg" id="fsty"><button data-p="/face" data-b='{"style":"official"}'>Oficiales</button><button data-p="/face" data-b='{"style":"owl"}'>🦉 Búho</button><button data-p="/face" data-b='{"style":"cat"}'>🐱 Gato</button><button data-p="/face" data-b='{"style":"otter"}'>🦦 Nutria</button></div></div>
+<div class="ab g"><b>Estilo</b><div class="bg c3" id="fsty"><button data-p="/face" data-b='{"style":"official"}'>Oficiales</button><button data-p="/face" data-b='{"style":"owl"}'>🦉 Búho</button><button data-p="/face" data-b='{"style":"cat"}'>🐱 Gato</button><button data-p="/face" data-b='{"style":"otter"}'>🦦 Nutria</button><button data-p="/face" data-b='{"style":"squirrel"}'>🐿️ Ardilla</button></div></div>
 <div class="ab g"><b>Reposo</b><div class="bg"><button data-p="/standby" data-b='{"level":"off"}'>Quieto</button><button data-p="/standby" data-b='{"level":"calm"}'>Tranquilo</button><button data-p="/standby" data-b='{"level":"normal"}'>Normal</button><button data-p="/standby" data-b='{"level":"lively"}'>Animado</button></div></div>
 <div class="ab g row" id="fow" style="display:none"><b id="fowt">Cara de búho</b><div class="bg w"><button data-p="/face" data-b='{"face":"calm"}'>Despierto</button><button data-p="/face" data-b='{"face":"happy"}'>Feliz</button><button data-p="/face" data-b='{"face":"shy"}'>Enamorado</button><button data-p="/face" data-b='{"face":"smug"}'>De reojo</button><button data-p="/face" data-b='{"face":"pouty"}'>Enfado</button><button data-p="/face" data-b='{"face":"sad"}'>Triste</button><button data-p="/face" data-b='{"face":"sleepy"}'>Dormido</button><button data-p="/face" data-b='{"face":"dizzy"}'>Mareado</button><button data-p="/face" data-b='{"face":"thinking"}'>Concentrado</button><button data-p="/face" data-b='{"face":"curious"}'>Curioso</button><button data-p="/face" data-b='{"face":"looking"}'>Mirando</button><button data-p="/face" data-b='{"face":"surprised"}'>Sorpresa</button><button data-p="/face" data-b='{"face":"wink_left"}'>Guiño izq.</button><button data-p="/face" data-b='{"face":"wink_right"}'>Guiño der.</button><button data-p="/face" data-b='{"face":"blink"}'>Parpadeo</button><button data-p="/face" data-b='{"face":"yawn"}'>Bostezo</button><button data-p="/face" data-b='{"face":"playful"}'>Juguetón</button><button data-p="/face" data-b='{"face":"groove"}'>Con música</button><button data-p="/face" data-b='{"face":"grumpy"}'>Gruñón</button><button data-p="/face" data-b='{"face":"hot"}'>Calor</button><button data-p="/face" data-b='{"face":"charging"}'>Cargando</button><button data-p="/face" data-b='{"face":"low"}'>Batería baja</button><button data-p="/face" data-b='{"face":"full"}'>Batería llena</button></div></div>
 <div class="ab g row" id="fof"><b>Cara</b><div class="bg w"><button data-p="/face" data-b='{"face":"happy"}'>Feliz</button><button data-p="/face" data-b='{"face":"calm"}'>Tranquila</button><button data-p="/face" data-b='{"face":"shy"}'>Tímida</button><button data-p="/face" data-b='{"face":"smug"}'>Pícara</button><button data-p="/face" data-b='{"face":"pouty"}'>Enfado</button><button data-p="/face" data-b='{"face":"sad"}'>Triste</button><button data-p="/face" data-b='{"face":"sleepy"}'>Sueño</button><button data-p="/face" data-b='{"face":"dizzy"}'>Mareo</button></div></div>
@@ -518,7 +518,7 @@ input[type=file]::file-selector-button{font:inherit;color:var(--btnfg);backgroun
 <div class="ac"><h3>Mascota <small id="pli">—</small></h3>
 <div class="ab"><b>Tripa</b><progress id="pfu" max="100" value="0" style="flex:1 1 80px;min-width:0"></progress><button data-p="/pet" data-b='{"churu":true}'>Dar un churu</button></div>
 <div class="ab"><b>Nivel</b><progress id="ppr" max="100" value="0" style="flex:1 1 80px;min-width:0"></progress><small id="ppt"></small></div>
-<div class="ab"><b>Sonidos</b><label class="tg"><input type="checkbox" id="tps"><span></span></label><small>Ulula, maúlla o chilla, con cara de búho, gato o nutria</small></div>
+<div class="ab"><b>Sonidos</b><label class="tg"><input type="checkbox" id="tps"><span></span></label><small>Con cara de búho, gato, nutria o ardilla</small></div>
 <div class="ab g"><b>Ropa</b><div class="bg c3" id="pwe"><button data-p="/pet" data-b='{"wear":"nada"}'>Nada</button><button data-p="/pet" data-b='{"wear":"gorro"}'>Gorro</button><button data-p="/pet" data-b='{"wear":"bufanda"}'>Bufanda</button><button data-p="/pet" data-b='{"wear":"pajarita"}'>Pajarita</button><button data-p="/pet" data-b='{"wear":"fiesta"}'>De fiesta</button><button data-p="/pet" data-b='{"wear":"corona"}'>Corona</button></div><small>Sube de nivel con caricias. La pajarita llega con el nivel 2, el gorro de fiesta con el 3 y la corona con el 5.</small></div>
 </div>
 <div class="ac"><h3>Luces</h3>
@@ -604,7 +604,7 @@ const yn=v=>v?'<span class="ok">sí</span>':'<span class="bad">no</span>';
 const si=v=>v?'sí':'no';
 const ES={awake:'despierto',sleepy:'con sueño','sleep mode':'dormido','deep sleep':'muy dormido',off:'quieto',calm:'tranquilo',normal:'normal',lively:'animado',slow:'lento',fast:'rápido',nod:'asentir',shake:'negar',none:'ninguno',idle:'en espera',triggering:'empezando a grabar',recording:'grabando',sending:'enviando',yes:'sí',no:'no',unknown:'no se sabe','power-on':'encendido','external pin':'botón de reinicio','software restart':'reinicio normal (o actualización)',panic:'fallo del programa','interrupt watchdog':'se quedó colgado','task watchdog':'se quedó colgado','other watchdog':'se quedó colgado',brownout:'bajón de tensión'};
 const es=v=>esc(Object.hasOwn(ES,v)?ES[v]:v);
-const STY={owl:'búho',cat:'gato',otter:'nutria'};
+const STY={owl:'búho',cat:'gato',otter:'nutria',squirrel:'ardilla'};
 const faceEs=(n,owl)=>{const q=s=>[...document.querySelectorAll(s+' button')],b=[...q(owl?'#fow':'#fof'),...q('#fow')].find(b=>JSON.parse(b.dataset.b).face===n);return b?b.textContent.toLowerCase():esc(n);};
 const dur=s=>s==null?'—':s<60?s+' s':s<3600?Math.floor(s/60)+' min '+s%60+' s':Math.floor(s/3600)+' h '+Math.floor(s%3600/60)+' min';
 const sw=c=>c?`<span class="sw" style="background:${esc(c)}"></span>${esc(c)}`:'—';
@@ -696,7 +696,7 @@ $('#radd').onclick=()=>{const x=rIn();if(!x)return;if(!x.n){$('#ares').textConte
 // Switches: show the robot's state, unless clicked in the last 5 s.
 let tgT=0;const slp=v=>{$('#tsll').textContent=v?'despierto':'dormido';},awk=d=>!(d.modes&&d.modes.sleep)&&!(d.face&&['sleepy','deep sleep'].includes(d.face.state));const tgs=[['#tsl',awk,v=>['/sleep',{sleep:!v}]],['#tab',d=>!!(d.modes&&d.modes.auto_dim),v=>['/brightness',{auto:v}]],['#tsu',d=>!!(d.modes&&d.modes.subtitles),v=>['/subtitles',{enabled:v}]],['#tph',d=>!!(d.modes&&d.modes.phone),v=>['/phone',{enabled:v}]],['#tck',d=>!!(d.modes&&d.modes.clock),v=>['/extras',{clock:v}]],['#tps',d=>!!(d.pet&&d.pet.sounds),v=>['/pet',{sounds:v}]],['#tbl',d=>!!(d.modes&&d.modes.beat_lights),v=>['/extras',{beat_lights:v}]],['#tra',d=>!!(d.radio&&d.radio.on),v=>['/radio/cmd',{action:v?'play':'stop'}]]];
 tgs.forEach(([id,,mk])=>{$(id).onchange=e=>{tgT=Date.now();if(id=='#tsl')slp(e.target.checked);const [p,b]=mk(e.target.checked);act(p,JSON.stringify(b),null);};});
-// Official faces, owl, cat or otter (the same faces as the owl): the chosen style is marked and only its faces are shown (30-dic).
+// Official faces or an animal (all with the same faces as the owl): the chosen style is marked and only its faces are shown (30-dic).
 function faceSync(d){const s=(d.face&&d.face.style)||'official',o=s!=='official';$('#fowt').textContent='Cara de '+(STY[s]||'búho');$('#fow').style.display=o?'':'none';$('#fof').style.display=o?'none':'';for(const b of $('#fsty').children)b.className=JSON.parse(b.dataset.b).style===s?'on':'';}
 function petSync(d){const p=d.pet;if(!p)return;$('#pli').textContent='nivel '+p.level;$('#pfu').value=p.full;$('#pfu').title=p.full+' %';$('#ppr').value=p.progress;$('#ppt').textContent=p.points+' / '+p.next;
  document.querySelectorAll('#pwe button').forEach(b=>{const w=JSON.parse(b.dataset.b).wear;b.className=w===p.wear?'on':'';b.disabled=!p.clothes.includes(w);});

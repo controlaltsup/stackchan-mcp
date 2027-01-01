@@ -127,6 +127,11 @@ def tts_edge(text: str, lang: str, config: StackchanConfig) -> Path:
             stdin=subprocess.DEVNULL,
             timeout=25,
         )
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+        mp3_path.unlink(missing_ok=True)
+        exc.cmd = "edge_tts"  # its text ends up in the logs, and it may be a private message
+        raise
+    try:
         subprocess.run(  # noqa: S603 - shell=False and executable/args are controlled.
             [
                 ffmpeg_bin,

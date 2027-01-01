@@ -31,6 +31,26 @@ static void unitOverlay(const char* title, const char* body, uint32_t ms) {
 #endif
 }
 
+// Drop a trailing partial UTF-8 character (text cut to fit a buffer).
+static void trimUtf8(char* out) {
+    const size_t len = strlen(out);
+    size_t cut = len;
+    while (cut > 0 && ((uint8_t)out[cut - 1] & 0xC0) == 0x80) --cut;  // continuation bytes
+    if (cut > 0 && ((uint8_t)out[cut - 1] & 0x80)) {
+        const uint8_t lead = (uint8_t)out[cut - 1];
+        const size_t need = (lead & 0xE0) == 0xC0 ? 2 : (lead & 0xF0) == 0xE0 ? 3 : (lead & 0xF8) == 0xF0 ? 4 : 1;
+        if (len - (cut - 1) < need) out[cut - 1] = '\0';
+    }
+}
+
+// Printable, whole UTF-8 text on one line (screen and JSON).
+static void cleanCardText(char* out) {
+    trimUtf8(out);
+    for (char* c = out; *c; ++c) {
+        if ((uint8_t)*c < 0x20 || *c == 0x7F) *c = ' ';
+    }
+}
+
 // Cards (NFC / RFID) pop up on the LCD in the retro look of the boot banner
 // and stay there while the card is on the reader (23-dic): at least
 // STACKCHAN_CARD_OVERLAY_MS, then STACKCHAN_CARD_LINGER_MS after the last
@@ -47,7 +67,7 @@ static void unitOverlay(const char* title, const char* body, uint32_t ms) {
 #endif
 #if STACKCHAN_CARD_OVERLAY || STACKCHAN_UNIT_OVERLAY
 static uint32_t s_cardOverlayId = 0;
-static char s_cardBody[48] = "";  // to show it again if it was cut short
+static char s_cardBody[192] = "";  // to show it again if it was cut short
 #endif
 static void cardOverlay(const char* body) {
 #if STACKCHAN_CARD_OVERLAY || STACKCHAN_UNIT_OVERLAY
@@ -56,6 +76,26 @@ static void cardOverlay(const char* body) {
 #else
     (void)body;
 #endif
+}
+// Content read on a later poll: show the fuller text at once.
+static void cardOverlayUpdate(const char* body) {
+#if STACKCHAN_CARD_OVERLAY || STACKCHAN_UNIT_OVERLAY
+    snprintf(s_cardBody, sizeof(s_cardBody), "%s", body ? body : "");
+    if (extendOverlay(s_cardOverlayId, STACKCHAN_CARD_LINGER_MS) || !isFaceOverlayActive()) {
+        s_cardOverlayId = showRetroOverlay("Tarjeta", s_cardBody, STACKCHAN_CARD_OVERLAY_MS);
+    }
+#else
+    (void)body;
+#endif
+}
+// Screen text for a card (1-ene): its ID, then the chip type and the
+// content when known (each on its own line).
+// The content is cut to ~4 screen lines (6 fit under the title).
+static constexpr int CARD_CONTENT_SCREEN_BYTES = 88;
+static void cardBody(char* out, size_t outLen, const char* uid, const char* type, const char* content) {
+    snprintf(out, outLen, "ID %s%s%s%s%.*s", uid, (type && *type) ? "\n" : "", type ? type : "",
+             (content && *content) ? "\n" : "", CARD_CONTENT_SCREEN_BYTES, content ? content : "");
+    trimUtf8(out);
 }
 // Same card seen again: keep its overlay up (not if something replaced it).
 static void cardStillThere() {
@@ -85,6 +125,7 @@ static void pushEvent(const char* type, const char* value, const char* text = ""
     e.value[sizeof(e.value) - 1] = '\0';
     strncpy(e.text, text, sizeof(e.text) - 1);
     e.text[sizeof(e.text) - 1] = '\0';
+    cleanCardText(e.text);  // a cut may split an accented letter
     s_eventHead = (s_eventHead + 1) % EVENT_CAPACITY;
     if (s_eventCount < EVENT_CAPACITY) ++s_eventCount;
     Serial.printf("[UNIT] %s: %s\n", type, value);
@@ -106,6 +147,17 @@ size_t getUnitEvents(uint32_t since, UnitEvent* out, size_t maxEvents) {
 
 uint32_t getLastUnitEventSeq() {
     return s_nextSeq - 1;
+}
+
+// The card's content arrived on a later poll: fill it into its event.
+static void setLastCardEventText(const char* uid, const char* text) {
+    if (s_eventCount == 0) return;
+    UnitEvent& e = s_events[(s_eventHead + EVENT_CAPACITY - 1) % EVENT_CAPACITY];
+    if (strcmp(e.type, "card") != 0 || strcmp(e.value, uid) != 0) return;
+    strncpy(e.text, text, sizeof(e.text) - 1);
+    e.text[sizeof(e.text) - 1] = '\0';
+    cleanCardText(e.text);
+    Serial.printf("[UNIT] card %s content: %s\n", uid, text);
 }
 
 static bool probe(uint8_t addr) {
@@ -457,7 +509,9 @@ static void pollRfid() {
             strncpy(s_lastUid, uid, sizeof(s_lastUid) - 1);
             s_lastUid[sizeof(s_lastUid) - 1] = '\0';
             pushEvent("card", uid, text);
-            cardOverlay(text[0] ? text : uid);
+            char body[192];
+            cardBody(body, sizeof(body), uid, "", text);
+            cardOverlay(body);
         } else {
             cardStillThere();
         }
@@ -485,6 +539,12 @@ static constexpr uint32_t NFC_SLOW_POLL_MS = 60;
 // only when something answers.
 static constexpr uint32_t NFC_DEBUG_POLLS = 20;
 static uint32_t s_nfcPollCount = 0;
+// Content of the card on the reader (1-ene): read on the first poll and,
+// if that read failed, on up to NFC_CONTENT_TRIES polls in all.
+static constexpr uint8_t NFC_CONTENT_TRIES = 4;
+static uint8_t s_nfcContentTries = 0;
+static bool s_nfcContentDone = false;
+static char s_nfcCardType[32] = "";
 
 static bool initNfc() {
     if (!s_nfcUnits.add(s_nfcUnit, M5.In_I2C) || !s_nfcUnits.begin()) return false;
@@ -493,32 +553,126 @@ static bool initNfc() {
     return true;
 }
 
-// First NDEF record of an NFC Forum tag as text (Text record text or URI).
-static void readNfcNdefText(m5::nfc::a::PICC& picc, char* out, size_t outLen) {
+// True if the bytes look like text (UTF-8 / ASCII, a few line breaks).
+static bool looksLikeText(const uint8_t* p, size_t n) {
+    if (!p || n == 0) return false;
+    for (size_t i = 0; i < n;) {
+        const uint8_t c = p[i];
+        if (c < 0x80) {
+            if ((c < 0x20 && c != '\n' && c != '\r' && c != '\t') || c == 0x7F) return false;
+            ++i;
+            continue;
+        }
+        const size_t need = (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : (c & 0xF8) == 0xF0 ? 4 : 0;
+        if (need == 0 || i + need > n) return false;
+        for (size_t k = 1; k < need; ++k) {
+            if ((p[i + k] & 0xC0) != 0x80) return false;
+        }
+        i += need;
+    }
+    return true;
+}
+
+// One NDEF record as short text: Text / URI records as they are; text and
+// vCard MIME records (name line); Wi-Fi setup, smart posters, app links
+// and other types by name. Empty if nothing to show.
+static void ndefRecordText(const m5::nfc::ndef::Record& r, char* out, size_t outLen) {
+    using m5::nfc::ndef::TNF;
     out[0] = '\0';
+    const std::string type = r.type() ? r.type() : "";
+    const uint8_t* p = r.payload();
+    const size_t n = r.payloadSize();
+    switch (r.tnf()) {
+        case TNF::Wellknown:
+            if (type == "T" || type == "U") {
+                snprintf(out, outLen, "%s", r.payloadAsString().c_str());
+            } else if (type == "Sp") {
+                snprintf(out, outLen, "Smart poster");
+            } else if (looksLikeText(p, n)) {
+                snprintf(out, outLen, "%.*s", (int)n, (const char*)p);
+            } else {
+                snprintf(out, outLen, "Registro %s", type.c_str());
+            }
+            break;
+        case TNF::MIMEMedia:
+            if (type == "application/vnd.wfa.wsc") {
+                snprintf(out, outLen, "Datos de Wi-Fi");
+            } else if ((type == "text/vcard" || type == "text/x-vcard") && p && n) {
+                const std::string v((const char*)p, n);
+                size_t fn = v.find("\nFN");
+                if (fn == std::string::npos && v.compare(0, 2, "FN") == 0) fn = 0; else if (fn != std::string::npos) ++fn;
+                const size_t colon = fn == std::string::npos ? std::string::npos : v.find(':', fn);
+                if (colon != std::string::npos) {
+                    const size_t end = v.find_first_of("\r\n", colon + 1);
+                    snprintf(out, outLen, "Contacto: %s", v.substr(colon + 1, end == std::string::npos ? std::string::npos : end - colon - 1).c_str());
+                } else {
+                    snprintf(out, outLen, "Contacto (vCard)");
+                }
+            } else if (type.compare(0, 5, "text/") == 0 && looksLikeText(p, n)) {
+                snprintf(out, outLen, "%.*s", (int)n, (const char*)p);
+            } else {
+                snprintf(out, outLen, "%s", type.c_str());
+            }
+            break;
+        case TNF::URI:
+            snprintf(out, outLen, "%s", type.c_str());
+            break;
+        case TNF::External:
+            if (type == "android.com:pkg" && looksLikeText(p, n)) {
+                snprintf(out, outLen, "App: %.*s", (int)n, (const char*)p);
+            } else if (looksLikeText(p, n)) {
+                snprintf(out, outLen, "%s: %.*s", type.c_str(), (int)n, (const char*)p);
+            } else {
+                snprintf(out, outLen, "%s", type.c_str());
+            }
+            break;
+        default:
+            break;
+    }
+    cleanCardText(out);
+}
+
+// Content of an NFC card (1-ene). typeOut: chip type once identify() worked.
+// Text: the first Text/URI record, else the first record that gives any
+// text. Returns false only if reading failed (worth trying again); true
+// with empty text if the card has no NDEF content (e.g. MIFARE Classic).
+static bool readNfcContent(m5::nfc::a::PICC& picc, char* out, size_t outLen, char* typeOut, size_t typeLen,
+                           bool& noNdef) {
+    out[0] = '\0';
+    noNdef = false;
     // identify() refines the SAK-based type and halts the card; wake and
     // select it again before reading.
-    if (!s_nfcA.identify(picc) || !picc.supportsNDEF() || !s_nfcA.reactivate(picc)) return;
+    if (!s_nfcA.identify(picc)) return false;
+    if (typeOut && typeLen && !typeOut[0]) {
+        snprintf(typeOut, typeLen, "%s", picc.typeAsString().c_str());
+        cleanCardText(typeOut);
+        if (picc.type == m5::nfc::a::Type::Unknown) typeOut[0] = '\0';
+    }
+    if (!picc.supportsNDEF()) {
+        noNdef = true;
+        return true;
+    }
+    if (!s_nfcA.reactivate(picc)) return false;
     bool valid = false;
-    if (!s_nfcA.ndefIsValidFormat(valid) || !valid) return;
+    if (!s_nfcA.ndefIsValidFormat(valid)) return false;
+    if (!valid) {  // blank / not formatted for NDEF
+        noNdef = true;
+        return true;
+    }
     m5::nfc::ndef::TLV msg{};
-    if (!s_nfcA.ndefRead(msg) || !msg.isMessageTLV() || msg.records().empty()) return;
-    const auto& r = msg.records().front();
-    if (r.tnf() != m5::nfc::ndef::TNF::Wellknown) return;
-    const std::string text = r.payloadAsString();
-    snprintf(out, outLen, "%s", text.c_str());
-    // If the text was cut, drop a trailing partial UTF-8 character.
-    const size_t len = strlen(out);
-    size_t cut = len;
-    while (cut > 0 && ((uint8_t)out[cut - 1] & 0xC0) == 0x80) --cut;
-    if (cut > 0 && ((uint8_t)out[cut - 1] & 0x80)) {
-        const uint8_t lead = (uint8_t)out[cut - 1];
-        const size_t need = (lead & 0xE0) == 0xC0 ? 2 : (lead & 0xF0) == 0xE0 ? 3 : (lead & 0xF8) == 0xF0 ? 4 : 1;
-        if (len - (cut - 1) < need) out[cut - 1] = '\0';
+    if (!s_nfcA.ndefRead(msg)) return false;
+    if (!msg.isMessageTLV() || msg.records().empty()) return true;  // empty NDEF
+    char tmp[120];
+    for (const auto& r : msg.records()) {
+        using m5::nfc::ndef::TNF;
+        const bool best = r.tnf() == TNF::Wellknown && r.type() &&
+                          (strcmp(r.type(), "T") == 0 || strcmp(r.type(), "U") == 0);
+        ndefRecordText(r, tmp, sizeof(tmp));
+        if (tmp[0] && (best || !out[0])) snprintf(out, outLen, "%s", tmp);
+        if (best && tmp[0]) break;
     }
-    for (char* c = out; *c; ++c) {
-        if ((uint8_t)*c < 0x20 || *c == 0x7F) *c = ' ';
-    }
+    cleanCardText(out);
+    return true;
 }
 
 static void pollNfc() {
@@ -527,7 +681,10 @@ static void pollNfc() {
     s_nfcUnits.update();
     bool found = false;
     char uid[24] = "";
-    char text[48] = "";
+    char text[120] = "";
+    bool readNow = false;   // content read attempted this poll
+    bool readOk = false;
+    bool typeWasEmpty = false;
     m5::nfc::a::PICC picc{};
     // WUPA also wakes a card that the previous poll left in HALT. A card
     // left ACTIVE may ignore the first WUPA, so retry once if one was seen.
@@ -552,8 +709,22 @@ static void pollNfc() {
         for (uint8_t i = 0; i < picc.size && pos + 3 < sizeof(uid); ++i) {
             pos += snprintf(uid + pos, sizeof(uid) - pos, "%s%02X", i ? ":" : "", picc.uid[i]);
         }
-        // Same card still on the reader: skip the slow NDEF reads.
-        if (strcmp(uid, s_nfcLastUid) != 0) readNfcNdefText(picc, text, sizeof(text));
+        // Same card still on the reader: skip the slow NDEF reads, unless
+        // its content could not be read yet (retried a few polls).
+        const bool isNew = strcmp(uid, s_nfcLastUid) != 0;
+        if (isNew) {
+            s_nfcCardType[0] = '\0';
+            s_nfcContentTries = 0;
+            s_nfcContentDone = false;
+        }
+        if (!s_nfcContentDone && s_nfcContentTries < NFC_CONTENT_TRIES) {
+            ++s_nfcContentTries;
+            bool noNdef = false;
+            readNow = true;
+            typeWasEmpty = !s_nfcCardType[0];
+            readOk = readNfcContent(picc, text, sizeof(text), s_nfcCardType, sizeof(s_nfcCardType), noNdef);
+            if (readOk) s_nfcContentDone = true;
+        }
         s_nfcA.deactivate();
     }
     if (found) {
@@ -562,7 +733,15 @@ static void pollNfc() {
             strncpy(s_nfcLastUid, uid, sizeof(s_nfcLastUid) - 1);
             s_nfcLastUid[sizeof(s_nfcLastUid) - 1] = '\0';
             pushEvent("card", uid, text);
-            cardOverlay(text[0] ? text : uid);
+            char body[192];
+            cardBody(body, sizeof(body), uid, s_nfcCardType, text);
+            cardOverlay(body);
+        } else if (readNow && (text[0] || (typeWasEmpty && s_nfcCardType[0]))) {
+            // Content (or the chip type) arrived on a later try.
+            if (text[0]) setLastCardEventText(uid, text);
+            char body[192];
+            cardBody(body, sizeof(body), uid, s_nfcCardType, text);
+            cardOverlayUpdate(body);
         } else {
             cardStillThere();
         }

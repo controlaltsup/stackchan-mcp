@@ -18,7 +18,8 @@
 #include "avatar_face.h"
 #include "owl_face.h"
 #include "cat_face.h"
-#include "otter_face.h"
+#include "otter_mini_face.h"
+#include "squirrel_face.h"
 #include "phone_banner.h"
 #include "dance_service.h"
 #include "jpeg_progressive.h"
@@ -286,14 +287,14 @@ static uint8_t clampClockSize(int pct) {
 FaceStyle getFaceStyle() { return (FaceStyle)s_faceStyle; }
 const char* getFaceStyleName() {
     const uint8_t style = s_faceStyle;
-    return style == FACE_STYLE_OTTER ? "otter" : style == FACE_STYLE_CAT ? "cat" : style == FACE_STYLE_OWL ? "owl" : "official";
+    return style == FACE_STYLE_SQUIRREL ? "squirrel" : style == FACE_STYLE_OTTER ? "otter" : style == FACE_STYLE_CAT ? "cat" : style == FACE_STYLE_OWL ? "owl" : "official";
 }
 
 static void loadFaceStyle() {
     Preferences prefs;
     if (!prefs.begin("face", true)) return;  // nothing saved yet
     const uint8_t style = prefs.getUChar("style", FACE_STYLE_OFFICIAL);
-    if (style <= FACE_STYLE_OTTER) s_faceStyle = style;
+    if (style <= FACE_STYLE_SQUIRREL) s_faceStyle = style;
     s_clockOn = prefs.getUChar("clock", 1) != 0;
     s_clockSizePct = clampClockSize(prefs.getUChar("clockSize", CLOCK_SIZE_DEFAULT));
     prefs.end();
@@ -740,14 +741,17 @@ static FaceExtras currentExtras() {
 }
 
 static void drawExtras(M5Canvas& canvas, const FaceExtras& x, const avatar::Face& face, const owl::Face& owlFace,
-                       bool isOwl, bool isCat, bool isOtter, bool caption) {
-    // The cat and the otter wear their hats a little lower, between the ears.
-    const pet::Place place = isOwl ? pet::Place{160 + owlFace.shake, owlFace.y - (isCat ? 46 : isOtter ? 50 : 52), 186}
+                       bool isOwl, uint8_t style, bool caption) {
+    // The other animals wear their hats a little lower than the owl, between the ears.
+    const int brim = style == FACE_STYLE_CAT ? 46 : style == FACE_STYLE_OTTER ? 46 : style == FACE_STYLE_SQUIRREL ? 46 : 52;
+    // The squirrel's face hangs lower: so do its neck and its mouth.
+    const bool isSquirrel = style == FACE_STYLE_SQUIRREL;
+    const pet::Place place = isOwl ? pet::Place{160 + owlFace.shake, owlFace.y - brim, isSquirrel ? 198 : 186}
                                    : pet::Place{160, 72 + avatar::mapRange(face.breath, -100, 100, -16, 16), 190};
     // With headphones on there is no room for a hat.
     const bool phones = isOwl && owlFace.mood == owl::GROOVE;
     if (!(phones && pet::onHead(x.wear))) pet::drawWear(canvas, x.wear, place, owlSignal());
-    if (x.churu >= 0) pet::drawChuru(canvas, place.x, isOwl ? owlFace.y + (isCat || isOtter ? 68 : 56) : 146, x.churu / 60.0f);
+    if (x.churu >= 0) pet::drawChuru(canvas, place.x, isOwl ? owlFace.y + (isSquirrel ? 72 + squirrel::lower(owlFace) : style == FACE_STYLE_OWL ? 56 : 68) : 146, x.churu / 60.0f);
     if (x.minute >= 0 && !caption) {
         char text[8];
         snprintf(text, sizeof(text), "%02d:%02d", x.minute / 60, x.minute % 60);
@@ -865,8 +869,9 @@ static void faceTask(void* param) {
         }
         const bool isCat = style == FACE_STYLE_CAT;
         const bool isOtter = style == FACE_STYLE_OTTER;
-        // The cat and the otter are the owl with another drawing.
-        const bool isOwl = isCat || isOtter || style == FACE_STYLE_OWL;
+        const bool isSquirrel = style == FACE_STYLE_SQUIRREL;
+        // The cat, the otter and the squirrel are the owl with another drawing.
+        const bool isOwl = isCat || isOtter || isSquirrel || style == FACE_STYLE_OWL;
         if (first || wanted != shownFace || talking != shownTalking) {
             applyFaceToAvatar(face, wanted, talking);
             shownFace = wanted;
@@ -912,11 +917,12 @@ static void faceTask(void* param) {
         }
 
         if (dirty) {
-            if (isOtter) otter::draw(canvas, owlFace);
+            if (isSquirrel) squirrel::draw(canvas, owlFace);
+            else if (isOtter) otter_mini::draw(canvas, owlFace);
             else if (isCat) cat::draw(canvas, owlFace);
             else if (isOwl) owl::draw(canvas, owlFace);
             else avatar::draw(canvas, face, canvas.width(), canvas.height());
-            drawExtras(canvas, shownExtras, face, owlFace, isOwl, isCat, isOtter, strip.getBuffer() != nullptr);
+            drawExtras(canvas, shownExtras, face, owlFace, isOwl, style, strip.getBuffer() != nullptr);
             if (strip.getBuffer()) strip.pushSprite(0, canvas.height() - strip.height());
             if (takeDisplay(pdMS_TO_TICKS(200))) {
                 // A preview may have started while this task was waiting.

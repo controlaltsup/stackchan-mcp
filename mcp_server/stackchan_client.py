@@ -463,10 +463,11 @@ class StackchanClient:
         res.raise_for_status()  # 404: older firmware
         return res.json()
 
-    def phone_info(self) -> dict:
-        """GET /phone (firmware 31-dic): what to say out loud and the last notice.
-        Empty with older firmware."""
-        res = self.request("get", f"{self.base_url}/phone", timeout=3.0)
+    def phone_info(self, after: int = 0) -> dict:
+        """GET /phone (firmware 31-dic): what to say out loud and the last notice, or
+        the one that came after number `after`. Empty with older firmware."""
+        url = f"{self.base_url}/phone" + (f"?after={int(after)}" if after else "")
+        res = self.request("get", url, timeout=3.0)
         if res.status_code in (404, 405):
             return {}
         res.raise_for_status()

@@ -23,13 +23,15 @@ const char* getCurrentFaceName();
 
 // Which set of faces is drawn (30-dic, chosen in /status, saved in NVS
 // "face"/"style"): Stack-chan's own, the owl's (owl_face.h), the cat's
-// (cat_face.h) or the otter's (otter_face.h); both have the owl's moods and timing. The names used
+// (cat_face.h), the otter's (otter_face.h) or the squirrel's (squirrel_face.h); all
+// three have the owl's moods and timing. The names used
 // by /face, the dances, the touch sensor... are the same for all.
-enum FaceStyle : uint8_t { FACE_STYLE_OFFICIAL = 0, FACE_STYLE_OWL = 1, FACE_STYLE_CAT = 2, FACE_STYLE_OTTER = 3 };
+enum FaceStyle : uint8_t { FACE_STYLE_OFFICIAL = 0, FACE_STYLE_OWL = 1, FACE_STYLE_CAT = 2, FACE_STYLE_OTTER = 3,
+                           FACE_STYLE_SQUIRREL = 4 };
 FaceStyle getFaceStyle();
 void setFaceStyle(FaceStyle style);
-const char* getFaceStyleName();  // "official", "owl", "cat" or "otter"
-// Owl, cat and otter styles only: shows `face` for durationMs over whatever face is set (the
+const char* getFaceStyleName();  // "official", "owl", "cat", "otter" or "squirrel"
+// Animal styles only: shows `face` for durationMs over whatever face is set (the
 // cable was plugged in, the battery is low...) without changing it.
 // bothStyles: also with the official faces (30-dic, the pet).
 void showFaceMoment(WhaleFace face, uint32_t durationMs, bool bothStyles = false);

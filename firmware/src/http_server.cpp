@@ -815,7 +815,7 @@ static void handleAudioSessionStop() {
 // ────────────────────────────────────────────
 // POST /face
 // body: {"face": "calm"|"thinking"|"happy"|...} (names in face_names.cpp)
-//       and/or {"style": "official"|"owl"|"cat"|"otter"} (saved)
+//       and/or {"style": "official"|"owl"|"cat"|"otter"|"squirrel"} (saved)
 // → Switch face expression and/or the set of faces
 // ────────────────────────────────────────────
 static void handleFace() {
@@ -840,9 +840,10 @@ static void handleFace() {
     const char* style = doc["style"] | "";
     WhaleFace wf = WHALE_CALM;
     const bool isOwl = strcmp(style, "owl") == 0, isCat = strcmp(style, "cat") == 0,
-               isOtter = strcmp(style, "otter") == 0;
-    if (style[0] && !isOwl && !isCat && !isOtter && strcmp(style, "official") != 0) {
-        server.send(400, "application/json", "{\"success\":false,\"error\":\"style must be official, owl, cat or otter\"}");
+               isOtter = strcmp(style, "otter") == 0,
+               isSquirrel = strcmp(style, "squirrel") == 0;
+    if (style[0] && !isOwl && !isCat && !isOtter && !isSquirrel && strcmp(style, "official") != 0) {
+        server.send(400, "application/json", "{\"success\":false,\"error\":\"style must be official, owl, cat, otter or squirrel\"}");
         return;
     }
     const bool onlyStyle = style[0] && !face[0];
@@ -853,7 +854,7 @@ static void handleFace() {
     }
 
     wakeForCommand();
-    if (style[0]) setFaceStyle(isOtter ? FACE_STYLE_OTTER : isCat ? FACE_STYLE_CAT : isOwl ? FACE_STYLE_OWL : FACE_STYLE_OFFICIAL);
+    if (style[0]) setFaceStyle(isSquirrel ? FACE_STYLE_SQUIRREL : isOtter ? FACE_STYLE_OTTER : isCat ? FACE_STYLE_CAT : isOwl ? FACE_STYLE_OWL : FACE_STYLE_OFFICIAL);
     if (!onlyStyle) setWhaleFace(wf);
     Serial.printf("[HTTP] POST /face -> %s %s\n", face, style);
     server.send(200, "application/json", "{\"success\":true}");
@@ -1544,11 +1545,13 @@ static void handleSubtitle() {
 //   {"enabled":bool,"size_pct":100-250} → notices on/off (saved, on by default)
 //   and/or their letter size (saved, 175 %; shows a sample)
 //   {"font":"normal|redonda|comic|elegante|retro"} → their letters (saved; sample)
-//   {"speak":"no|app|all"} → what the PC says out loud (saved, "app")
+//   A third line with the message is only for the PC to say it: never shown.
+//   {"speak":"no|app|all"} → what the PC says out loud (saved, "all")
 // GET /phone: the PC asks every moment whether there is something to say. The
 // notice is given for a minute, and not from 23 to 8 or in sleep mode; those sent
 // with /phone?said=1 never, because the PC says them itself (Claude's).
-// Only the app and the name: never the message. Not logged.
+// ?after=<id>: the one that came after that, so that several messages in a row
+// are all said (the last four are kept). Without it, the newest. Not logged.
 // ────────────────────────────────────────────
 static constexpr uint32_t PHONE_NOTICE_MS = 8000;
 static constexpr uint32_t PHONE_CALL_MS = 20000;
@@ -1572,22 +1575,47 @@ static int8_t s_phoneSpeak = -1;  // phone::Speak; -1: not read from NVS yet
 const char* phoneSpeakName() {  // also used by status_service.cpp
     if (s_phoneSpeak < 0) {
         Preferences prefs;
-        uint8_t v = phone::SPEAK_APP;
+        uint8_t v = phone::SPEAK_ALL;
         if (prefs.begin("phone", true)) {
-            v = prefs.getUChar("speak", phone::SPEAK_APP);
+            v = prefs.getUChar("speak", phone::SPEAK_ALL);
             prefs.end();
         }
-        s_phoneSpeak = v <= phone::SPEAK_ALL ? v : phone::SPEAK_APP;
+        s_phoneSpeak = v <= phone::SPEAK_ALL ? v : phone::SPEAK_ALL;
     }
     return phone::SPEAK_NAMES[s_phoneSpeak];
 }
 
-// The last notice, for the PC to say it. The number starts at random, so that a
-// restart does not repeat an old one.
+// The last notices, for the PC to say them. The number starts at random, so that
+// a restart does not repeat an old one.
 static constexpr uint32_t PHONE_SPEAK_MS = 60000;
-static phone::Notice s_toSay;
-static uint32_t s_toSayMs = 0;
+static constexpr uint8_t PHONE_KEPT = 4;
+struct NoticeToSay {
+    phone::Notice notice;
+    uint32_t ms = 0;
+    uint32_t id = 0;
+};
+static NoticeToSay s_toSay[PHONE_KEPT];
+static uint8_t s_toSayNext = 0;  // where the next one goes: the oldest one
 static uint32_t s_toSayId = 0;
+
+static bool canStillBeSaid(const NoticeToSay& n) {
+    return n.notice.app[0] && millis() - n.ms <= PHONE_SPEAK_MS;
+}
+
+// after 0: the newest. An `after` no longer kept (or from before a restart): the
+// oldest that can still be said.
+static const NoticeToSay* noticeToSay(uint32_t after) {
+    const NoticeToSay* found = nullptr;
+    for (uint8_t i = 0; i < PHONE_KEPT; ++i) {  // oldest to newest
+        const NoticeToSay& n = s_toSay[(s_toSayNext + i) % PHONE_KEPT];
+        if (after && n.notice.app[0] && n.id == after) {
+            found = nullptr;
+        } else if (canStillBeSaid(n) && (!after || !found)) {
+            found = &n;
+        }
+    }
+    return found;
+}
 
 static void handlePhoneGet() {
     JsonDocument doc;
@@ -1595,14 +1623,19 @@ static void handlePhoneGet() {
     doc["enabled"] = phoneNoticesEnabled();
     doc["speak"] = phoneSpeakName();
     doc["music"] = isMusicPlaying();
-    const uint32_t age = millis() - s_toSayMs;
-    if (s_toSay.app[0] && (age > PHONE_SPEAK_MS || !phoneNoticesEnabled())) s_toSay = phone::Notice();
-    if (s_toSay.app[0] && s_phoneSpeak != phone::SPEAK_NO && !isQuietHours() && !isSleepMode()) {
+    if (!phoneNoticesEnabled()) {
+        for (NoticeToSay& n : s_toSay) n.notice.app[0] = '\0';
+    }
+    const NoticeToSay* toSay = noticeToSay((uint32_t)strtoul(server.arg("after").c_str(), nullptr, 10));
+    if (toSay && s_phoneSpeak != phone::SPEAK_NO && !isQuietHours() && !isSleepMode()) {
         JsonObject n = doc["notice"].to<JsonObject>();
-        n["id"] = s_toSayId;
-        n["age_ms"] = age;
-        n["app"] = s_toSay.app;
-        if (s_phoneSpeak == phone::SPEAK_ALL) n["from"] = s_toSay.from;
+        n["id"] = toSay->id;
+        n["age_ms"] = millis() - toSay->ms;
+        n["app"] = toSay->notice.app;
+        if (s_phoneSpeak == phone::SPEAK_ALL) {
+            n["from"] = toSay->notice.from;
+            n["text"] = toSay->notice.text;
+        }
     }
     String out;
     serializeJson(doc, out);
@@ -1618,8 +1651,8 @@ static void sendPhoneSkipped(const char* reason) {
 
 static void handlePhone() {
     const String body = server.arg("plain");
-    if (!body.length() || body.length() > 1000) {
-        sendJsonError(400, "send two lines of text: app and sender");
+    if (!body.length() || body.length() > 8000) {  // a long message is cut, not refused
+        sendJsonError(400, "send lines of text: app, sender and, if you like, the message");
         return;
     }
     if (body[0] == '{') {
@@ -1679,20 +1712,25 @@ static void handlePhone() {
     static phone::Notice last;
     static uint32_t lastMs = 0;
     const uint32_t now = millis();
+    const bool call = notice.icon == phone::ICON_CALL;
     if (last.app[0] && now - lastMs < PHONE_REPEAT_MS && strcmp(last.app, notice.app) == 0 &&
-        strcmp(last.from, notice.from) == 0) {
+        strcmp(last.from, notice.from) == 0 && (call || strcmp(last.text, notice.text) == 0)) {
         return sendPhoneSkipped("repeat");
     }
     last = notice;
     lastMs = now;
-    const bool call = notice.icon == phone::ICON_CALL;
     const uint32_t shownMs = call ? PHONE_CALL_MS : PHONE_NOTICE_MS;
     char text[sizeof(notice.app) + sizeof(notice.from) + 2];
     phone::joinNotice(notice, text, sizeof(text));
     if (!server.hasArg("said")) {
-        s_toSay = notice;
-        s_toSayMs = now;
-        s_toSayId = s_toSayId ? s_toSayId + 1 : esp_random();
+        do {
+            s_toSayId = s_toSayId ? s_toSayId + 1 : esp_random();
+        } while (!s_toSayId);  // 0 is "none"
+        NoticeToSay& n = s_toSay[s_toSayNext];
+        n.notice = notice;
+        n.ms = now;
+        n.id = s_toSayId;
+        s_toSayNext = (s_toSayNext + 1) % PHONE_KEPT;
     }
     if (!isQuietHours()) noteActivity(0);  // at night the screen stays dim
     if (!isSleepMode()) showFaceMoment(WHALE_SURPRISED, shownMs);  // asleep it sleeps on

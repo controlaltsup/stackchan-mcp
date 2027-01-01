@@ -41,12 +41,7 @@ void showFaceMoment(WhaleFace face, uint32_t durationMs, bool bothStyles = false
 void setClaudeWorking(uint32_t durationMs, bool done);
 bool isClaudeWorking();
 // Clock under the face (30-dic, chosen in /status, NVS "face"/"clock"), in the
-// letters of the phone notices. Its size in percent of 16 px (NVS "face"/"clockSize").
-static constexpr uint8_t CLOCK_SIZE_MIN = 100;
-static constexpr uint8_t CLOCK_SIZE_MAX = 250;
-static constexpr uint8_t CLOCK_SIZE_DEFAULT = 100;
-uint8_t getFaceClockSizePct();
-uint8_t setFaceClockSizePct(int pct);  // clamps, saves, redraws; returns the value kept
+// letters of every text.
 void setFaceClock(bool on);
 bool isFaceClockOn();
 // The PC plays a web radio through this robot (status_service.cpp).
@@ -65,27 +60,22 @@ bool showCameraPreview(const uint8_t* jpegData, size_t jpegLen,
 // the pomodoro countdown, "" for none) is shown.
 void showSubtitle(const char* text, uint32_t durationMs);
 void setFaceStatusLine(const char* text);
-// Subtitle letter size in percent of the 16 px font (80-150, 19-dic; set
-// from /status). Saved in NVS "subs"/"size"; the strip grows to fit 2 lines.
-static constexpr uint8_t SUBTITLE_SIZE_MIN = 80;
-static constexpr uint8_t SUBTITLE_SIZE_MAX = 150;
-static constexpr uint8_t SUBTITLE_SIZE_DEFAULT = 105;
-uint8_t getSubtitleSizePct();
-uint8_t setSubtitleSizePct(int pct);  // clamps, saves, redraws; returns the value kept
+// Letters of every text on the screen (1-ene, /status): one size, in percent of
+// the usual one, and one font: normal, redonda, comic, elegante, retro.
+static constexpr uint8_t TEXT_SIZE_MIN = 70;
+static constexpr uint8_t TEXT_SIZE_MAX = 150;
+static constexpr uint8_t TEXT_SIZE_DEFAULT = 100;
+uint8_t getTextSizePct();
+uint8_t setTextSizePct(int pct);  // clamps, saves, redraws; returns the value kept
+const char* getTextFontName();
+bool setTextFont(const char* name);  // false: no such letters
+// How wide the letters of the subtitles are, in percent of 8 px: for the PC.
+uint8_t getSubtitleWidthPct();
 
 // Notice from the phone (30-dic): an icon and the text at the bottom of the
-// face, before any subtitle. An empty text takes it away. Its letter size
-// is chosen in /status, in percent of 16 px like the subtitles (NVS "phone"/"size").
+// face, before any subtitle. An empty text takes it away.
 void showPhoneNotice(const char* text, phone::Icon icon, uint32_t durationMs);
 bool isPhoneNoticeShowing();  // the screen lights up for it even asleep
-static constexpr uint8_t PHONE_SIZE_MIN = 100;
-static constexpr uint8_t PHONE_SIZE_MAX = 250;
-static constexpr uint8_t PHONE_SIZE_DEFAULT = 175;
-uint8_t getPhoneSizePct();
-uint8_t setPhoneSizePct(int pct);  // clamps, saves, redraws; returns the value kept
-// Its letters: normal, redonda, comic, elegante, retro (NVS "phone"/"font").
-const char* getPhoneFontName();
-bool setPhoneFont(const char* name);  // false: no such letters
 
 // Temporarily show a short message (title + body, UTF-8) over the face, then
 // redraw the face. Uses the same gate as the camera preview.

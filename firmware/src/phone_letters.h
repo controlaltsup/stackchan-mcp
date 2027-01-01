@@ -1,6 +1,6 @@
 #pragma once
-// The letters of the phone notices (30-dic): which ones there are and loading
-// them. Only used by the face task.
+// The letters of every text on the screen (30-dic, only the phone notices
+// then): which ones there are and loading them.
 #include <M5GFX.h>
 #include <string.h>
 
@@ -8,7 +8,7 @@
 
 namespace phone {
 
-// Names used by POST /phone {"font":...}, saved by index: add new ones at the end.
+// Names used by POST /extras {"font":...}, saved by index: add new ones at the end.
 static constexpr const char* const FONT_NAMES[] = {"normal", "redonda", "comic", "elegante", "retro"};
 static constexpr int FONT_COUNT = sizeof(FONT_NAMES) / sizeof(FONT_NAMES[0]);
 static constexpr int FONT_DEFAULT = 1;
@@ -27,7 +27,9 @@ struct Letters {
 };
 
 // Letters `index` at `px` pixels. Names with characters they lack (Greek,
-// Japanese...) and a failed load use the normal ones.
+// Japanese...) and a failed load use the normal ones. USER: 0 the face task, 1
+// who draws straight on the screen with its lock taken; each has its own copy.
+template <int USER = 0>
 inline Letters letters(int index, const char* text, int px) {
     static lgfx::VLWfont loaded;
     static lgfx::PointerWrapper data;
@@ -40,7 +42,9 @@ inline Letters letters(int index, const char* text, int px) {
         {PHONE_FONT_RETRO, sizeof(PHONE_FONT_RETRO)},
     };
     static_assert(sizeof(FILES) / sizeof(FILES[0]) == FONT_COUNT, "one file per name");
-    const Letters normal = {&fonts::efontJA_24, px / 24.0f};
+    // Dots, not curves: the size below, never squeezed.
+    const Letters normal = px < 16 ? Letters{&fonts::efontJA_12, px / 12.0f}
+                         : px < 24 ? Letters{&fonts::efontJA_16, px / 16.0f} : Letters{&fonts::efontJA_24, px / 24.0f};
     if (index <= 0 || index >= FONT_COUNT) return normal;
     if (current != index) {
         loaded.unloadFont();

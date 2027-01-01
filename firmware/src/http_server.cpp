@@ -1413,8 +1413,7 @@ static void handleBrightness() {
 // Screen messages and subtitles (17-dic)
 // POST /message {"text":"...","title":"Aviso","seconds":5} → card over the
 //   face (1-60 s). Wakes the robot from sleep mode.
-// GET/POST /subtitles {"enabled":bool,"size_pct":80-150} → subtitles on/off
-//   (saved, off by default) and/or letter size (saved, 105 %; shows a sample)
+// GET/POST /subtitles {"enabled":bool} → subtitles on/off (saved, off by default)
 // POST /subtitle {"text":"...","ms":4000} → caption under the face, only if
 //   subtitles are on (the PC sends one for each spoken sentence).
 // ────────────────────────────────────────────
@@ -1493,12 +1492,11 @@ static void handleSubtitles() {
         JsonDocument doc;
         const bool parsed = deserializeJson(doc, server.arg("plain")) == DeserializationError::Ok;
         const bool hasEnabled = parsed && doc["enabled"].is<bool>();
-        const bool hasSize = parsed && doc["size_pct"].is<int>();
-        if (!hasEnabled && !hasSize) {
-            sendJsonError(400, "give {\"enabled\": true|false} and/or {\"size_pct\": 80-150}");
+        if (!hasEnabled) {
+            sendJsonError(400, "give {\"enabled\": true|false}");
             return;
         }
-        if (hasEnabled) {
+        {
             s_subtitlesOn = doc["enabled"].as<bool>() ? 1 : 0;
             Preferences prefs;
             if (prefs.begin("subs", false)) {
@@ -1507,16 +1505,10 @@ static void handleSubtitles() {
             }
             if (!s_subtitlesOn) showSubtitle("", 0);
         }
-        if (hasSize) {
-            const uint8_t kept = setSubtitleSizePct(doc["size_pct"].as<int>());
-            // A sample, so the size can be judged on the robot (even if off).
-            showSubtitle("Así se verán los subtítulos, ¿qué tal se leen?", 3000);
-            Serial.printf("[HTTP] POST /subtitles size -> %u%%\n", kept);
-        }
     }
     server.send(200, "application/json",
                 String("{\"success\":true,\"enabled\":") + (subtitlesEnabled() ? "true" : "false") +
-                ",\"size_pct\":" + String(getSubtitleSizePct()) + "}");
+                ",\"size_pct\":" + String(getSubtitleWidthPct()) + "}");  // for the PC to cut the sentences
 }
 
 static void handleSubtitle() {
@@ -1542,9 +1534,7 @@ static void handleSubtitle() {
 //   blinking in the colour of its kind and "WhatsApp: Ana" under the face.
 //   "Llamada\nAna" stays longer. The robot makes no sound, so it shows at any
 //   hour and asleep too.
-//   {"enabled":bool,"size_pct":100-250} → notices on/off (saved, on by default)
-//   and/or their letter size (saved, 175 %; shows a sample)
-//   {"font":"normal|redonda|comic|elegante|retro"} → their letters (saved; sample)
+//   {"enabled":bool} → notices on/off (saved, on by default); letters: /extras
 //   A third line with the message is only for the PC to say it: never shown.
 //   {"speak":"no|app|all"} → what the PC says out loud (saved, "all")
 // GET /phone: the PC asks every moment whether there is something to say. The
@@ -1660,20 +1650,14 @@ static void handlePhone() {
         JsonDocument doc;
         const bool parsed = deserializeJson(doc, body) == DeserializationError::Ok;
         const bool hasEnabled = parsed && doc["enabled"].is<bool>();
-        const bool hasSize = parsed && doc["size_pct"].is<int>();
-        const char* font = parsed ? doc["font"] | "" : "";
         const char* speak = parsed ? doc["speak"] | "" : "";
-        if (!hasEnabled && !hasSize && !font[0] && !speak[0]) {
-            sendJsonError(400, "give {\"enabled\": true|false}, {\"size_pct\": 100-250}, {\"font\": name} and/or {\"speak\": name}");
+        if (!hasEnabled && !speak[0]) {
+            sendJsonError(400, "give {\"enabled\": true|false} and/or {\"speak\": name}");
             return;
         }
         const int speakMode = phone::speakFromName(speak);
         if (speak[0] && speakMode < 0) {
             sendJsonError(400, "speak must be no, app or all");
-            return;
-        }
-        if (font[0] && !setPhoneFont(font)) {
-            sendJsonError(400, "font must be normal, redonda, comic, elegante or retro");
             return;
         }
         if (hasEnabled) {
@@ -1696,8 +1680,6 @@ static void handlePhone() {
                 prefs.end();
             }
         }
-        if (hasSize) setPhoneSizePct(doc["size_pct"].as<int>());
-        if (hasSize || font[0]) showPhoneNotice("WhatsApp: Begoña", phone::ICON_WHATSAPP, 4000);  // to judge it on the robot
         server.send(200, "application/json", "{\"success\":true}");
         return;
     }
@@ -1876,18 +1858,26 @@ static void handleMorse() {
                 ",\"shown\":" + (shown ? "true" : "false") + "}");
 }
 
-// Switches of /status (30-dic): POST /extras {"clock":bool,"beat_lights":bool,"morse":bool} (saved)
+// Switches of /status (30-dic): POST /extras {"clock":bool,"beat_lights":bool,"morse":bool}
+// and the letters of every text {"text_size":70-150,"font":name} (saved)
 static void handleExtras() {
     if (!sdJsonRequest()) return;
     JsonDocument doc;
-    if (deserializeJson(doc, server.arg("plain")) != DeserializationError::Ok ||
-        (!doc["clock"].is<bool>() && !doc["clock_size"].is<int>() && !doc["beat_lights"].is<bool>() &&
-         !doc["morse"].is<bool>())) {
-        sendJsonError(400, "give {\"clock\":true|false}, {\"clock_size\":100-250}, {\"beat_lights\":true|false} and/or {\"morse\":true|false}");
+    const bool parsed = deserializeJson(doc, server.arg("plain")) == DeserializationError::Ok;
+    const bool size = doc["text_size"].is<int>();
+    const char* font = doc["font"] | "";
+    if (!parsed || (!size && !font[0] && !doc["clock"].is<bool>() && !doc["beat_lights"].is<bool>() &&
+                    !doc["morse"].is<bool>())) {
+        sendJsonError(400, "give {\"clock\":true|false}, {\"beat_lights\":true|false}, {\"morse\":true|false}, {\"text_size\":70-150} and/or {\"font\":name}");
         return;
     }
+    if (font[0] && !setTextFont(font)) {
+        sendJsonError(400, "font must be normal, redonda, comic, elegante or retro");
+        return;
+    }
+    if (size) setTextSizePct(doc["text_size"].as<int>());
+    if (size || font[0]) showSubtitle("Así se verán los textos, ¿qué tal se leen?", 4000);  // to judge it on the robot
     if (doc["clock"].is<bool>()) setFaceClock(doc["clock"].as<bool>());
-    if (doc["clock_size"].is<int>()) setFaceClockSizePct(doc["clock_size"].as<int>());
     if (doc["beat_lights"].is<bool>()) setBeatLightsEnabled(doc["beat_lights"].as<bool>());
     if (doc["morse"].is<bool>()) setMorseOnScreen(doc["morse"].as<bool>());
     server.send(200, "application/json", "{\"success\":true}");

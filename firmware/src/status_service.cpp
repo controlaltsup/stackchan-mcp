@@ -307,15 +307,13 @@ void buildStatusJson(JsonDocument& doc) {
     modes["morse"] = morseOnScreen();
     modes["phone"] = phoneNoticesEnabled();
     modes["phone_speak"] = phoneSpeakName();
-    modes["phone_size"] = getPhoneSizePct();
-    modes["phone_font"] = getPhoneFontName();
+    modes["text_size"] = getTextSizePct();
+    modes["text_font"] = getTextFontName();
     modes["clock"] = isFaceClockOn();
-    modes["clock_size"] = getFaceClockSizePct();
     modes["beat_lights"] = isBeatLightsEnabled();
     modes["beat_bpm"] = (int)(roomBeatBpm() + 0.5f);
     modes["claude"] = isClaudeWorking();
     petToJson(doc["pet"].to<JsonObject>());
-    modes["subtitle_size"] = getSubtitleSizePct();
     modes["sleep"] = isSleepMode();
     modes["light_sensor"] = isLightSensorReady();
     modes["ambient"] = getAmbientLight();
@@ -537,14 +535,13 @@ input[type=file]::file-selector-button{font:inherit;color:var(--btnfg);backgroun
 </div>
 <div class="ac"><h3>Pantalla</h3>
 <div class="ab"><b>Brillo auto</b><label class="tg"><input type="checkbox" id="tab"><span></span></label><input id="abr" type="range" min="10" max="255" value="65" style="width:120px"><button id="abrb">Fijar brillo</button></div>
+<div class="ab"><b>Letra</b><input id="txz" class="sl" type="range" min="70" max="150" step="5" value="100" title="Tamaño de todos los textos de la pantalla"><span id="txzv" class="slv">100 %</span><select id="txf" title="Estilo de letra de todos los textos de la pantalla"><option value="redonda">Redonda</option><option value="normal">Normal</option><option value="comic">Cómic</option><option value="elegante">Elegante</option><option value="retro">Retro</option></select></div>
 <div class="ab"><b>Morse</b><label class="tg"><input type="checkbox" id="tmo"><span></span></label><small>Mostrar en pantalla los mensajes en morse</small></div>
-<div class="ab"><b>Subtítulos</b><label class="tg"><input type="checkbox" id="tsu"><span></span></label><small>Letra</small><input id="asz" class="sl" type="range" min="80" max="150" step="5" value="105" title="Tamaño de letra"><span id="aszv" class="slv">105 %</span></div>
+<div class="ab"><b>Subtítulos</b><label class="tg"><input type="checkbox" id="tsu"><span></span></label><small>Lo que dice, debajo de la cara</small></div>
 <div class="ab"><b>Mensaje</b><input id="amsg" maxlength="90" placeholder="Texto para la pantalla"><button id="amsgb">Mostrar 10 s</button></div>
 <div class="ab"><b>Avisos</b><label class="tg"><input type="checkbox" id="tph"><span></span></label><button data-p="/phone" data-b="WhatsApp&#10;Prueba">Probar</button><small>Del móvil y de Claude, a cualquier hora</small></div>
 <div class="ab"><b>Decir avisos</b><select id="pns" title="Qué dicen en voz alta cuando llega un aviso del móvil"><option value="no">No decir nada</option><option value="app">Solo avisar</option><option value="all">Leer el aviso</option></select><small>De 8 a 23, con el PC encendido</small></div>
-<div class="ab"><b>Letra avisos</b><input id="pnz" class="sl" type="range" min="100" max="250" step="5" value="175" title="Tamaño de letra de los avisos del móvil"><span id="pnzv" class="slv">175 %</span></div>
-<div class="ab"><b>Tipo de letra</b><select id="pnf" title="Tipo de letra de los avisos del móvil y del reloj"><option value="redonda">Redonda</option><option value="normal">Normal</option><option value="comic">Cómic</option><option value="elegante">Elegante</option><option value="retro">Retro</option></select></div>
-<div class="ab"><b>Reloj</b><label class="tg"><input type="checkbox" id="tck"><span></span></label><small>Letra</small><input id="ckz" class="sl" type="range" min="100" max="250" step="5" value="100" title="Tamaño de la hora bajo la cara"><span id="ckzv" class="slv">100 %</span></div>
+<div class="ab"><b>Reloj</b><label class="tg"><input type="checkbox" id="tck"><span></span></label><small>La hora, debajo de la cara</small></div>
 </div>
 <div class="ac"><h3>Tiempo</h3>
 <div class="ab"><b>Recordatorio</b><input id="arem" maxlength="60" placeholder="Qué recordar"><input id="aremm" type="number" min="1" max="1440" value="10" style="width:64px"> min<button id="aremb">Crear</button></div>
@@ -662,7 +659,7 @@ function render(d){
   lastSeq=top;}
  // 3. Qué está haciendo el robot.
  {const mo=d.modes||{},rm=(mo.reminders&&mo.reminders.reminders)||[],po=mo.pomodoro||{};
-  h+=card('Modos',[['Estado',mo.sleep?'dormido':'despierto'],['Modo noche',si(mo.night)],['Reposo',es(mo.standby_level)+' · ritmo '+es(mo.standby_pace)],['Subtítulos',mo.subtitles?'sí · letra '+esc(mo.subtitle_size)+' %':'no'],['Alarma',mo.alarm_ringing?'<b>sonando</b>':'no'],['Recordatorios',rm.length?rm.map(x=>'#'+esc(x.id)+' en '+dur(x.in_s)+': '+esc(x.text||'')).join('<br>'):'ninguno'],['Pomodoro',po.active?esc(po.phase==='work'?'trabajo':'descanso')+' '+esc(po.cycle)+'/'+esc(po.cycles)+' · quedan '+dur(po.left_s):'parado']]);}
+  h+=card('Modos',[['Estado',mo.sleep?'dormido':'despierto'],['Modo noche',si(mo.night)],['Reposo',es(mo.standby_level)+' · ritmo '+es(mo.standby_pace)],['Subtítulos',mo.subtitles?'sí':'no'],['Letra',esc(mo.text_font)+' · '+esc(mo.text_size)+' %'],['Alarma',mo.alarm_ringing?'<b>sonando</b>':'no'],['Recordatorios',rm.length?rm.map(x=>'#'+esc(x.id)+' en '+dur(x.in_s)+': '+esc(x.text||'')).join('<br>'):'ninguno'],['Pomodoro',po.active?esc(po.phase==='work'?'trabajo':'descanso')+' '+esc(po.cycle)+'/'+esc(po.cycles)+' · quedan '+dur(po.left_s):'parado']]);}
  h+=card('Cara',[['Cara',faceEs(fa.name,!!STY[fa.style])],['Estilo',STY[fa.style]||'oficial'],['Estado',es(fa.state)],['Sin actividad desde hace',dur(fa.s_since_activity)],['Aviso en pantalla',si(fa.overlay)]]);
  h+=card('Cabeza (servos)',[['Listos',yn(s.ready)],['Giro (yaw)',s.ready?esc(s.yaw_deg)+'°'+(s.yaw_moving?' (moviéndose)':''):'—'],['Inclinación (pitch)',s.ready?esc(s.pitch_deg)+'°'+(s.pitch_moving?' (moviéndose)':''):'—'],['Último destino',esc(s.target_yaw_deg)+'° / '+esc(s.target_pitch_deg)+'°'],['Movimiento',es(s.gesture)],['Última orden',ago(s.last_command_age_s)],['Límites','giro '+esc(s.yaw_limits)+'°, inclinación '+esc(s.pitch_limits)+'°']]);
  {const mo=d.modes||{};
@@ -704,18 +701,16 @@ function faceSync(d){const s=(d.face&&d.face.style)||'official',o=s!=='official'
 function petSync(d){const p=d.pet;if(!p)return;$('#pli').textContent='nivel '+p.level;$('#pfu').value=p.full;$('#pfu').title=p.full+' %';$('#ppr').value=p.progress;$('#ppt').textContent=p.points+' / '+p.next;
  document.querySelectorAll('#pwe button').forEach(b=>{const w=JSON.parse(b.dataset.b).wear;b.className=w===p.wear?'on':'';b.disabled=!p.clothes.includes(w);});
  const m=d.modes||{};$('#bli').textContent=m.beat_bpm?'♪ '+m.beat_bpm+' por minuto':'Laten con la música de la habitación';}
-function szSync(d){ckS.sync(d.modes&&d.modes.clock_size||null);pnS.sync(d.modes&&d.modes.phone_size||null);if(d.modes&&d.modes.phone_font&&Date.now()-pnT>5000)$('#pnf').value=d.modes.phone_font;if(d.modes&&d.modes.phone_speak&&Date.now()-pnT>5000)$('#pns').value=d.modes.phone_speak;szS.sync(d.modes&&d.modes.subtitle_size||null);gvS.sync(d.audio&&d.audio.volume_pct!=null?d.audio.volume_pct:null);}
+function szSync(d){txS.sync(d.modes&&d.modes.text_size||null);if(d.modes&&d.modes.text_font&&Date.now()-pnT>5000)$('#txf').value=d.modes.text_font;if(d.modes&&d.modes.phone_speak&&Date.now()-pnT>5000)$('#pns').value=d.modes.phone_speak;gvS.sync(d.audio&&d.audio.volume_pct!=null?d.audio.volume_pct:null);}
 // Sliders (19-dic): the label follows while dragging; the order goes on release.
 // For 5 s after the last touch the robot's value doesn't move the slider.
 function slider(id,lab,fmt,send){const el=$(id);const o={t:0};
  el.oninput=()=>{o.t=Date.now();$(lab).textContent=fmt(+el.value);};
  el.onchange=()=>{o.t=Date.now();$(lab).textContent=fmt(+el.value);send(+el.value);};
  o.sync=v=>{if(v==null||isNaN(v)||Date.now()-o.t<5000)return;el.value=v;$(lab).textContent=fmt(+el.value);};return o;}
-let pnT=0;$('#pnf').onchange=e=>{pnT=Date.now();act('/phone',JSON.stringify({font:e.target.value}),null);};
+let pnT=0;$('#txf').onchange=e=>{pnT=Date.now();act('/extras',JSON.stringify({font:e.target.value}),null);};
 $('#pns').onchange=e=>{pnT=Date.now();act('/phone',JSON.stringify({speak:e.target.value}),null);};
-const ckS=slider('#ckz','#ckzv',v=>v+' %',v=>act('/extras',JSON.stringify({clock_size:v}),null));
-const pnS=slider('#pnz','#pnzv',v=>v+' %',v=>act('/phone',JSON.stringify({size_pct:v}),null));
-const szS=slider('#asz','#aszv',v=>v+' %',v=>act('/subtitles',JSON.stringify({size_pct:v}),null));
+const txS=slider('#txz','#txzv',v=>v+' %',v=>act('/extras',JSON.stringify({text_size:v}),null));
 // One volume for voice, radio, SD music and sounds (24-dic).
 const gvS=slider('#gvol','#gvolv',v=>v+' %',v=>act('/sd/volume',JSON.stringify({pct:v}),null));
 function tgSync(d){$('#tra').disabled=!(d.radio&&d.radio.age_s<=15);if(Date.now()-tgT<5000)return;tgs.forEach(([id,get])=>{$(id).checked=get(d)&&!$(id).disabled;});slp(awk(d));}

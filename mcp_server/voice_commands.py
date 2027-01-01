@@ -736,13 +736,34 @@ class VoiceListener:
         voice: is its own name in there? If it is still recording, wait a little."""
         other = "B" if robot == "A" else "A"
         at, data = self.dropped.pop(other, (0.0, b""))
+        if time.monotonic() - at > DROPPED_KEEP_S:
+            data = b""
+        # Only worth waiting for when a robot has just talked: otherwise this mic was on.
+        talked = time.monotonic() - self.quiet_since < TALKED_RECENTLY_S
+        text = self._other_heard(other, data, NAME_WAIT_S if talked else 0.0)
+        names = [name for name, regex in _NAME_RE if name in ("A", "B") and regex.search(normalize(text))]
+        return other if names == [other] else None
+
+    def second_opinion(self, order: Order, robot: str) -> Order:
+        """1-ene 21:56: David wrote "David, ¿qué habrás?" for "¿qué hora es?". The other
+        robot recorded the same phrase: if it heard an order, that one is carried out."""
+        other = "B" if robot == "A" else "A"
+        if self.last_seen_empty[other] <= 0 or self.drop_next[other]:
+            return order  # what it holds may be old, or a robot talking
+        text = self._other_heard(other, b"", NAME_WAIT_S)
+        better = parse_order(text, need_name=False) if text else None
+        if better is None or better.command is None or better.robot not in (None, order.robot):
+            return order
+        voice_log(f"{robot}: no se entendía; {other} oyó «{text}»")
+        better.robot = order.robot
+        return better
+
+    def _other_heard(self, other: str, data: bytes, wait_s: float) -> str:
+        """What the other robot recorded: data, or else what it holds now. If it is
+        still recording, up to wait_s are waited."""
         try:
-            if time.monotonic() - at > DROPPED_KEEP_S:
-                data = b""
             client = self.clients(other)
-            # Only worth waiting for when a robot has just talked: otherwise this mic was on.
-            talked = time.monotonic() - self.quiet_since < TALKED_RECENTLY_S
-            deadline = time.monotonic() + (NAME_WAIT_S if talked else 0.0)
+            deadline = time.monotonic() + wait_s
             while not data and client is not None and time.monotonic() >= self.offline_until[other]:
                 playback = client.playback_status(timeout=self.probe_timeout)
                 if playback.get("playing"):
@@ -756,18 +777,16 @@ class VoiceListener:
                     break
                 time.sleep(0.2)
             if not data:
-                return None
+                return ""
             path = self.audio_dir / f"voz_{other}_{int(time.time() * 1000)}_nombre.wav"
             try:
                 path.write_bytes(louder(data))
-                text = self.transcribe(path) or ""
+                return self.transcribe(path) or ""
             finally:
                 path.unlink(missing_ok=True)
         except Exception as exc:
-            logger.warning("Voice orders: name not checked: %s", exc)
-            return None
-        names = [name for name, regex in _NAME_RE if name in ("A", "B") and regex.search(normalize(text))]
-        return other if names == [other] else None
+            logger.warning("Voice orders: the other recording was not read: %s", exc)
+            return ""
 
     def order_for(self, heard: Heard) -> Order | None:
         """The order in what a robot heard. Touch, or a phrase right after the
@@ -781,6 +800,9 @@ class VoiceListener:
             order.robot = self.who_was_named(heard.robot)
             if order.robot is not None:
                 voice_log(f"{heard.robot}: la orden era para {order.robot}, que oyó su nombre")
+        elif (order.command is None and order.robot is not None and heard.source != "touch"
+                and find_name(order.text)[1].strip() and self.quick()):
+            order = self.second_opinion(order, heard.robot)
         # The robot whose head was touched answers, whatever name was understood:
         # Whisper wrote "Claudio" for "Claudia" twice (25-dic). "Chicos" is still both.
         if order.robot is None or (heard.source == "touch" and order.robot != "both"):

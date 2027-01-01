@@ -696,3 +696,21 @@ def test_no_waiting_for_the_other_mic_if_nobody_has_talked():
     vl.quiet_since = t0 - 60
     assert vl.order_for(Heard(robot="B", source="voice", text="¿qué hora es?")).robot == "B"
     assert time.monotonic() - t0 < 0.3
+
+
+def test_an_order_not_understood_is_looked_up_in_the_other_recording():
+    """1-ene 21:56: David heard "¿qué habrás?" for "¿qué hora es?"."""
+    for other_text, source, seen, command in (
+            ("David, ¿qué hora es?", "voice", True, "hora"), ("¿qué hora es?", "voice", True, "hora"),
+            ("Leti, ¿qué hora es?", "voice", True, None), ("qué habrás", "voice", True, None),
+            ("David, ¿qué hora es?", "touch", True, None), ("David, ¿qué hora es?", "voice", False, None)):
+        a, b = FakeRobot(), FakeRobot()
+        vl, _ = listener({"A": a, "B": b}, text=other_text)
+        vl.quick = lambda: True
+        b.ready = True
+        vl.last_seen_empty["B"] = time.monotonic() if seen else 0.0
+        vl.drop_next["B"] = False
+        got = vl.order_for(Heard(robot="A", source=source, text="David, ¿qué habrás?"))
+        assert (got.robot, got.command) == ("A", command), (other_text, source, seen)
+    got = vl.order_for(Heard(robot="A", source="voice", text="David"))
+    assert got.command is None and b.ready  # only the name: "¿Sí? Dime." at once

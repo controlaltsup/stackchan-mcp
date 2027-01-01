@@ -521,6 +521,7 @@ def register_tools(mcp, client: Any, config: StackchanConfig, image_cls):
                         )
                 fallback_note = " (PCM fallback)" if pcm_fallback_reason else ""
                 wav_timing["say_total"] = timing_ms(say_started)
+                audio_processing.say_timing = dict(wav_timing)
                 emit_event(
                     "stackchan.say.completed",
                     body="WAV speech playback accepted",

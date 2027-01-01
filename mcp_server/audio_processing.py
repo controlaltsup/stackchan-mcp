@@ -476,6 +476,16 @@ class _whisper_stderr:
         return False
 
 
+# Where the time goes between the ready voice and the sound (ms), for voz.log.
+say_timing: dict[str, int] = {}
+
+
+def last_say_timing() -> str:
+    names = {"status": "estado", "play_post": "enviar", "playback_wait": "descargar y sonar"}
+    parts = [f"{label} {say_timing[key] / 1000:.1f}" for key, label in names.items() if key in say_timing]
+    return f" ({', '.join(parts)})" if parts else ""
+
+
 def whisper_threads() -> int:
     """CTranslate2 uses 4 unless told otherwise; half the processor, 8 at most."""
     return max(4, min(8, (os.cpu_count() or 8) // 2))

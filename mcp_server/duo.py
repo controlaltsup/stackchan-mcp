@@ -80,7 +80,7 @@ from .ready_phrases import ReadyPhrases
 from .robot_games import RobotGames
 from .stackchan_client import StackchanClient
 from .stackchan_config import PCM_SAMPLE_RATE, VALID_FACES, StackchanConfig
-from .voice_commands import Order, VoiceListener, find_name, has_s_sound, time_in_words, voice_log, whisper_hint
+from .voice_commands import Order, VoiceListener, find_name, has_s_sound, is_echo, time_in_words, voice_log, whisper_hint
 from .voice_inbox import append_event
 from .weather_offer import WeatherOffer
 
@@ -957,7 +957,8 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
         kept = " (ya guardada)" if wav_path is not None and Path(wav_path).name.startswith("fija_") else ""
         result = play_line(robot, text, wav_path)
         voice_log(f"{robot}: micro apagado, cara y voz listos en {made:.1f} s{kept}; "
-                  f"empieza a contestar a los {time.monotonic() - asked:.1f} s")
+                  f"empieza a contestar a los {time.monotonic() - asked:.1f} s"
+                  f"{audio_processing.last_say_timing()}")
         return result
 
     def play_line(robot: str, text: str, wav_path: Any = None) -> str:
@@ -2861,6 +2862,7 @@ def pad_wav_start(path: Any, ms: int) -> Any:
         return path
 
 
+ECHO_KEEP_S = 30.0  # a recording that repeats the last answer is not an order this long
 AHEAD_KEEP_S = 120.0  # a voice made ahead and not spoken is dropped after this
 GUESS_MAX_S = 6.0     # a longer recording without a touch is not an order: nothing is made ahead
 TEMPERATURE_KEEP_S = 180.0  # the temperature read for a guess is still good this long
@@ -3033,6 +3035,7 @@ class Autopilot:
     jokes: JokeCheck | None = None  # weekly jokes up to date?, set by register_duo_tools
     navidad_ready = False           # its carols were prepared (once per server)
     prepare_phrases: Callable[[], None] | None = None  # the fixed answers, set by register_duo_tools
+    last_said: tuple[str, float] = ("", -math.inf)  # the last answer to an order, and when it ended
     voice_ready = False             # Whisper loaded and phrases prepared (once per server)
 
     def __init__(self, duo: "Duo", tools: dict[str, Callable[..., str]]):
@@ -3861,6 +3864,10 @@ class Autopilot:
             return False
         if heard is None:
             return False if quiet else self.thank_caress() or self._music_tick()
+        said, said_at = self.last_said
+        if time.monotonic() - said_at < ECHO_KEEP_S and is_echo(heard.text, said):
+            voice_log(f"{heard.robot}: es lo que acaba de decir un robot, no una orden")
+            return False
         called_back = time.monotonic() <= voice.followup[heard.robot]  # before order_for() clears it
         order = voice.order_for(heard)
         if order is not None and quiet and heard.source != "touch" and not called_back:
@@ -3960,9 +3967,11 @@ class Autopilot:
     def _speak(self, robot: str, text: str, mood: str = "") -> None:
         # The voice is made while the mic is being switched off (25-dic: faster answers).
         self._make_ahead(robot, text)
+        self.last_said = (text, math.inf)
         # Replies to a spoken order: the mic just recorded it (crackle fix).
         with self.duo.mics_paused((robot,)):
             self.tools["say"](robot=robot, text=text, mood=mood, wait=True)
+        self.last_said = (text, time.monotonic())
 
     def _get_voice_ready(self) -> None:
         """Before the first order: Whisper in memory and the fixed answers spoken."""

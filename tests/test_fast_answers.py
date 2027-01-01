@@ -266,3 +266,14 @@ def test_real_worker_reports_an_error_without_a_card():
     g.start()
     first = g.answers.get(timeout=60)
     assert "error" in first
+
+
+def test_worker_comparison_helpers(monkeypatch, tmp_path):
+    monkeypatch.syspath_prepend(str(SRC))
+    from mcp_server import whisper_gpu_worker as w
+    r = ReadyPhrases(tmp_path, None)
+    write_wav(r.path(PHRASES[1], "es-ES-ElviraNeural"))
+    monkeypatch.setenv("STACKCHAN_AUDIO_DIR", str(tmp_path))
+    (text, audio), = w.known_phrases()
+    assert text == PHRASES[1] and len(audio) == 1600
+    assert w.hits("¿Qué hora es?", "que hora es") == pytest.approx(2 / 3) and w.hits("hola", "Hola.") == 1

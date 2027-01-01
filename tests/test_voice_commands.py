@@ -662,6 +662,7 @@ def test_a_short_order_without_name_waits_for_the_other_recording():
     a, b = FakeRobot(), FakeRobot()
     vl, _ = listener({"A": a, "B": b}, text="son veinticuatro grados David qué hora es")
     vl.quick = lambda: True
+    vl.quiet_since = time.monotonic()  # a robot has just talked
     a.mic = "recording"
     states = iter(["recording", "recording", "idle"])
 
@@ -677,3 +678,21 @@ def test_a_short_order_without_name_waits_for_the_other_recording():
     assert vl.order_for(Heard(robot="B", source="voice", text="¿qué hora es?")).robot == "B"
     vl.followup["B"] = time.monotonic() + 5  # touched: always the touched one
     assert vl.order_for(Heard(robot="B", source="touch", text="¿qué hora es?")).robot == "B"
+
+
+def test_a_robots_answer_is_not_an_order():
+    from mcp_server.voice_commands import is_echo
+    said = "Son las diez menos 8 de la noche."
+    assert is_echo("Son las diez menos ocho de la noche.", said)
+    assert not is_echo("Son las diez menos ocho de la noche. Leti, ¿qué temperatura hace hoy aquí?", said)
+    assert not is_echo("Leti, ¿qué hora es?", said) and not is_echo("sí, sí", "sí, sí")
+
+
+def test_no_waiting_for_the_other_mic_if_nobody_has_talked():
+    a, b = FakeRobot(), FakeRobot()
+    vl, _ = listener({"A": a, "B": b})
+    vl.quick, a.mic = lambda: True, "recording"
+    t0 = time.monotonic()
+    vl.quiet_since = t0 - 60
+    assert vl.order_for(Heard(robot="B", source="voice", text="¿qué hora es?")).robot == "B"
+    assert time.monotonic() - t0 < 0.3

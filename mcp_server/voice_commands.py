@@ -26,6 +26,7 @@ Volume ("sube/baja el volumen") is kept per robot in %TEMP%/stackchan_volumen.js
 from __future__ import annotations
 
 import array
+import difflib
 import io
 import math
 import os
@@ -422,6 +423,7 @@ BOOST_LEVEL = 0.08   # voice level (RMS) that louder() aims at
 MAX_BOOST = 10.0
 VOICE_OVER_ROOM = 4.0  # voice level / room level that makes a recording worth boosting
 NAME_WAIT_S = 1.5  # an order came without a name: wait this long for the other robot's recording
+TALKED_RECENTLY_S = 10.0
 DROPPED_KEEP_S = 8.0  # a recording thrown away is still looked at this long for a name
 FRESH_MAX_S = 30.0  # longest gap between two checks that still counts as listening
 TOUCH_KEEP_S = 30.0  # a question made by touching the head while the other robot talked: up to this old
@@ -486,6 +488,16 @@ def stands_out(data: bytes) -> bool:
         return voice >= VOICE_OVER_ROOM * room
     except Exception:
         return False
+
+
+def is_echo(heard: str, said: str) -> bool:
+    """True if what a mic heard is what a robot has just said (1-ene: Leti, touched while
+    David told the time, took «Son las diez menos ocho de la noche» for an order)."""
+    a, b = normalize(heard).split(), normalize(said).split()
+    if len(a) < 3 or not b:
+        return False
+    same = sum(m.size for m in difflib.SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks())
+    return same / len(a) >= 0.8
 
 
 def louder(data: bytes) -> bytes:
@@ -728,7 +740,9 @@ class VoiceListener:
             if time.monotonic() - at > DROPPED_KEEP_S:
                 data = b""
             client = self.clients(other)
-            deadline = time.monotonic() + NAME_WAIT_S
+            # Only worth waiting for when a robot has just talked: otherwise this mic was on.
+            talked = time.monotonic() - self.quiet_since < TALKED_RECENTLY_S
+            deadline = time.monotonic() + (NAME_WAIT_S if talked else 0.0)
             while not data and client is not None and time.monotonic() >= self.offline_until[other]:
                 playback = client.playback_status(timeout=self.probe_timeout)
                 if playback.get("playing"):

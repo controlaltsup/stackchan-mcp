@@ -3263,8 +3263,10 @@ class Autopilot:
             # The person's requests do not delay the autopilot (person asked
             # 12-dic); only skip if a tool was used in the last few seconds so
             # a scene never starts on top of a request that is still running.
-            if (seconds_idle() < AUTOPILOT_RECENT_USE_S or self.in_quiet_hours()
-                    or time.monotonic() < self.paused_until):
+            # In the quiet hours only the Morse messages: they make no noise (person, 1-ene).
+            quiet = self.in_quiet_hours()
+            if (seconds_idle() < AUTOPILOT_RECENT_USE_S or time.monotonic() < self.paused_until
+                    or (quiet and (self.morse is None or not self.morse.due()))):
                 continue
             try:
                 if self.robots_busy():
@@ -3283,8 +3285,13 @@ class Autopilot:
                 continue
             try:
                 with autopilot_context():
-                    self.last = f"{time.strftime('%H:%M')} {self.play_random()}"
-                    self.rest_faces()
+                    if quiet and self.morse is not None:
+                        played = self.morse.scene(keep_going=lambda: not person_busy())
+                    else:
+                        played = self.play_random()
+                    self.last = f"{time.strftime('%H:%M')} {played}"
+                    if not quiet:
+                        self.rest_faces()
                 logger.info("Duo autopilot: %s", self.last)
             except Exception as exc:
                 logger.warning("Duo autopilot scene failed: %s", exc)

@@ -77,8 +77,15 @@ def test_place_from_its_own_file(offer, tmp_path, monkeypatch):
 def test_work_hours():
     at = lambda d, h, m: in_work_hours(datetime(2027, 1, d, h, m))  # noqa: E731
     assert at(4, 8, 0) and at(4, 17, 29) and not at(4, 17, 30) and not at(4, 7, 59)
-    assert at(1, 14, 59) and not at(1, 15, 0)
+    assert at(8, 14, 59) and not at(8, 15, 0)
     assert not at(2, 12, 0) and not at(3, 12, 0)
+    assert not at(1, 12, 0) and not at(6, 12, 0)  # holidays
+
+
+def test_holidays_of_2027():
+    days = [datetime(2027, 1, 1) + timedelta(days=n) for n in range(365)]
+    assert [(d.month, d.day) for d in days if mod.is_holiday(d.date()) and d.weekday() < 5] == [
+        (1, 1), (1, 6), (2, 9), (3, 19), (3, 25), (3, 26), (5, 17), (6, 24), (10, 12), (11, 1), (12, 6), (12, 8)]
 
 
 def test_describe_uses_only_what_is_left_of_today():

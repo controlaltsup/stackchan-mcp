@@ -51,6 +51,10 @@ EVENING = 16            # from this hour, "today" is only what is left of it
 # End of the working day, in minutes, for Monday to Friday; it starts at 8:00.
 WORK_START = 8 * 60
 WORK_END = {0: 1050, 1: 1050, 2: 1050, 3: 1050, 4: 900}
+# Public holidays (month, day): national, regional and local. Keep in
+# step with firmware/src/audio_volume.cpp.
+HOLIDAYS = {(1, 1), (1, 6), (5, 1), (5, 17), (6, 24), (7, 25), (8, 15), (10, 12), (11, 1), (12, 6), (12, 8), (12, 25)}
+EXTRA_HOLIDAYS = {date(2027, 3, 19)}  # only some years (published every autumn): add them here
 ICON_DIR = Path(__file__).resolve().parent / "weather_icons"
 ICON_FPS, ICON_LOOPS = 8, 3      # clips of 8 pictures: 3 seconds
 ICON_WAIT_S = 4.0                # the robot refuses them while it still listens or plays
@@ -58,8 +62,22 @@ WINDY = 60                       # km/h
 YES_NO = "Dime: sí, sí. O: no, no."
 
 
+def easter(year: int) -> date:
+    a, b, c = year % 19, year // 100, year % 100
+    h = (19 * a + b - b // 4 - (b - (b + 8) // 25 + 1) // 3 + 15) % 30
+    l = (32 + 2 * (b % 4) + 2 * (c // 4) - h - c % 4) % 7  # noqa: E741
+    n = h + l - 7 * ((a + 11 * h + 22 * l) // 451) + 114
+    return date(year, n // 31, n % 31 + 1)
+
+
+def is_holiday(day: date) -> bool:
+    """Carnival Tuesday, Holy Thursday and Good Friday move with Easter."""
+    return ((day.month, day.day) in HOLIDAYS or day in EXTRA_HOLIDAYS
+            or (day - easter(day.year)).days in {-47, -3, -2})
+
+
 def in_work_hours(now: datetime) -> bool:
-    return WORK_START <= now.hour * 60 + now.minute < WORK_END.get(now.weekday(), 0)
+    return not is_holiday(now.date()) and WORK_START <= now.hour * 60 + now.minute < WORK_END.get(now.weekday(), 0)
 
 
 def setting(name: str) -> str:

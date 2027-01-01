@@ -153,7 +153,7 @@ main tr.me td{color:var(--ok)}
 <table><tr><th>Botón</th><th>Para qué</th></tr>
 <tr><td>RST (junto a la microSD), pulsación corta</td><td>Reinicia el robot</td></tr>
 <tr><td>RST mantenido 3 s, hasta el LED verde</td><td>Modo descarga, por si pio no consigue grabar</td></tr></table>
-<p>Si no encuentra el Wi-Fi, crea la red abierta <b>StackChan-Setup</b>: conéctate con el móvil y abre <code>http://192.168.4.1</code>.</p>
+<p>Si no encuentra ninguna Wi-Fi conocida, en la pantalla pone «Configurar Wi-Fi» y crea la red abierta <b>StackChan-Setup</b> para configurarla desde el móvil (ver «<a href="#wifi">Wi-Fi y estado</a>»).</p>
 <h3 id="noche">De noche (23:00 a 8:00) y brillo</h3>
 <p>Con la hora de internet (NTP, hora de España). Tras 1 min sin usarlo entra en <b>modo noche</b>: cara dormida, pantalla muy tenue, no mueve la cabeza solo y los LEDs solo avisan de batería baja o de un error. No suena el saludo al arrancar ni los pitidos de las alarmas (la tarjeta sí sale). Si lo tocas o le pides algo se despierta como siempre y vuelve al modo noche al rato.</p>
 <p>De día, si el <b>brillo automático</b> está encendido, la pantalla baja sola cuando hay poca luz (sensor de luz de la CoreS3). Nunca sube por encima del brillo que hayas guardado.</p>
@@ -184,7 +184,7 @@ main tr.me td{color:var(--ok)}
 <section id="status"><h2><span class="ico">📟</span>La página /status (sin Claude)</h2>
 <p>En <a href="/status">/status</a>, desde el móvil o el ordenador, manejas el robot sin escribir a Claude. Arriba a la derecha está el enlace a esta guía y el selector de estilo (normal o retro). Tiene dos partes de mandos, <b>Acciones</b> y <b>Bailes y movimientos</b>, y debajo unas tarjetas de información.</p>
 <h3>Acciones</h3>
-<p>Arriba del todo, la fila <b>🔊 Volumen</b>: un deslizador único (de 5 a 100 %, 78 % por defecto) para todo lo que suena —voz, radio, música SD y sonidos—; se guarda en el robot y se mantiene al reiniciar. Por encima del 78 % solo suben la música SD y los sonidos. Debajo están las cajas:</p>
+<p>Arriba del todo, la fila <b>🔊 Volumen</b>: un deslizador único (de 5 a 100 %, 78 % por defecto) para todo lo que suena —voz, radio, música SD y sonidos—; se guarda en el robot y se mantiene al reiniciar. En tu horario de trabajo (de lunes a jueves de 8:00 a 17:30 y los viernes de 8:00 a 15:00, salvo los festivos nacionales, autonómicos y locales) todo lo que suena —voz, juegos, sonidos, radio y música— baja solo al 5 %: la barra lo muestra y vuelve a tu valor al terminar, y si la mueves en ese rato el cambio dura hasta que acaba y no se guarda. Por encima del 78 % solo suben la música SD y los sonidos. Debajo están las cajas:</p>
 <table><tr><th>Caja</th><th>Qué tiene</th></tr>
 <tr><td>Cara y reposo</td><td>Cara, Estilo (Oficiales, Búho, Gato, Nutria o Ardilla), Reposo, Estado (despierto o dormido, según cómo esté de verdad, también si se duerme solo)</td></tr>
 <tr><td>Mascota</td><td>Tripa, «Dar un churu», Nivel y Ropa (ver «Mascota»)</td></tr>
@@ -194,7 +194,7 @@ main tr.me td{color:var(--ok)}
 <tr><td>Tiempo</td><td>Recordatorio, Pomodoro, Alarma (pararla)</td></tr>
 <tr><td>Música SD y cámara</td><td>Música SD («▶ Poner», «⏭ Siguiente», «⏹ Parar»), Fotos SD (carrusel: «▶ Carrusel» / «⏹ Parar»), Cámara</td></tr>
 <tr><td>Vídeo</td><td>Poner un vídeo corto en la pantalla del robot (ver la sección «Vídeo»)</td></tr></table>
-<p>Los <b>subtítulos</b> (cuando están encendidos) escriben debajo de la cara lo que dice, en trozos cortos; vienen apagados. El deslizador «Letra» va del 80 al 150 % (por defecto 105 %): se aplica al soltarlo y el robot enseña 3 s una frase de ejemplo para ver cómo queda. El PC tarda hasta 2 min en usar el tamaño nuevo y, con la letra grande, corta las frases más cortas. Ni los subtítulos ni los mensajes en pantalla cortan ya las palabras por la mitad.</p>
+<p>Los <b>subtítulos</b> (cuando están encendidos) escriben debajo de la cara lo que dice, en trozos cortos de hasta tres líneas; vienen apagados. El deslizador «Letra» va del 80 al 150 % (por defecto 105 %): se aplica al soltarlo y el robot enseña 3 s una frase de ejemplo para ver cómo queda. El PC tarda hasta 2 min en usar el tamaño nuevo y, con la letra grande, corta las frases más cortas. Ni los subtítulos ni los mensajes en pantalla cortan ya las palabras por la mitad.</p>
 <p>En la caja <b>Radio</b>, cada robot controla la suya: ▶ encender (vuelve a la última emisora), ⏹ apagar, ⏮ / ⏭ emisora anterior o siguiente y un desplegable para elegir. El volumen va en la fila 🔊 Volumen de arriba. Necesita Claude Desktop abierto, que recoge el botón en 1 s; si no, pone «PC desconectado (abre Claude Desktop)» y el botón se descarta a los 10 s. <b>Emisoras propias:</b> escribe un nombre y una dirección http(s) (MP3, AAC o .m3u8); «▶ Probar» la pone sin guardar, «➕ Guardar» la prueba 6-10 s y, si suena, la añade (máximo 8), «🗑 Quitar» aparece al elegir una propia. Se guardan en el PC (<code>%USERPROFILE%\.stackchan\radio_emisoras.json</code>) y valen para los dos robots.</p>
 <h3>Lo último que han oído</h3>
 <p>Muestra las 10 últimas frases que han oído los dos robots (las mismas en las dos páginas), con la hora, qué robot, si fue tocándole la cabeza y qué pasó: ✓ con la orden que cumplió, ✗ no entendida, «en ello…» mientras la hace, o «no era para ellos: sin nombre ni toque». Los ruidos seguidos se juntan en una sola línea con el número de veces. Arriba indica si ahora están escuchando, si no (en una escena, usados por una herramienta o en la hora de silencio) o «PC desconectado». Si el micro de un robot está apagado o no responde, la cabecera lo dice («Leti: micro apagado o sin respuesta»). Lo entiende el PC, así que necesita Claude Desktop abierto.</p>
@@ -344,6 +344,8 @@ main tr.me td{color:var(--ok)}
 <p>Pasan con Claude Desktop abierto y el modo automático encendido. Callan de 23 a 8 h. Son funciones nuevas; puede que aún no las hayas probado con los robots.</p>
 <h3>Buenos días</h3>
 <p>Entre las 8 y las 13 h, un robot mira despacio alrededor cada 5 min (cada 15 tras una hora sin ver a nadie). La primera vez que te ve, entre los dos te cuentan el día, el tiempo, tu agenda y un titular, una vez al día. También si les dices «buenos días» (la primera vez del día sin nombre; después «David, buenos días», hasta las 14 h). Vía Claude: «que me den los buenos días» (<code>stackchan_duo_morning</code>). El tiempo y la agenda necesitan una línea cada uno en el <code>.env</code>: <code>STACKCHAN_WEATHER_PLACE</code> y <code>STACKCHAN_AGENDA_ICS</code>.</p>
+<h3>El tiempo, una vez al día</h3>
+<p>Una vez al día, entre las 10 y las 22 h y nunca en tu horario de trabajo, David o Leti te pregunta «¿Quieres saber qué tiempo va a hacer hoy y mañana?». Cuando se pongan verdes, contesta «sí, sí» o «no, no». Si dices que sí, te cuentan lo que queda de hoy (a partir de las 16 h) y la previsión de mañana, con la temperatura media (por ejemplo «entre 12 y 14 grados, con 13 de media») y aviso si conviene paraguas o si hará viento. La previsión viene de MeteoGalicia y, si no responde, de Open-Meteo. Antes del tiempo de hoy sale unos 3 segundos un icono animado a pantalla completa con la palabra «Hoy», y otro con «Mañana» antes del de mañana (hay 12: sol, sol con nube, nubes, niebla, llovizna, lluvia, chubascos, nieve, tormenta, viento, luna y luna con nube; las lunas solo para lo que queda de hoy cuando ya es de noche). Cuando ya te lo han contado, no vuelven a preguntar hasta el día siguiente; si dices que no, no contestas o no te entienden, lo vuelven a intentar como mucho una vez por hora (igual que con los titulares). Vía Claude: «que me pregunten ahora por el tiempo» (<code>stackchan_duo_weather</code>). La ciudad se pone en el <code>.env.tiempo</code> con <code>STACKCHAN_WEATHER_ASK_PLACE</code> (por ejemplo «Madrid: 40.4168, -3.7038») y, para usar MeteoGalicia, con <code>STACKCHAN_WEATHER_METEOGALICIA=</code> y el código INE del concello (solo Galicia; por ejemplo 27028 para Lugo); en el <code>.env</code>, <code>STACKCHAN_WEATHER_ASK_HOURS</code> cambia las horas y <code>STACKCHAN_WEATHER_ASK=0</code> lo apaga. Los cambios valen al reiniciar Claude Desktop.</p>
 <h3>Aire cargado</h3>
 <p>David compara el sensor de gases del ENV Pro con el aire más limpio de los últimos 3 días y, si baja del 50 % durante unos 10 min, pone cara de mareo y piden ventilar (como mucho cada 3 h, nunca de 23 a 8). Avisa cuando mejora. No mide CO₂, necesita unas 6 h de lecturas para empezar y 40 min después de encender el robot. Vía Claude: «¿cómo está el aire?» (<code>stackchan_duo_air</code>).</p>
 <h3>Vigilante de gatos</h3>
@@ -400,6 +402,7 @@ main tr.me td{color:var(--ok)}
 
 <section id="wifi"><h2><span class="ico">📶</span>Wi-Fi y estado del robot</h2>
 <p>En <a href="/status">/status</a>, la tarjeta <b>Wi-Fi</b> muestra: Conectado, Red, Señal, IP, <b>Punto Wi-Fi</b> (a qué punto del mesh está conectado —un código tipo AA:BB:CC:DD:EE:FF— y el canal), <b>Conectado desde hace</b>, <b>Cortes desde el arranque</b> (con cuánto hace del último y un número de motivo) y <b>Cambios por señal floja</b>. La tarjeta <b>Firmware</b> muestra Versión, Compilado, Encendido desde hace, <b>Último reinicio</b> (el motivo, en inglés: power-on, brownout, panic…), Memoria libre y PSRAM libre. También enseña el nombre del robot (fila «Robot»; sale «Stack-chan» hasta que el PC se lo dice) y, en el firmware normal, pone «normal».</p>
+<p>Cuando el robot no encuentra ninguna Wi-Fi conocida, en la pantalla pone <b>«Configurar Wi-Fi»</b> y crea una red abierta (sin contraseña) llamada <b>StackChan-Setup</b>. Conéctate a ella con el móvil y debería salir solo el aviso de «iniciar sesión en la red»; si no sale, abre <code>http://4.3.2.1</code> en el navegador (y si no carga, apaga los datos móviles). Ahí eliges tu Wi-Fi de la lista o escribes su nombre, pones la contraseña y pulsas <b>«Guardar y reiniciar»</b>. Si en 5 minutos nadie abre la página, el robot se reinicia y vuelve a intentar la Wi-Fi guardada.</p>
 <p>Sin tocar nada, el robot elige el punto del mesh con mejor señal y, si baja de −70 dBm, mira más o menos cada minuto si hay otro punto claramente más fuerte (10 dB o más) y salta a él cuando no está hablando, grabando, bailando ni usando la cámara. Si tras 10 intentos no encuentra ninguno mejor, pasa a mirar cada 5 minutos.</p>
 </section>
 
@@ -423,6 +426,27 @@ Start-Process http://192.168.1.243/status</pre>
 <pre>uv run python -m mcp_server.firmware_update</pre>
 <p>(opciones <code>--robots A</code> o <code>B</code>, y <code>--no-build</code>.) El robot muestra «Actualizando» y se reinicia. Si el firmware nuevo no arranca bien o no se le puede contactar en 4 minutos, vuelve solo al anterior. Si está hablando, bailando o con la radio puesta, espera hasta 3 minutos.</p>
 <p><small>El firmware «voz» (ESP-SR, «Hi ESP», órdenes en inglés) está en la rama esp-sr; mira <code>docs/esp-sr-voice-commands.md</code> en esa rama. Los cambios se suben con GitHub Desktop.</small></p>
+<h3>Ajustes: los archivos .env</h3>
+<p>En la carpeta <code>stackchan-mcp</code> del PC hay unos archivos <code>.env</code> con tus ajustes (uno por tema). No se suben a GitHub (git los ignora), así que tus datos no salen del PC. Cada línea es <code>NOMBRE=valor</code> y los cambios valen al reiniciar Claude Desktop. Los valores de abajo son de ejemplo.</p>
+<p>En <code>.env</code> (el principal):</p>
+<ul>
+<li><code>MAC_IP</code>: la IP del PC en tu red (por ejemplo <code>192.168.1.50</code>).</li>
+<li><code>STACKCHAN_WEATHER_PLACE</code>: la ciudad para los buenos días (por ejemplo <code>Madrid</code>).</li>
+<li><code>STACKCHAN_AGENDA_ICS</code>: la dirección <code>.ics</code> de tu calendario, para los buenos días.</li>
+<li><code>STACKCHAN_PHOTO_EVERY_MIN</code>: minutos mínimos entre las fotos que comentan solos (por ejemplo <code>60</code>; <code>0</code> = nunca).</li>
+<li><code>STACKCHAN_WEATHER_ASK</code>: <code>0</code> apaga la pregunta diaria del tiempo.</li>
+<li><code>STACKCHAN_WEATHER_ASK_HOURS</code>: la franja en que preguntan el tiempo (por ejemplo <code>10-22</code>).</li>
+<li><code>STACKCHAN_VOICE_PROMPT</code>: la pista de palabras para entender mejor las órdenes de voz (<code>0</code> la quita).</li>
+</ul>
+<p>En <code>.env.tiempo</code> (la pregunta del tiempo):</p>
+<ul>
+<li><code>STACKCHAN_WEATHER_ASK_PLACE</code>: la ciudad, en formato <code>Nombre: latitud, longitud</code> (por ejemplo <code>Madrid: 40.4168, -3.7038</code>).</li>
+<li><code>STACKCHAN_WEATHER_METEOGALICIA</code>: el código INE del concello para usar MeteoGalicia (solo Galicia; por ejemplo <code>27028</code> para Lugo). Sin esta línea usa Open-Meteo.</li>
+</ul>
+<p>En <code>.env.cumple</code> (el cumpleaños, que git ignora aparte):</p>
+<ul>
+<li><code>STACKCHAN_BIRTHDAY</code>: la fecha, en formato <code>1 de enero</code>.</li>
+</ul>
 </section>
 
 <section id="otropc"><h2><span class="ico">📦</span>Pasar todo a otro PC</h2>

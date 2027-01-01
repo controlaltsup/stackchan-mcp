@@ -11,8 +11,8 @@ downloaded, transcribed with the local Whisper and parsed here:
     robot counts without the name for a few seconds.
 
 Recordings that may hold one of the robots' own voices (the other robot hears
-it), or that are of unknown age (made while a scene was running or during the
-quiet hours), are dropped without being transcribed.
+it), or that are of unknown age (made while a scene was running), are dropped
+without being transcribed. In the quiet hours (23-8) they listen too (1-ene).
 
 Settings in .env:
   STACKCHAN_VOICE_COMMANDS="1"     0 = do not listen for orders

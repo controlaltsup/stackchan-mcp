@@ -607,3 +607,23 @@ def test_weather_order_goes_to_the_weather(tmp_path, monkeypatch):
     auto.run_order(parse_order("¿Qué tiempo hace hoy?"), "A")
     auto.run_order(parse_order("Chicos, ¿qué tiempo hace hoy?"), "B")
     assert told == [("B", "manana"), ("A", "hoy"), ("B", "hoy")]
+
+
+def test_orders_in_the_quiet_hours(tmp_path, monkeypatch):
+    auto, calls = make_autopilot(tmp_path, monkeypatch)
+    monkeypatch.setattr(duo_mod, "person_busy", lambda *a, **k: False)
+    monkeypatch.setattr(auto, "in_quiet_hours", lambda: True)
+    monkeypatch.setattr(auto, "thank_caress", lambda: calls.append(("caress", {})) or True)
+    auto.voice.audio_dir = tmp_path
+    auto.voice.poll_s = 0.5
+
+    def say(text, source="voice"):
+        calls.clear()
+        monkeypatch.setattr(auto.voice, "poll", lambda: text and Heard("B", source, text))
+        return auto._voice_tick(), [c[0] for c in calls]
+    assert say("Leti, baila") == (True, ["dance"])
+    assert say("baila", "touch") == (True, ["dance"])
+    for noise in ("¡Baila!", "David, no vuelvas a llamarme nunca", "Buenos días", None):
+        assert say(noise) == (False, []), noise  # nothing of their own, nothing for the TV
+    assert say("Leti") == (True, ["say"])  # "¿Sí? Dime."
+    assert say("baila") == (True, ["dance"])

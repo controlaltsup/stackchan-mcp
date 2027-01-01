@@ -16,7 +16,7 @@ Optional settings in .env:
   STACKCHAN_DUO_AUTO="1"                 autopilot on at start (0 = off)
   STACKCHAN_DUO_AUTO_MIN_SEC="60"        autopilot waits a random time between
   STACKCHAN_DUO_AUTO_MAX_SEC="180"       these two values of no activity
-  STACKCHAN_DUO_AUTO_QUIET="23-8"        hours when the autopilot stays quiet ("" = never)
+  STACKCHAN_DUO_AUTO_QUIET="23-8"        hours with no noise of their own; they still obey orders ("" = never)
   STACKCHAN_VOICE_COMMANDS="1"           spoken orders ("David, baila"), see voice_commands.py
 
 Hard rule of this project: tilt (Y) is always clamped to 10-80 degrees.
@@ -3765,7 +3765,9 @@ class Autopilot:
     # ---- spoken orders ("David, baila"; person asked 13-dic) ----------------
 
     def _voice_tick(self) -> bool:
-        """Check the robots' microphones once. True = an order was carried out."""
+        """Check the robots' microphones once. True = an order was carried out.
+        Also in the quiet hours (person, 1-ene): they answer what they are told, but
+        make no noise of their own, so then an order needs the name or a touch."""
         voice = self.voice
         if voice is None:
             return False
@@ -3774,12 +3776,12 @@ class Autopilot:
             voice_log(f"escucha de órdenes activa (servidor pid {os.getpid()})")
         night = self.navidad is not None and self.navidad.night_open()  # New Year's Eve
         quiet = self.in_quiet_hours() and not night
-        if quiet or person_busy() or self.duo.lock.locked():
-            voice.pause()  # quiet hours, or the person is using the robots
-            heard_log.listening("noche" if quiet else "ocupados")
+        if person_busy() or self.duo.lock.locked():
+            voice.pause()  # the person is using the robots
+            heard_log.listening("ocupados")
             now = time.monotonic()
             self.deaf_since = self.deaf_since or now
-            if not quiet and not self.deaf_logged and now - self.deaf_since > 20.0:
+            if not self.deaf_logged and now - self.deaf_since > 20.0:
                 self.deaf_logged = True
                 voice_log("no escucho órdenes: hay una herramienta usando los robots")
             return False
@@ -3793,11 +3795,17 @@ class Autopilot:
             logger.warning("Voice orders: check failed: %s", exc)
             return False
         if heard is None:
-            return self.thank_caress() or self._music_tick()
+            return False if quiet else self.thank_caress() or self._music_tick()
+        called_back = time.monotonic() <= voice.followup[heard.robot]  # before order_for() clears it
         order = voice.order_for(heard)
+        if order is not None and quiet and heard.source != "touch" and not called_back:
+            name, rest = find_name(order.text)
+            if name is None or (order.command is None and len(rest.split()) > 1):
+                voice_log(f"{heard.robot}: de noche solo con el nombre y una orden clara («{heard.text}»)")
+                order = None  # the TV or a chat: no answer at night
         if order is not None or heard.source == "touch":
             self.humor.talked(heard.robot)
-        if order is None and "buenos dias" in normalize(heard.text) and self.morning.pending():
+        if order is None and not quiet and "buenos dias" in normalize(heard.text) and self.morning.pending():
             # The first "buenos días" of the day needs no name.
             order = Order(robot=heard.robot, command="saludo", text=normalize(heard.text))
         if order is None:
@@ -3822,7 +3830,8 @@ class Autopilot:
             logger.warning("Voice order failed: %s", exc)
         finally:
             voice.pause()  # the robots just talked: start listening afresh
-            self.birthday.notice(heard.robot)  # that day, the party comes right after the answer
+            if not quiet:
+                self.birthday.notice(heard.robot)  # that day, the party comes right after the answer
             note_seen(self.duo, heard.robot)
             self.humor.company()  # after the answer: "¿cómo estás?" still knows how long it was alone
         heard_log.finish(shown, done)

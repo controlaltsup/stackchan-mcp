@@ -19,7 +19,7 @@ from typing import Any
 
 from .stackchan_config import env_float
 
-DOT_MS = 120          # a dot; a dash is three
+DOT_MS = 126          # a dot; a dash is three (5 % slower: person, 1-ene)
 PAUSE_S = 0.8         # before the other one answers
 RETRY_S = 300.0       # it could not be: not again before this
 

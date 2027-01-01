@@ -108,7 +108,7 @@ COMMANDS = (
     ("ropa", ("gorro", "bufanda", "pajarita", "corona", "la ropa")),
     ("luz", ("luz", "luces", "led", "leds", "color", "colores")),
     ("hora", ("que hora", "hora es", "la hora")),
-    ("temperatura", ("temperatura", "que calor", "que frio", "humedad", "grados", "cuanto calor",
+    ("temperatura", ("temperatura", "tempera", "que calor", "que frio", "humedad", "grados", "cuanto calor",
                      "cuanto frio")),
     ("foto", ("foto*", "sacame", "retrato", "selfi*", "patata")),
     ("chiste", ("chiste*", "gracioso", "graciosa", "hazme reir", "algo divertido")),
@@ -421,6 +421,8 @@ def wav_seconds(data: bytes) -> float:
 BOOST_LEVEL = 0.08   # voice level (RMS) that louder() aims at
 MAX_BOOST = 10.0
 VOICE_OVER_ROOM = 4.0  # voice level / room level that makes a recording worth boosting
+NAME_WAIT_S = 1.5  # an order came without a name: wait this long for the other robot's recording
+DROPPED_KEEP_S = 8.0  # a recording thrown away is still looked at this long for a name
 FRESH_MAX_S = 30.0  # longest gap between two checks that still counts as listening
 TOUCH_KEEP_S = 30.0  # a question made by touching the head while the other robot talked: up to this old
 
@@ -548,6 +550,10 @@ class VoiceListener:
         self.busy_since = 0.0  # monotonic start of the transcription running now (0 = none)
         self.on_transcribe: Callable[[], Any] | None = None  # e.g. mark the lease as busy
         self.on_status: Callable[[str, dict], None] | None = None  # every GET /audio/status (caresses)
+        # Recordings thrown away because a robot was talking: one may still hold the
+        # name that the robot just called missed (see who_was_named).
+        self.dropped: dict[str, tuple[float, bytes]] = {}
+        self.quick: Callable[[], bool] = lambda: False  # True: understanding takes 0.2 s (NVIDIA card)
         self.on_recording: Callable[[str, str, float, bool], None] | None = None  # (robot, source, seconds, clear voice)
         self.on_audio: Callable[[str, str, bytes], float] | None = None  # (robot, source, wav) -> music score
 
@@ -668,11 +674,13 @@ class VoiceListener:
         if contaminated and source != "touch":
             logger.info("Voice orders: dropped %s's recording (robots were talking)", robot)
             voice_log(f"{robot}: grabación descartada (los robots estaban hablando)")
+            self.dropped[robot] = (time.monotonic(), data)
             return None
         if not fresh:
             logger.info("Voice orders: dropped an old recording of %s", robot)
             why = "de durante una escena" if seen_empty <= 0 else f"hacía {gap:.0f} s que no miraba"
             voice_log(f"{robot}: grabación descartada (antigua, {why})")
+            self.dropped[robot] = (time.monotonic(), data)
             return None
         seconds = wav_seconds(data)
         music = self.on_audio(robot, source, data) if self.on_audio is not None else 0.0
@@ -709,6 +717,44 @@ class VoiceListener:
         """Only the name was said: the next phrase of this robot needs no name."""
         self.followup[robot] = time.monotonic() + seconds
 
+    def who_was_named(self, robot: str) -> str | None:
+        """Right after a robot talks its mic comes back late and misses the first word:
+        1-ene "David, ¿qué hora es?" reached Leti as "¿qué hora es?" and she answered,
+        twice. The other robot, whose mic was on, may have recorded it, mixed with Leti's
+        voice: is its own name in there? If it is still recording, wait a little."""
+        other = "B" if robot == "A" else "A"
+        at, data = self.dropped.pop(other, (0.0, b""))
+        try:
+            if time.monotonic() - at > DROPPED_KEEP_S:
+                data = b""
+            client = self.clients(other)
+            deadline = time.monotonic() + NAME_WAIT_S
+            while not data and client is not None and time.monotonic() >= self.offline_until[other]:
+                playback = client.playback_status(timeout=self.probe_timeout)
+                if playback.get("playing"):
+                    break
+                if client.audio_status(timeout=self.probe_timeout).get("ready"):
+                    data = client.get_audio() or b""
+                    self.drop_next[other] = False
+                    break
+                if str(playback.get("mic_state", "")).lower() not in {"recording", "sending"} \
+                        or time.monotonic() > deadline:
+                    break
+                time.sleep(0.2)
+            if not data:
+                return None
+            path = self.audio_dir / f"voz_{other}_{int(time.time() * 1000)}_nombre.wav"
+            try:
+                path.write_bytes(louder(data))
+                text = self.transcribe(path) or ""
+            finally:
+                path.unlink(missing_ok=True)
+        except Exception as exc:
+            logger.warning("Voice orders: name not checked: %s", exc)
+            return None
+        names = [name for name, regex in _NAME_RE if name in ("A", "B") and regex.search(normalize(text))]
+        return other if names == [other] else None
+
     def order_for(self, heard: Heard) -> Order | None:
         """The order in what a robot heard. Touch, or a phrase right after the
         robot was called by its name, needs no name."""
@@ -717,6 +763,10 @@ class VoiceListener:
         if order is None:
             return None
         self.followup[heard.robot] = 0.0
+        if order.robot is None and heard.source != "touch" and self.quick():
+            order.robot = self.who_was_named(heard.robot)
+            if order.robot is not None:
+                voice_log(f"{heard.robot}: la orden era para {order.robot}, que oyó su nombre")
         # The robot whose head was touched answers, whatever name was understood:
         # Whisper wrote "Claudio" for "Claudia" twice (25-dic). "Chicos" is still both.
         if order.robot is None or (heard.source == "touch" and order.robot != "both"):

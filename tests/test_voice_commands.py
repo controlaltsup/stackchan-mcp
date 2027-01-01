@@ -632,3 +632,48 @@ def test_orders_in_the_quiet_hours(tmp_path, monkeypatch):
 def test_subtitle_credits_are_not_an_order_even_with_a_touch():  # Leti answered this one, 1-ene
     text = "Subtítulos en español de la Iglesia de Jesucristo de los Últimos días"
     assert parse_order(text, need_name=False) is None
+
+
+def test_followup_for_the_other_robot_whose_name_was_cut():
+    """1-ene: after Leti's "¿Sí? Dime.", "David, ¿qué hora es?" reached her without the name."""
+    said = {"A": "Sí, dime. David, ¿qué hora es?", "B": "¿qué hora es?"}
+    for first_dropped, text, quick, who in ((True, said["A"], True, "A"), (False, said["A"], True, "A"),
+                                            (True, "Sí, dime. ¿Qué hora es?", True, "B"),
+                                            (True, "Leti, David, ¿qué hora es?", True, "B"),
+                                            (True, said["A"], False, "B")):
+        a, b = FakeRobot(), FakeRobot()
+        vl, _ = listener({"A": a, "B": b}, text=text)
+        vl.quick = lambda quick=quick: quick
+        vl.call_back("B")
+        a.ready, vl.drop_next["A"] = True, True
+        vl.need_reset = False
+        if first_dropped:
+            assert vl._poll_robot("A") is None
+        got = vl.order_for(Heard(robot="B", source="voice", text=said["B"]))
+        assert (got.robot, got.command) == (who, "hora")
+
+
+def test_half_heard_temperature():
+    assert order("Leti, ¿qué tempera te hace?") == ("B", "temperatura", "")
+
+
+def test_a_short_order_without_name_waits_for_the_other_recording():
+    """1-ene 21:46: no call before, and David was still recording."""
+    a, b = FakeRobot(), FakeRobot()
+    vl, _ = listener({"A": a, "B": b}, text="son veinticuatro grados David qué hora es")
+    vl.quick = lambda: True
+    a.mic = "recording"
+    states = iter(["recording", "recording", "idle"])
+
+    def playback(timeout=None):
+        a.mic = next(states, "idle")
+        a.ready = a.mic == "idle"
+        return {"mic_state": a.mic, "playing": False}
+    a.playback_status = playback
+    got = vl.order_for(Heard(robot="B", source="voice", text="¿qué hora eres?"))
+    assert (got.robot, got.command) == ("A", "hora")
+    a.playback_status = lambda timeout=None: {"mic_state": "idle", "playing": False}
+    a.ready = False
+    assert vl.order_for(Heard(robot="B", source="voice", text="¿qué hora es?")).robot == "B"
+    vl.followup["B"] = time.monotonic() + 5  # touched: always the touched one
+    assert vl.order_for(Heard(robot="B", source="touch", text="¿qué hora es?")).robot == "B"

@@ -8,7 +8,7 @@ Only the standard library and faster-whisper are imported here.
 It reads one JSON request per line ({"wav", "language", "prompt"}) and answers with
 one JSON line. It ends when the server closes the pipe.
 
-  python whisper_gpu_worker.py --test    measures the card and the processor
+  python whisper_gpu_worker.py --test    compares the processor and the card (downloads the big model)
 """
 
 from __future__ import annotations
@@ -19,6 +19,8 @@ import sys
 import time
 import wave
 from pathlib import Path
+
+BIG = "large-v3-turbo"  # 1.6 GB; much better than the "small" the processor uses
 
 
 def load_wav_16k_mono(wav_path):
@@ -88,6 +90,9 @@ def serve(model_name: str) -> None:
 
     try:
         add_nvidia_libraries()
+        if not downloaded(model_name):
+            # The small model on the card seemed to understand worse (1-ene).
+            raise FileNotFoundError(f"falta descargar el modelo {model_name}")
         model = load(model_name)
     except Exception as exc:  # noqa: BLE001 - told to the server, which uses the processor
         answer({"error": f"{type(exc).__name__}: {str(exc)[:200]}"})
@@ -101,34 +106,71 @@ def serve(model_name: str) -> None:
             answer({"error": f"{type(exc).__name__}: {str(exc)[:200]}"})
 
 
-def test(model_name: str) -> None:
-    import numpy as np
+def downloaded(model_name: str) -> bool:
+    from faster_whisper.utils import download_model
 
+    try:
+        return bool(download_model(model_name, local_files_only=True))
+    except Exception:  # noqa: BLE001 - not in the cache
+        return False
+
+
+def known_phrases() -> list[tuple[str, object]]:
+    """Some fixed answers of the robots, with the noise of a room: we know what they say."""
+    import tempfile
+
+    import numpy as np
+    from ready_phrases import PHRASES, ReadyPhrases  # same folder; standard library only
+
+    folder = Path(os.environ.get("STACKCHAN_AUDIO_DIR") or Path(tempfile.gettempdir()) / "stackchan_audio")
+    kept = ReadyPhrases(folder, lambda text, voice: None)
+    noise, out = np.random.default_rng(2), []
+    for i, text in enumerate(PHRASES):
+        path = kept.find(text, ("es-ES-AlvaroNeural", "es-ES-ElviraNeural")[i % 2])
+        if path is not None and len(text) > 15:
+            audio = load_wav_16k_mono(path)
+            level = float(np.sqrt(np.mean(audio**2)))
+            out.append((text, (audio + noise.normal(0, level * 0.5, len(audio))).astype(np.float32)))
+    return out[:15]
+
+
+def words(text: str) -> list[str]:
+    return "".join(c if c.isalnum() else " " for c in text.lower()).split()
+
+
+def hits(said: str, heard: str) -> float:
+    import difflib
+
+    a, b = words(said), words(heard)
+    same = sum(m.size for m in difflib.SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks())
+    return same / max(len(a), len(b), 1)
+
+
+def test() -> None:
+    """How well and how fast each one understands the same noisy phrases."""
     add_nvidia_libraries()
-    noise = np.random.default_rng(1).normal(0, 0.01, 48000).astype(np.float32)
-    took = {}
-    for device, label in (("cuda", "Tarjeta NVIDIA"), ("cpu", "Procesador")):
+    phrases = known_phrases()
+    if not phrases:
+        print("No encuentro las frases guardadas de los robots: abre Claude Desktop y espera 3 minutos.")
+        return
+    print(f"{len(phrases)} frases con ruido:", flush=True)
+    for label, name, device in (("Procesador, modelo pequeño", "small", "cpu"),
+                                ("Tarjeta, modelo pequeño", "small", "cuda"),
+                                ("Tarjeta, modelo grande", BIG, "cuda")):
         try:
-            print(f"{label}: cargando...", flush=True)
-            model = load(model_name, device)
-            best = 99.0
-            for _ in range(3):
-                t0 = time.perf_counter()
-                # One fixed phrase length, so both do the same work.
-                list(model.transcribe(noise, language="es", vad_filter=False, max_new_tokens=12,
-                                      temperature=0.0, no_speech_threshold=None)[0])
-                best = min(best, time.perf_counter() - t0)
-            took[device] = best
-            print(f"{label}: {best:.2f} s", flush=True)
+            model = load(name, device)
+            good, t0 = 0.0, time.perf_counter()
+            for text, audio in phrases:
+                segments, _ = model.transcribe(audio, language="es", vad_filter=True)
+                good += hits(text, "".join(s.text for s in segments))
+            print(f"{label}: entiende el {good / len(phrases):.0%} de las palabras, "
+                  f"{(time.perf_counter() - t0) / len(phrases):.2f} s por frase", flush=True)
         except Exception as exc:  # noqa: BLE001
             print(f"{label}: NO funciona ({type(exc).__name__}: {exc})", flush=True)
-    if "cuda" in took:
-        print("RESULTADO: la tarjeta funciona." +
-              (f" Es {took['cpu'] / took['cuda']:.0f} veces más rápida." if "cpu" in took else ""))
-    else:
-        print("RESULTADO: la tarjeta no funciona; los robots seguirán usando el procesador.")
 
 
 if __name__ == "__main__":
-    name = os.environ.get("STACKCHAN_GPU_MODEL") or os.environ.get("WHISPER_MODEL") or "small"
-    test(name) if "--test" in sys.argv else serve(name)
+    if "--test" in sys.argv:
+        test()
+    else:
+        serve(os.environ.get("STACKCHAN_GPU_MODEL") or BIG)

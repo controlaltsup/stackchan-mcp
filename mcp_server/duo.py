@@ -3097,6 +3097,7 @@ class Autopilot:
             self.voice.on_transcribe = lambda: self.instance_lock.try_acquire(
                 f"escena: oyendo una orden desde {time.strftime('%H:%M:%S')}")
             self.voice.on_recording = self._guess_answers
+            self.voice.quick = lambda: audio_processing.whisper_gpu.ready
         self.temperatures: dict[str, tuple[float, str]] = {}  # robot -> (monotonic, what it would say)
 
     def hear_music(self, ear: MusicEar) -> None:

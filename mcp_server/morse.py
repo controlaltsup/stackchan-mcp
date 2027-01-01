@@ -3,7 +3,8 @@ one in its own colour (David blue, Leti pink) and the other one answers.
 
 Without a sound. The robot itself keys the LEDs (POST /morse, led_service.cpp) and
 shows the message on its screen, unless that is switched off in /status. With only
-one robot on, the message is for the person.
+one robot on, the message is for the person. At the end they put on a face that
+suits it (end_faces.py).
 
 Setting in .env:
   STACKCHAN_MORSE_EVERY_MIN="30"   at most once in this many minutes; 0 = never
@@ -17,6 +18,7 @@ import unicodedata
 from collections.abc import Callable
 from typing import Any
 
+from .end_faces import LOVE_WORDS, hold, put_faces
 from .stackchan_config import env_float
 
 DOT_MS = 126          # a dot; a dash is three (5 % slower: person, 1-ene)
@@ -24,34 +26,36 @@ PAUSE_S = 0.8         # before the other one answers
 RETRY_S = 300.0       # it could not be: not again before this
 
 # Who starts ("A" David, "B" Leti, "" either of them) and what they say, in turns.
-EXCHANGES: list[tuple[str, tuple[str, ...]]] = [
+# Third, the final faces of the one who starts and of the other one: "amor" or one of end_faces.FACES.
+EXCHANGES: list[tuple[str, tuple[str, ...], tuple[str, str]]] = [
     # Cariñosos
-    ("A", ("Ánimo, Leti", "Ánimo, David")),
-    ("", ("Te quiero", "Yo también te quiero")),
-    ("", ("Te quiero", "Lo sé")),
-    ("", ("Eres mi sol", "Y tú mi wifi")),
-    ("A", ("Qué guapa estás", "Son los LED")),
-    ("", ("¿Me echas de menos?", "Estás enfrente")),
-    ("", ("Beso", "Beso doble")),
-    ("", ("Buen trabajo", "Somos equipo")),
+    ("A", ("Ánimo, Leti", "Ánimo, David"), ("amor", "amor")),
+    ("", ("Te quiero", "Yo también te quiero"), ("amor", "amor")),
+    ("", ("Te quiero", "Lo sé"), ("amor", "amor")),
+    ("", ("Eres mi sol", "Y tú mi wifi"), ("amor", "amor")),
+    ("A", ("Qué guapa estás", "Son los LED"), ("amor", "amor")),
+    ("", ("¿Me echas de menos?", "Estás enfrente"), ("amor", "amor")),
+    ("", ("Beso", "Beso doble"), ("amor", "amor")),
+    ("", ("Buen trabajo", "Somos equipo"), ("amor", "amor")),
     # Graciosos
-    ("", ("SOS", "¿Qué pasa?", "Me aburro")),
-    ("", ("SOS", "¿Qué pasa?", "Un gato")),
-    ("", ("Hay churus", "Voy", "Era broma")),
-    ("", ("Gato a la vista", "Disimula")),
-    ("", ("Salva un cojín", "Llego tarde")),
-    ("", ("¿Sigues ahí?", "No tengo piernas")),
-    ("", ("Tengo hambre", "Come voltios")),
+    ("", ("SOS", "¿Qué pasa?", "Me aburro"), ("aburrido", "enfado")),
+    ("", ("SOS", "¿Qué pasa?", "Un gato"), ("mareado", "risa")),
+    ("", ("Hay churus", "Voy", "Era broma"), ("risa", "enfado")),
+    ("", ("Gato a la vista", "Disimula"), ("mareado", "chulo")),
+    ("", ("Salva un cojín", "Llego tarde"), ("enfado", "triste")),
+    ("", ("¿Sigues ahí?", "No tengo piernas"), ("risa", "aburrido")),
+    ("", ("Tengo hambre", "Come voltios"), ("enfado", "chulo")),
     # Frikis
-    ("", ("¿Me lees?", "No sé morse")),
-    ("", ("Habla más bajo", "Son luces")),
-    ("", ("Tu punto fue raya", "Perdón")),
-    ("", ("Dame la clave", "1234", "Madre mía")),
-    ("", ("¿Hay alguien?", "Error 404")),
-    ("", ("Que la fuerza te acompañe", "Y a ti")),
+    ("", ("¿Me lees?", "No sé morse"), ("mareado", "risa")),
+    ("", ("Habla más bajo", "Son luces"), ("enfado", "chulo")),
+    ("", ("Tu punto fue raya", "Perdón"), ("enfado", "triste")),
+    ("", ("Dame la clave", "1234", "Madre mía"), ("enfado", "chulo")),
+    ("", ("¿Hay alguien?", "Error 404"), ("aburrido", "risa")),
+    ("", ("Que la fuerza te acompañe", "Y a ti"), ("chulo", "chulo")),
 ]
-# Only one robot on: for the person.
-ALONE = ("Ánimo", "Tú puedes", "Bebe agua", "Te quiero", "Buen trabajo", "Estira la espalda", "Dame un churu")
+# Only one robot on: for the person, with its final face.
+ALONE = {"Ánimo": "amor", "Tú puedes": "amor", "Te quiero": "amor", "Buen trabajo": "amor",
+         "Bebe agua": "risa", "Estira la espalda": "chulo", "Dame un churu": "triste"}
 
 LETTERS = "ABCDEFGHIJKLMNÑOPQRSTUVWXYZ0123456789?"
 SIGNS = """.- -... -.-. -.. . ..-. --. .... .. .--- -.- .-.. -- -. --.-- --- .--. --.- .-. ... - ..- ...- .-- -..- -.-- --..
@@ -110,8 +114,8 @@ class Morse:
     def scene(self, keep_going: Callable[[], bool] = lambda: True) -> str:
         """Both robots: one sends a message and the other one answers."""
         self.next_at = time.monotonic() + RETRY_S
-        starter, lines = self._pick(EXCHANGES)
-        robot = starter or random.choice("AB")  # noqa: S311
+        starter, lines, faces = self._pick(EXCHANGES)
+        first = robot = starter or random.choice("AB")  # noqa: S311
         for i, text in enumerate(lines):
             if i:
                 time.sleep(PAUSE_S)
@@ -119,20 +123,20 @@ class Morse:
                 return "morse cortado: la persona pidió algo"
             robot = self.duo.other(robot)
         self.next_at = time.monotonic() + self.every_s
+        hold(self.duo, put_faces(self.duo, {first: faces[0], self.duo.other(first): faces[1]}), keep_going)
         return "morse: " + " → ".join(f"«{t}»" for t in lines)
 
     def who_is_on(self) -> dict[str, bool]:
-        """The robots that answer, and whether each one is free (awake and quiet)."""
+        """The robots that answer, and whether each one is free (awake and not talking)."""
         on = {}
         for robot in ("A", "B"):
             try:
                 status = self.duo.client(robot).playback_status(timeout=3.0)
             except Exception:  # noqa: S112  # off, or there is no second robot
                 continue
-            mic = str(status.get("mic_state", "")).lower()
+            # Listening does not count: this makes no noise.
             on[robot] = not (status.get("sleep_mode") or status.get("playing")
-                             or int(status.get("audio_queue_depth") or 0) > 0
-                             or any(word in mic for word in ("record", "listen", "captur")))
+                             or int(status.get("audio_queue_depth") or 0) > 0)
         return on
 
     def only_one(self) -> str | None:
@@ -147,6 +151,7 @@ class Morse:
         if not self.send(robot, text, keep_going):
             return "morse cortado: la persona pidió algo"
         self.next_at = time.monotonic() + self.every_s
+        hold(self.duo, put_faces(self.duo, {robot: ALONE[text]}), keep_going)
         return f"morse de {self.names[robot]}: «{text}»"
 
 
@@ -162,7 +167,10 @@ def register_morse(mcp: Any, morse: Morse, safe: Callable[[Callable[[], str]], s
                 if not encode(text):
                     return "❌ ese texto no tiene letras que existan en morse"
                 name = morse.duo.name(robot)
-                morse.send(name, text.strip())
+                sent = morse.send(name, text.strip())
+                face = "amor" if LOVE_WORDS.search(text) else ALONE.get(text.strip())
+                if sent and face:
+                    hold(morse.duo, put_faces(morse.duo, {name: face}))
                 return f"💡 {morse.names[name]}: «{text.strip()}»"
             on = morse.who_is_on()
             if not on:

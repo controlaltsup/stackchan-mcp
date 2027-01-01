@@ -490,6 +490,10 @@ class StackchanClient:
             return {"success": False, "error": "le falta el firmware nuevo"}
         return res.json()  # {"success": false, "error": ...} if it has not earned that yet
 
+    def get_face(self) -> dict:
+        """{"face": name, "style": official, owl, cat, otter or squirrel}"""
+        return self._json("get", "/face", timeout=3.0)
+
     def set_face(self, face: str) -> dict:
         return self.request(
             "post",

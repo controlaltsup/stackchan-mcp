@@ -59,6 +59,8 @@ from .cats import CatWatch, register_cats
 from .claude_state import ClaudeWatch
 from .dances import (RANDOM_DANCES, DanceButtons, DancePlayer, DanceStopped, heads_lock, make_dance, one_figure,
                      order_time, parse_figure, show_state, wait_or_stop)
+from .end_faces import HOLD_S as FINAL_FACES_S
+from .end_faces import after_joke, hold_in_background, put_faces
 from .humor import CARESS_SETTLE_S, REMARK_MIN_INTERVAL, Humor
 from .games import Games, register_games
 from .joke_week import JokeCheck
@@ -1063,14 +1065,18 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
 
     @mcp.tool()
     def stackchan_duo_dialogue(lines: list[dict[str, str]], look_at_each_other: bool = True,
-                               pause_ms: int = 0) -> str:
+                               pause_ms: int = 0, joke: bool = False) -> str:
         """Diálogo por turnos entre los dos robots. Cada línea es un objeto con:
         robot ("A" = David o "B" = Leti), text (lo que dice, en castellano) y opcionalmente
         mood (como en stackchan_duo_say; pon en CADA línea el tono con el que se habla,
         porque la cara del que habla lo muestra; si falta se adivina por el texto)
         y gesture (nod o shake, al terminar de hablar).
         El que habla enciende sus LEDs; el que escucha los atenúa y le mira.
+        joke: ponlo a true si es un chiste, una broma o un pique; al acabar ponen unos
+        segundos cara de risa, aburrimiento, enfado... según el remate.
         Máximo 30 líneas."""
+        final: dict[str, tuple[str, str]] = {}
+
         def run() -> str:
             if not lines:
                 return "❌ No hay líneas"
@@ -1085,6 +1091,7 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
                                str(line.get("mood", "") or ""), str(line.get("gesture", "") or "")))
             duo.client("B")  # fail early if B is not configured
             log = []
+            cut = False
             with duo.lock:
                 # TTS runs a few lines ahead (it takes 1.5-3 s, longer than a
                 # short line): the first ones are made while the heads turn.
@@ -1104,6 +1111,7 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
                         # server): stop the autopilot's dialogue so the two
                         # never talk over each other (choppy audio, 12-dic).
                         log.append("(diálogo del modo automático cortado: la persona pidió algo)")
+                        cut = True
                         break
                     ensure_prefetch(i + TTS_AHEAD + 1)
                     listener = duo.other(robot)
@@ -1141,14 +1149,22 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
                 for fut in futures.values():  # lines not spoken (cut short)
                     if fut is not None:
                         fut.cancel()
-                duo.both({r: (lambda r=r: (duo.led(r, dim(duo.colour[r], 0.3)), duo.face(r, "calm")))
+                ends = joke and not cut
+                duo.both({r: (lambda r=r: (duo.led(r, dim(duo.colour[r], 0.3)),
+                                           None if ends else duo.face(r, "calm")))
                           for r in ("A", "B")})
+                if ends:
+                    robot, text, mood, _ = script[-1]
+                    final.update(put_faces(duo, after_joke(robot, mood or guess_mood(text)), rest="calm"))
             return "🎭 Diálogo terminado:\n" + "\n".join(log)
         def run_quiet() -> str:
             # Both mics off for the whole dialogue (crackle fix, 19-dic).
             with duo.mics_paused(("A", "B")):
                 return run()
-        return safe(run_quiet)
+        result = safe(run_quiet)
+        if final:
+            hold_in_background(duo, final)
+        return result
 
     @mcp.tool()
     def stackchan_duo_look(mode: str = "each_other", speed: int = 60) -> str:
@@ -3441,7 +3457,8 @@ class Autopilot:
         if kind == "dialogue":
             script = next_dialogue()
             lines = [{"robot": r, "text": t, "mood": m} for r, t, m in script]
-            tools["dialogue"](lines=lines)
+            tools["dialogue"](lines=lines, joke=True)
+            self._final_faces_time()
             return f"diálogo «{script[0][1]}»"
         if kind == "dance":
             # Half of the time a new random dance, half a short one.
@@ -3915,7 +3932,13 @@ class Autopilot:
         """Play a dialogue; the robot that was asked starts it (roles swapped if needed)."""
         swap = first in ("A", "B") and script[0][0] != first
         lines = [{"robot": ({"A": "B", "B": "A"}[r] if swap else r), "text": t, "mood": m} for r, t, m in script]
-        self.tools["dialogue"](lines=lines)
+        self.tools["dialogue"](lines=lines, joke=True)
+
+    def _final_faces_time(self) -> None:
+        """After a joke: leave its faces a moment before those of their mood (rest_faces)."""
+        end = time.monotonic() + FINAL_FACES_S + 1
+        while time.monotonic() < end and not person_busy():
+            time.sleep(0.25)
 
     def tell_top_headlines(self, speaker: str, more: bool = False) -> str:
         """The main stories of the front page, 5 at a time, one line each

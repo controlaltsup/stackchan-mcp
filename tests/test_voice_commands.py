@@ -627,3 +627,8 @@ def test_orders_in_the_quiet_hours(tmp_path, monkeypatch):
         assert say(noise) == (False, []), noise  # nothing of their own, nothing for the TV
     assert say("Leti") == (True, ["say"])  # "¿Sí? Dime."
     assert say("baila") == (True, ["dance"])
+
+
+def test_subtitle_credits_are_not_an_order_even_with_a_touch():  # Leti answered this one, 1-ene
+    text = "Subtítulos en español de la Iglesia de Jesucristo de los Últimos días"
+    assert parse_order(text, need_name=False) is None

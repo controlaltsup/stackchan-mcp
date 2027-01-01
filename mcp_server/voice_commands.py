@@ -192,7 +192,7 @@ def _one_edit(a: str, b: str) -> bool:
 
 # Phrases Whisper makes up from noise or silence (YouTube subtitles credits).
 HALLUCINATIONS = re.compile(
-    r"amara\s*org|subtitulos (?:por|realizados)|suscribete|gracias por ver|www\s|\.org\b|\.com\b")
+    r"amara\s*org|subtitulos (?:por|realizados|en espanol)|iglesia de jesucristo|suscribete|gracias por ver|www\s|\.org\b|\.com\b")
 
 
 def is_hallucination(transcript: str) -> bool:

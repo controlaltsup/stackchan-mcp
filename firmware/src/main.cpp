@@ -213,5 +213,5 @@ void loop() {
 #endif
     updateMusic();
 
-    delay(50);
+    delay(isLedMorseOn() ? 25 : 50);  // Morse: even dots and dashes
 }

@@ -1808,18 +1808,88 @@ static void handleClaude() {
     server.send(200, "application/json", "{\"success\":true}");
 }
 
-// Switches of /status (30-dic): POST /extras {"clock":bool,"beat_lights":bool} (saved)
+// ────────────────────────────────────────────
+// Morse (1-ene): POST /morse {"text":"Te quiero","code":"- . / ...","dot_ms":120,"r":0,"g":0,"b":255}
+//   → the LEDs key the code; the text and the code go under the face unless that
+//   is switched off in /status (also without subtitles). Empty code: stop.
+//   → {"success":true,"ms":how long it takes,"shown":bool}
+// ────────────────────────────────────────────
+static int8_t s_morseScreen = -1;  // -1: not read from NVS yet
+
+bool morseOnScreen() {  // also used by status_service.cpp
+    if (s_morseScreen < 0) {
+        Preferences prefs;
+        s_morseScreen = 1;
+        if (prefs.begin("morse", true)) {
+            s_morseScreen = prefs.getUChar("screen", 1) ? 1 : 0;
+            prefs.end();
+        }
+    }
+    return s_morseScreen == 1;
+}
+
+static uint32_t s_morseUntilMs = 0;  // its caption is on the screen until then
+
+static void clearMorseCaption() {
+    if (s_morseUntilMs && (int32_t)(s_morseUntilMs - millis()) > 0) showSubtitle("", 0);
+    s_morseUntilMs = 0;
+}
+
+static void setMorseOnScreen(bool on) {
+    if (morseOnScreen() == on) return;
+    s_morseScreen = on ? 1 : 0;
+    Preferences prefs;
+    if (prefs.begin("morse", false)) {
+        prefs.putUChar("screen", (uint8_t)s_morseScreen);
+        prefs.end();
+    }
+    if (!on) clearMorseCaption();
+}
+
+static void handleMorse() {
+    JsonDocument doc;
+    if (!server.hasArg("plain") || deserializeJson(doc, server.arg("plain")) != DeserializationError::Ok) {
+        sendJsonError(400, "json parse error");
+        return;
+    }
+    const char* code = doc["code"] | "";
+    if (code[0] && isSleepMode()) {  // not worth waking it up
+        sendJsonError(409, "asleep");
+        return;
+    }
+    const uint32_t ms = startLedMorse(code, (uint32_t)constrain((int)(doc["dot_ms"] | 120), 80, 400),
+                                      (uint8_t)constrain((int)(doc["r"] | 0), 0, 255),
+                                      (uint8_t)constrain((int)(doc["g"] | 0), 0, 255),
+                                      (uint8_t)constrain((int)(doc["b"] | 0), 0, 255));
+    if (code[0] && !ms) {
+        sendJsonError(409, "busy, or the message is too long");
+        return;
+    }
+    const bool shown = ms && morseOnScreen();
+    if (ms) noteActivity(0);
+    clearMorseCaption();
+    if (shown) {
+        showSubtitle((String(doc["text"] | "") + "\n" + code).c_str(), ms);
+        s_morseUntilMs = millis() + ms;
+    }
+    server.send(200, "application/json", String("{\"success\":true,\"ms\":") + ms +
+                ",\"shown\":" + (shown ? "true" : "false") + "}");
+}
+
+// Switches of /status (30-dic): POST /extras {"clock":bool,"beat_lights":bool,"morse":bool} (saved)
 static void handleExtras() {
     if (!sdJsonRequest()) return;
     JsonDocument doc;
     if (deserializeJson(doc, server.arg("plain")) != DeserializationError::Ok ||
-        (!doc["clock"].is<bool>() && !doc["clock_size"].is<int>() && !doc["beat_lights"].is<bool>())) {
-        sendJsonError(400, "give {\"clock\":true|false}, {\"clock_size\":100-250} and/or {\"beat_lights\":true|false}");
+        (!doc["clock"].is<bool>() && !doc["clock_size"].is<int>() && !doc["beat_lights"].is<bool>() &&
+         !doc["morse"].is<bool>())) {
+        sendJsonError(400, "give {\"clock\":true|false}, {\"clock_size\":100-250}, {\"beat_lights\":true|false} and/or {\"morse\":true|false}");
         return;
     }
     if (doc["clock"].is<bool>()) setFaceClock(doc["clock"].as<bool>());
     if (doc["clock_size"].is<int>()) setFaceClockSizePct(doc["clock_size"].as<int>());
     if (doc["beat_lights"].is<bool>()) setBeatLightsEnabled(doc["beat_lights"].as<bool>());
+    if (doc["morse"].is<bool>()) setMorseOnScreen(doc["morse"].as<bool>());
     server.send(200, "application/json", "{\"success\":true}");
 }
 
@@ -2592,6 +2662,7 @@ void initHttpServer() {
     httpServer.on("/pet",          HTTP_POST, handlePet);
     httpServer.on("/claude",       HTTP_POST, handleClaude);
     httpServer.on("/extras",       HTTP_POST, handleExtras);
+    httpServer.on("/morse",        HTTP_POST, handleMorse);
     httpServer.on("/standby",      HTTP_GET,  handleStandby);
     httpServer.on("/standby",      HTTP_POST, handleStandby);
     httpServer.on("/reminders",    HTTP_GET,  handleReminders);

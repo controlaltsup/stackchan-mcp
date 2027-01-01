@@ -255,6 +255,34 @@ class WeatherOffer:
             voice_log(f"tiempo: sin icono {icon} ({type(exc).__name__}: {exc})")
             return False
 
+    # ---- telling it -------------------------------------------------------------
+
+    def _tell_days(self, robot: str, days: list[tuple[str, str]]) -> str:
+        shown = 0
+        for text, icon in days:
+            self.auto._make_ahead(robot, text)  # the voice is made while the icon shows
+            shown += self.show_icon(robot, icon)
+            self.auto._speak(robot, text, "tranquilo")
+        self._save(told=True)
+        return (f"tiempo ({robot}): contado, {shown} de {len(days)} iconos "
+                f"({', '.join(i for _, i in days)}), de {self.source}")
+
+    def tell(self, robot: str, day: str) -> str:
+        """The spoken order, with no question before (1-ene). `day`: "hoy", "manana",
+        "los dos" or "otro". The robots do not offer it again that day."""
+        if day == "otro":
+            self.auto._speak(robot, "Solo me sé el tiempo de hoy y el de mañana.", "tranquilo")
+            return f"tiempo ({robot}): otro día, no lo sabe"
+        try:
+            if not self.place and not self.concello:
+                raise ValueError("falta STACKCHAN_WEATHER_ASK_PLACE en .env.tiempo")
+            days = self.read()
+        except Exception as exc:  # noqa: BLE001 - no internet, odd answer...
+            voice_log(f"tiempo: sin previsión ({type(exc).__name__}: {str(exc)[:120]})")
+            self.auto._speak(robot, "Uy, ahora mismo no consigo la previsión del tiempo.", "triste")
+            return f"tiempo ({robot}): sin previsión"
+        return self._tell_days(robot, {"hoy": days[:1], "manana": days[1:]}.get(day, days))
+
     # ---- the scene ------------------------------------------------------------
 
     def play(self, robot: str = "") -> str:
@@ -288,13 +316,7 @@ class WeatherOffer:
         if not transcript.strip():
             return f"tiempo ({robot}): nadie ha contestado"
         if answer == "yes":
-            shown = 0
-            for text, icon in days:
-                auto._make_ahead(robot, text)  # the voice is made while the icon shows
-                shown += self.show_icon(robot, icon)
-                auto._speak(robot, text, "tranquilo")
-            self._save(told=True)
-            return f"tiempo ({robot}): contado, {shown} de {len(days)} iconos ({', '.join(i for _, i in days)}), de {self.source}"
+            return self._tell_days(robot, days)
         auto._speak(robot, "Vale, otro rato." if answer == "no" else
                     "No te he entendido. Luego te lo vuelvo a preguntar.", "tranquilo")
         return f"tiempo ({robot}): respuesta «{transcript}» → {'no' if answer == 'no' else 'no entendida'}"

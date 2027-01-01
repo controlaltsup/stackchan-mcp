@@ -24,6 +24,12 @@ void endLedFlash(uint32_t id = 0);
 // else (idle, sleep mode, effects, colours); then they go back to what is due.
 // durationMs 0 ends it.
 void startLedNotice(uint8_t r, uint8_t g, uint8_t b, uint32_t durationMs);
+// Morse (1-ene): the LEDs key `code` in this colour, above everything else like a
+// phone notice: '.' and '-', ' ' between letters and " / " between words. Returns
+// how long it takes in ms, or 0 if not now (camera, asleep, updating, a phone
+// notice) or too long. An empty code stops the message that is showing.
+uint32_t startLedMorse(const char* code, uint32_t dotMs, uint8_t r, uint8_t g, uint8_t b);
+bool isLedMorseOn();  // loop() runs faster meanwhile, for even dots
 // Call from loop() (steps the fade every ~30 ms).
 void updateLedEffect();
 // Status page: base colour (LED 0 when not uniform) and the running glow.

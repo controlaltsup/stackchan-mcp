@@ -209,7 +209,7 @@ def is_hallucination(transcript: str) -> bool:
 # "maila" (19-dic). STACKCHAN_VOICE_PROMPT overrides it; "0" turns it off.
 # "¿qué recuerdas?" is not in it: "¿qué hora es?" was written that way (25-dic).
 WHISPER_HINT = ("David, Leti, chicos: baila, bailad, hablad entre vosotros, cuéntame un chiste, "
-                "una noticia, saca una foto, miraos, mírame, ¿qué hora es?, jugamos al trivial, "
+                "una noticia, saca una foto, miraos, mírame, ¿qué hora es?, ¿qué tiempo hace hoy?, ¿qué tiempo hará mañana?, jugamos al trivial, "
                 "piedra, papel o tijera, jugad entre vosotros, tres en raya, silencio, despertad, cantad un villancico, "
                 "recuerda que, olvida eso, ¿cómo estás?")
 
@@ -257,11 +257,36 @@ def parse_robot_game(text: str) -> str | None:
 _DRESS_RE = re.compile(r"\b(?:pon|ponte|ponle|poned|poneos|viste|vistete|vestios|lleva|quita\w*|fuera)\b")
 
 
+# The weather (1-ene): "¿qué tiempo hace hoy?", "¿qué tiempo hará mañana?". The
+# mic may cut the "qué". Not "¿cuánto tiempo hace que...?".
+_WEATHER_RE = re.compile(
+    r"(?<!cuanto )\btiempo (?:hace|hara|ara|hay|habra|tenemos|tendremos|va a hacer|va a haber)\b(?! (?:que|de)\b)"
+    r"|\b(?:di|dime|dinos|cuenta|cuentame|cuentanos) (?:el|que) tiempo\b|\bel tiempo (?:de|para) (?:hoy|manana)\b"
+    r"|\b(?:temperatura|frio|calor|grados) (?:hara|va a hacer)\b|\b(?:hara|va a hacer) (?:frio|calor)\b")
+_RAIN_RE = re.compile(r"\b(?:llovera|va a llover|prevision del tiempo|pronostico)\b")
+_OTHER_DAY_RE = re.compile(r"\bpasado manana\b|\b(?:lunes|martes|miercoles|jueves|viernes|sabado|domingo|semana)\b")
+
+
+def parse_weather(text: str) -> str | None:
+    """"hoy", "manana", "los dos" or "otro" (a day they do not know), else None."""
+    if not (_WEATHER_RE.search(text) or _RAIN_RE.search(text)):
+        return None
+    if _OTHER_DAY_RE.search(text):
+        return "otro"
+    tomorrow = re.search(r"(?<!esta )(?<!por la )(?<!de la )\bmanana\b", text)
+    if tomorrow:
+        return "los dos" if re.search(r"\bhoy\b", text) else "manana"
+    return "hoy"
+
+
 def parse_command(text: str) -> tuple[str | None, str]:
     """(command, arg) for normalized text without the name."""
     game = parse_robot_game(text)
     if game is not None:
         return "juegan", game
+    day = parse_weather(text)
+    if day is not None:
+        return "tiempo", day
     for cmd, regex in _COMMAND_RE:
         if regex.search(text):
             if cmd == "ropa" and not _DRESS_RE.search(text):
@@ -339,6 +364,8 @@ def parse_order(transcript: str, *, need_name: bool = True) -> Order | None:
         fact = parse_about_me(raw)  # "Leti, mañana tengo médico"
         if fact:
             return Order(robot=robot, command="recuerda", arg=fact, text=text)
+    if not to_us and command == "tiempo" and _RAIN_RE.search(text):
+        return None  # "va a llover" between people is not an order
     if not to_us and command == "navidad" and arg in {"falta", "feliz"}:
         return None  # "¿cuánto falta?" between people is not an order
     if not to_us:

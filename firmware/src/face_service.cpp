@@ -798,8 +798,9 @@ static void drawCaption(M5Canvas& strip, int width, const char* caption) {
         const int lineH = (int)(16.0f * scale + 0.99f);
         strip.setFont(&fonts::efontJA_16);  // accents, ñ, ¿ ¡
         strip.setTextSize(scale);
-        wrap::Line lines[3];
-        const int count = wrap::words(caption, width - 12, CharWidth<M5Canvas>{strip}, lines, 3).count;
+        wrap::Line lines[5];  // five for a Morse message: the text, and its code below
+        const int count = wrap::words(caption, width - 12, CharWidth<M5Canvas>{strip}, lines,
+                                      strchr(caption, '\n') ? 5 : 3).count;
         if (strip.createSprite(width, (count > 2 ? count : 2) * lineH + 8)) {
             strip.fillScreen(TFT_BLACK);
             strip.setTextColor(TFT_WHITE, TFT_BLACK);

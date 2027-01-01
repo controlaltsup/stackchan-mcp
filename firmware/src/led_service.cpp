@@ -758,10 +758,13 @@ static uint8_t s_noticeRgb[3] = {};
 static uint32_t s_noticeStartMs = 0;
 static uint32_t s_noticeMs = 0;
 static int8_t s_noticeLit = -1;  // last one drawn; -1: none yet
+static char s_morse[160] = "";     // the notice is this Morse message; "": it just blinks
+static uint32_t s_morseDotMs = 120;
 
 void startLedNotice(uint8_t r, uint8_t g, uint8_t b, uint32_t durationMs) {
     if (s_heartOn) return;  // updating: its heartbeat stays
     if (!durationMs && !s_noticeOn) return;
+    s_morse[0] = '\0';  // a phone notice takes the place of a Morse message
     s_noticeRgb[0] = r;
     s_noticeRgb[1] = g;
     s_noticeRgb[2] = b;
@@ -770,6 +773,53 @@ void startLedNotice(uint8_t r, uint8_t g, uint8_t b, uint32_t durationMs) {
     s_noticeLit = -1;
     s_noticeOn = true;  // drawn, and ended, by updateLedEffect()
 }
+
+// ---- Morse (1-ene) --------------------------------------------------------------
+// In units of one dot: dot 1, dash 3, 1 dark after each. ' ' and '/' add 2 dark
+// ones, so 3 between letters and 7 between words (" / ").
+
+static constexpr uint32_t MORSE_EDGE = 5;  // dark before and after, to tell it apart
+
+static uint32_t morseUnits(const char* code) {
+    uint32_t n = 2 * MORSE_EDGE;
+    for (; *code; ++code) n += *code == '-' ? 4 : 2;
+    return n;
+}
+
+static bool morseLit(const char* code, uint32_t unit) {
+    if (unit < MORSE_EDGE) return false;
+    unit -= MORSE_EDGE;
+    for (; *code; ++code) {
+        const uint32_t on = *code == '-' ? 3 : *code == '.' ? 1 : 0;
+        const uint32_t all = on ? on + 1 : 2;
+        if (unit < all) return unit < on;
+        unit -= all;
+    }
+    return false;
+}
+
+uint32_t startLedMorse(const char* code, uint32_t dotMs, uint8_t r, uint8_t g, uint8_t b) {
+    if (!code[0]) {
+        if (s_noticeOn && s_morse[0]) s_noticeMs = 0;  // updateLedEffect() ends it
+        return 0;
+    }
+    if (strlen(code) >= sizeof(s_morse) || isCameraSessionActive() || s_sleepLeds || s_heartOn ||
+        (s_noticeOn && !s_morse[0])) {
+        return 0;
+    }
+    strlcpy(s_morse, code, sizeof(s_morse));
+    s_morseDotMs = constrain(dotMs, (uint32_t)80, (uint32_t)400);
+    s_noticeRgb[0] = r;
+    s_noticeRgb[1] = g;
+    s_noticeRgb[2] = b;
+    s_noticeStartMs = millis();
+    s_noticeMs = morseUnits(s_morse) * s_morseDotMs;
+    s_noticeLit = -1;
+    s_noticeOn = true;
+    return s_noticeMs;
+}
+
+bool isLedMorseOn() { return s_noticeOn && s_morse[0]; }
 
 static void endNotice(uint32_t now) {
     s_noticeOn = false;
@@ -784,11 +834,11 @@ static void endNotice(uint32_t now) {
 static bool stepNotice(uint32_t now) {
     if (!s_noticeOn) return false;
     const uint32_t t = now - s_noticeStartMs;
-    if (s_heartOn || t >= s_noticeMs) {
+    if (s_heartOn || t >= s_noticeMs || (s_morse[0] && s_sleepLeds)) {  // no Morse while asleep
         endNotice(now);
         return false;
     }
-    const int8_t lit = t / NOTICE_BLINK_MS % 2 == 0;
+    const int8_t lit = s_morse[0] ? morseLit(s_morse, t / s_morseDotMs) : t / NOTICE_BLINK_MS % 2 == 0;
     if (lit != s_noticeLit) {  // only the changes go over the I2C bus
         s_noticeLit = lit;
         if (lit) M5StackChan.showRgbColor(dimmed(s_noticeRgb[0]), dimmed(s_noticeRgb[1]), dimmed(s_noticeRgb[2]));

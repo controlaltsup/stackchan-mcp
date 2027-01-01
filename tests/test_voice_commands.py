@@ -575,3 +575,35 @@ def test_churus_and_clothes_need_the_name():
         assert order is None or order.command not in {"churu", "ropa"}, text
     assert parse_order("David, baila con la bufanda").command == "baila"
     assert parse_order("David, ponte la bufanda sin prisa").arg == "bufanda"
+
+
+def test_weather_orders():
+    for text, robot, day in (
+            ("David, ¿qué tiempo hace hoy?", "A", "hoy"), ("Leti, ¿qué tiempo hará mañana?", "B", "manana"),
+            ("Leti, ¿qué tiempo hace?", "B", "hoy"), ("David, qué tiempo ara mañana", "A", "manana"),
+            ("¿Qué tiempo hace hoy?", None, "hoy"), ("tiempo hará mañana", None, "manana"),
+            ("David, ¿qué tiempo va a hacer hoy y mañana?", "A", "los dos"), ("Leti, dime el tiempo de mañana", "B", "manana"),
+            ("David, ¿va a llover esta mañana?", "A", "hoy"), ("Leti, ¿qué temperatura hará mañana?", "B", "manana"),
+            ("David, ¿qué tiempo hará el sábado?", "A", "otro"), ("David, ¿qué tiempo hará pasado mañana?", "A", "otro")):
+        o = parse_order(text)
+        assert o and (o.robot, o.command, o.arg) == (robot, "tiempo", day), text
+
+
+def test_not_weather_orders():
+    assert parse_order("David, ¿qué temperatura hace?").command == "temperatura"
+    assert parse_order("David, ¿qué hora es?").command == "hora"
+    assert parse_order("Leti, recuerda que mañana hará frío").command == "recuerda"
+    for text in ("va a llover", "cuánto tiempo hace", "hace tiempo ya", "no sé qué tiempo hará mañana en casa de mi madre"):
+        assert parse_order(text) is None, text
+    assert parse_order("David, cuánto tiempo hace que llueve").command != "tiempo"
+
+
+def test_weather_order_goes_to_the_weather(tmp_path, monkeypatch):
+    auto = make_autopilot(tmp_path, monkeypatch)
+    auto = auto[0] if isinstance(auto, tuple) else auto
+    told = []
+    monkeypatch.setattr(auto.weather, "tell", lambda robot, day: told.append((robot, day)) or "ok")
+    auto.run_order(parse_order("Leti, ¿qué tiempo hará mañana?"), "A")
+    auto.run_order(parse_order("¿Qué tiempo hace hoy?"), "A")
+    auto.run_order(parse_order("Chicos, ¿qué tiempo hace hoy?"), "B")
+    assert told == [("B", "manana"), ("A", "hoy"), ("B", "hoy")]

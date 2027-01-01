@@ -40,6 +40,7 @@ static char s_radioState[2048] = "";
 static uint32_t s_radioStateMs = 0;
 
 bool subtitlesEnabled();  // http_server.cpp
+bool morseOnScreen();     // http_server.cpp
 bool phoneNoticesEnabled();
 const char* phoneSpeakName();  // http_server.cpp
 void setRadioState(const char* json) {  // declared in http_server.cpp
@@ -303,6 +304,7 @@ void buildStatusJson(JsonDocument& doc) {
     modes["led_pct"] = getLedBrightnessPct();
     modes["auto_dim"] = isAutoDimEnabled();
     modes["subtitles"] = subtitlesEnabled();
+    modes["morse"] = morseOnScreen();
     modes["phone"] = phoneNoticesEnabled();
     modes["phone_speak"] = phoneSpeakName();
     modes["phone_size"] = getPhoneSizePct();
@@ -535,6 +537,7 @@ input[type=file]::file-selector-button{font:inherit;color:var(--btnfg);backgroun
 </div>
 <div class="ac"><h3>Pantalla</h3>
 <div class="ab"><b>Brillo auto</b><label class="tg"><input type="checkbox" id="tab"><span></span></label><input id="abr" type="range" min="10" max="255" value="65" style="width:120px"><button id="abrb">Fijar brillo</button></div>
+<div class="ab"><b>Morse</b><label class="tg"><input type="checkbox" id="tmo"><span></span></label><small>Mostrar en pantalla los mensajes en morse</small></div>
 <div class="ab"><b>Subtítulos</b><label class="tg"><input type="checkbox" id="tsu"><span></span></label><small>Letra</small><input id="asz" class="sl" type="range" min="80" max="150" step="5" value="105" title="Tamaño de letra"><span id="aszv" class="slv">105 %</span></div>
 <div class="ab"><b>Mensaje</b><input id="amsg" maxlength="90" placeholder="Texto para la pantalla"><button id="amsgb">Mostrar 10 s</button></div>
 <div class="ab"><b>Avisos</b><label class="tg"><input type="checkbox" id="tph"><span></span></label><button data-p="/phone" data-b="WhatsApp&#10;Prueba">Probar</button><small>Del móvil y de Claude, a cualquier hora</small></div>
@@ -694,7 +697,7 @@ function rIn(){const u=$('#rurl').value.trim(),n=$('#rname').value.trim();if(!/^
 $('#rplay').onclick=()=>{const x=rIn();if(x)act('/radio/cmd',JSON.stringify(x.n?{action:'play',url:x.u,name:x.n}:{action:'play',url:x.u}),$('#rplay'));};
 $('#radd').onclick=()=>{const x=rIn();if(!x)return;if(!x.n){$('#ares').textContent='ponle un nombre para la lista';return;}act('/radio/cmd',JSON.stringify({action:'add',url:x.u,name:x.n}),$('#radd'));};
 // Switches: show the robot's state, unless clicked in the last 5 s.
-let tgT=0;const slp=v=>{$('#tsll').textContent=v?'despierto':'dormido';},awk=d=>!(d.modes&&d.modes.sleep)&&!(d.face&&['sleepy','deep sleep'].includes(d.face.state));const tgs=[['#tsl',awk,v=>['/sleep',{sleep:!v}]],['#tab',d=>!!(d.modes&&d.modes.auto_dim),v=>['/brightness',{auto:v}]],['#tsu',d=>!!(d.modes&&d.modes.subtitles),v=>['/subtitles',{enabled:v}]],['#tph',d=>!!(d.modes&&d.modes.phone),v=>['/phone',{enabled:v}]],['#tck',d=>!!(d.modes&&d.modes.clock),v=>['/extras',{clock:v}]],['#tps',d=>!!(d.pet&&d.pet.sounds),v=>['/pet',{sounds:v}]],['#tbl',d=>!!(d.modes&&d.modes.beat_lights),v=>['/extras',{beat_lights:v}]],['#tra',d=>!!(d.radio&&d.radio.on),v=>['/radio/cmd',{action:v?'play':'stop'}]]];
+let tgT=0;const slp=v=>{$('#tsll').textContent=v?'despierto':'dormido';},awk=d=>!(d.modes&&d.modes.sleep)&&!(d.face&&['sleepy','deep sleep'].includes(d.face.state));const tgs=[['#tsl',awk,v=>['/sleep',{sleep:!v}]],['#tab',d=>!!(d.modes&&d.modes.auto_dim),v=>['/brightness',{auto:v}]],['#tsu',d=>!!(d.modes&&d.modes.subtitles),v=>['/subtitles',{enabled:v}]],['#tmo',d=>!!(d.modes&&d.modes.morse),v=>['/extras',{morse:v}]],['#tph',d=>!!(d.modes&&d.modes.phone),v=>['/phone',{enabled:v}]],['#tck',d=>!!(d.modes&&d.modes.clock),v=>['/extras',{clock:v}]],['#tps',d=>!!(d.pet&&d.pet.sounds),v=>['/pet',{sounds:v}]],['#tbl',d=>!!(d.modes&&d.modes.beat_lights),v=>['/extras',{beat_lights:v}]],['#tra',d=>!!(d.radio&&d.radio.on),v=>['/radio/cmd',{action:v?'play':'stop'}]]];
 tgs.forEach(([id,,mk])=>{$(id).onchange=e=>{tgT=Date.now();if(id=='#tsl')slp(e.target.checked);const [p,b]=mk(e.target.checked);act(p,JSON.stringify(b),null);};});
 // Official faces or an animal (all with the same faces as the owl): the chosen style is marked and only its faces are shown (30-dic).
 function faceSync(d){const s=(d.face&&d.face.style)||'official',o=s!=='official';$('#fowt').textContent='Cara de '+(STY[s]||'búho');$('#fow').style.display=o?'':'none';$('#fof').style.display=o?'none':'';for(const b of $('#fsty').children)b.className=JSON.parse(b.dataset.b).style===s?'on':'';}

@@ -65,6 +65,7 @@ from .joke_week import JokeCheck
 from .listening import capture_ready_recording
 from .memories import MemoryStore, is_delicate, listing, memory_dialogue, recall_text
 from .morning import Morning
+from .morse import Morse, register_morse
 from .music_ear import MusicEar, register_music
 from .navidad import SCENE_WEIGHT as NAVIDAD_WEIGHT, Navidad, duo_colours
 from .news import (DEFAULT_NEWS_RSS, fetch_all_headlines, fetch_random_headline, normalize,
@@ -2255,6 +2256,8 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
     })
     auto.cats = cats
     auto.photo_talk = photo_talk
+    auto.morse = Morse(duo, ROBOT_NAMES)
+    register_morse(mcp, auto.morse, safe)
     music = MusicEar(duo, ROBOT_NAMES)
     auto.hear_music(music)
     register_music(mcp, music, safe)
@@ -3025,6 +3028,7 @@ class Autopilot:
         self.weather = WeatherOffer(self, parse_titular_answer)  # "¿quieres saber el tiempo?", once a day
         self.cats: CatWatch | None = None  # cushion guard (23-dic), set by register_duo_tools
         self.photo_talk: PhotoTalk | None = None  # a photo and a comment (26-dic), set there too
+        self.morse: Morse | None = None  # messages in Morse with the LEDs (1-ene), set there too
         self.music: MusicEar | None = None  # dancing to music in the room, set by register_duo_tools
         self.joke_bag: list[int] = []
         self.voice_announced = False
@@ -3266,7 +3270,8 @@ class Autopilot:
                 if self.robots_busy():
                     continue
             except Exception:
-                continue  # a robot is off or unreachable: try again later
+                self.morse_alone()  # a robot is off or unreachable: maybe a message from the other one
+                continue
             for r in ("A", "B"):  # touch/card glows and alarms in their own colour
                 self.duo.send_own_colour(r)
             if not self.duo.lock.acquire(blocking=False):
@@ -3326,6 +3331,21 @@ class Autopilot:
                 self.voice.pause()
         return True
 
+    def morse_alone(self) -> None:
+        """Only one robot is on: now and then, a message in Morse for the person."""
+        if self.morse is None or not self.morse.due() or self.duo.lock.locked():
+            return
+        robot = self.morse.only_one()
+        if robot is None or not self.instance_lock.try_acquire(f"escena desde {time.strftime('%H:%M:%S')}"):
+            return
+        try:
+            with autopilot_context():
+                self.last = (f"{time.strftime('%H:%M')} "
+                             f"{self.morse.alone(robot, keep_going=lambda: not person_busy())}")
+            logger.info("Duo autopilot: %s", self.last)
+        except Exception as exc:
+            logger.warning("Morse message failed: %s", exc)
+
     def play_random(self) -> str:
         kinds = ["dialogue", "dance", "chain", "look", "gesture", "pose"]
         weights = [4, 2, 3, 2, 1, 1]
@@ -3364,6 +3384,9 @@ class Autopilot:
         if self.photo_talk is not None and self.photo_talk.due():
             kinds.append("foto")  # one takes a photo, the other comments (person asked 26-dic)
             weights.append(3)
+        if self.morse is not None and self.morse.due():
+            kinds.append("morse")  # a message with the LEDs, and its answer (person asked 1-ene)
+            weights.append(3)
         if self.navidad is not None and self.navidad.active():
             kinds.append("navidad")
             weights.append(NAVIDAD_WEIGHT)
@@ -3374,6 +3397,8 @@ class Autopilot:
             return "patrulla de gatos: " + self.cats.patrol_scene(keep_going=lambda: not person_busy())
         if kind == "foto" and self.photo_talk is not None:
             return self.photo_talk.scene(keep_going=lambda: not person_busy())
+        if kind == "morse" and self.morse is not None:
+            return self.morse.scene(keep_going=lambda: not person_busy())
         if kind == "navidad" and self.navidad is not None:
             return self.navidad.random_scene()
         if kind == "humor":
@@ -4038,6 +4063,8 @@ class Autopilot:
             now = time.localtime()
             self._speak(speaker, time_in_words(now.tm_hour, now.tm_min), "tranquilo")
             return "hora"
+        if cmd == "tiempo":
+            return self.weather.tell(speaker, order.arg)
         if cmd == "temperatura":
             for r in (speaker, duo.other(speaker)):
                 try:

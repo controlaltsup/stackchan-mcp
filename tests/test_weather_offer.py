@@ -270,3 +270,28 @@ def test_every_meteogalicia_code_has_a_phrase():
     assert set(mod.weather.METEOGALICIA_SKY.values()) <= set(mod.weather.SKY)
     assert [mod.weather.meteogalicia_wind(c) for c in (-9999, 299, 301, 308, 309, 316, 317, 324, 325, 332)] == [
         None, 0, 15, 15, 30, 30, 60, 60, 80, 80]
+
+
+# ---- the spoken order -------------------------------------------------------------
+
+def test_order_tells_only_that_day_without_asking(offer, monkeypatch):
+    icons = []
+    monkeypatch.setattr(WeatherOffer, "show_icon", lambda self, robot, icon: icons.append(icon) or True)
+    for day, said in (("hoy", ["Hoy, sol."]), ("manana", ["Mañana, lluvia."]), ("los dos", ["Hoy, sol.", "Mañana, lluvia."])):
+        o = offer()
+        o.tell("B", day)
+        assert o.auto.said == said and not o.auto.asked
+        assert o._load()["told"]  # not offered again today
+    assert icons == ["sol_hoy", "lluvia_manana", "sol_hoy", "lluvia_manana"]
+
+
+def test_order_without_forecast_or_for_another_day(offer, monkeypatch):
+    o = offer()
+    o.tell("A", "otro")
+    assert "hoy y el de mañana" in o.auto.said[0]
+
+    def down(place, now):
+        raise OSError("down")
+    monkeypatch.setattr(mod, "forecast", down)
+    o.tell("A", "hoy")
+    assert "no consigo" in o.auto.said[1] and not o._load().get("told")

@@ -531,6 +531,20 @@ class StackchanClient:
             timeout=self.config.http_command_timeout,
         ).json()
 
+    def morse(self, text: str, code: str, rgb: tuple[int, int, int], dot_ms: int = 120) -> dict:
+        """The LEDs key `code` in this colour, and the text goes on the screen unless that
+        is off in /status (firmware 1-ene). An empty code stops it. "ms": how long it takes."""
+        res = self.request(
+            "post",
+            f"{self.base_url}/morse",
+            json_body={"text": text, "code": code, "dot_ms": int(dot_ms),
+                       "r": int(rgb[0]), "g": int(rgb[1]), "b": int(rgb[2])},
+            timeout=self.config.http_command_timeout,
+        )
+        if res.status_code == 404:
+            return {"success": False, "error": "su firmware todavía no tiene el morse"}
+        return res.json()
+
     def unit_events(self, since: int = 0) -> dict:
         return self.request(
             "get",

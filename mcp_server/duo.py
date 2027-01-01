@@ -76,6 +76,7 @@ from .notices import Notices, register_notices
 from .phone_voice import PhoneVoice
 from .photo_talk import PhotoTalk
 from .radio import set_dance_buttons
+from .ready_phrases import ReadyPhrases
 from .robot_games import RobotGames
 from .stackchan_client import StackchanClient
 from .stackchan_config import PCM_SAMPLE_RATE, VALID_FACES, StackchanConfig
@@ -338,6 +339,8 @@ class Duo:
         # TTS of upcoming dialogue lines, apart from self.pool so several lines
         # generating at once never hold up LEDs/faces/heads.
         self.tts_pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="duo-tts")
+        # Answers made while Whisper still works, in case they are asked for (1-ene).
+        self.guess_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="duo-guess")
         self.lock = threading.Lock()  # one choreography at a time
         # Last commanded head position per robot (None = unknown: read it).
         self.pos: dict[str, tuple[float, float] | None] = {"A": None, "B": None}
@@ -914,14 +917,35 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
     duo.pool.submit(duo.recover_paused_mics)  # mics left off by a server that died
 
     ahead: dict[tuple[str, str], tuple[float, Future | None]] = {}  # voices being made for say()
+    guesses: set[tuple[str, str]] = set()  # those nobody has asked for yet
 
-    def say_ahead(robot: str, text: str) -> None:
-        """Start making the voice of a line that say() will speak soon."""
+    def say_ahead(robot: str, text: str, guess: bool = False) -> None:
+        """Start making the voice of a line that say() will speak soon. guess: it may
+        never be asked for (the time, the temperature), so its files go if it is not."""
         now = time.monotonic()
-        for key in [k for k, (at, _) in ahead.items() if now - at > 120.0]:
-            ahead.pop(key, None)  # never spoken
-        future = ahead[(robot, text)][1] if (robot, text) in ahead else prefetch(robot, text)
-        ahead[(robot, text)] = (now, future)
+        for key in [k for k, (at, _) in list(ahead.items()) if now - at > AHEAD_KEEP_S]:
+            old = ahead.pop(key, (0.0, None))[1]  # never spoken
+            if key in guesses:
+                guesses.discard(key)
+                forget_wav(old)
+        kept = ahead.get((robot, text))
+        if guess:
+            if kept is not None:
+                return
+            guesses.add((robot, text))
+        else:
+            guesses.discard((robot, text))
+        ahead[(robot, text)] = (now, kept[1] if kept is not None else prefetch(robot, text, guess))
+
+    def forget_wav(future: Future | None) -> None:
+        """Delete the WAV of a guess nobody asked for, and the one it was cut from."""
+        try:
+            path = Path(future.result(timeout=0))  # type: ignore[union-attr]
+            for p in (path, path.with_name(path.name.replace("_trim.wav", ".wav"))):
+                if p.name.startswith("tts_"):
+                    p.unlink(missing_ok=True)
+        except Exception as exc:
+            logger.debug("Guess not deleted: %s", type(exc).__name__)
 
     def say(robot: str, text: str, wav_path: Any = None) -> str:
         robot = duo.name(robot)
@@ -930,8 +954,10 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
             return play_line(robot, text, wav_path)
         wav_path = wav_path or prefetched(future)
         made = time.monotonic() - asked
+        kept = " (ya guardada)" if wav_path is not None and Path(wav_path).name.startswith("fija_") else ""
         result = play_line(robot, text, wav_path)
-        voice_log(f"{robot}: voz lista en {made:.1f} s; empieza a contestar a los {time.monotonic() - asked:.1f} s")
+        voice_log(f"{robot}: micro apagado, cara y voz listos en {made:.1f} s{kept}; "
+                  f"empieza a contestar a los {time.monotonic() - asked:.1f} s")
         return result
 
     def play_line(robot: str, text: str, wav_path: Any = None) -> str:
@@ -953,13 +979,21 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
         wav = prepare_wav(text, voice)  # type: ignore[misc]
         return trim_wav_silence(wav) if TRIM_KEEP_LEAD_MS >= 0 else wav
 
-    def prefetch(robot: str, text: str) -> Future | None:
+    phrases = ReadyPhrases(AUDIO_DIR, prepare_trimmed)
+
+    def prefetch(robot: str, text: str, guess: bool = False) -> Future | None:
         """Start generating a line's TTS in the background (None = not possible).
         The WAV comes back without edge-tts' long silences at both ends."""
         if prepare_wav is None:
             return None
         try:
-            return duo.tts_pool.submit(prepare_trimmed, text, duo.voice[robot])
+            ready = phrases.find(text, duo.voice[robot])
+            if ready is not None:  # no waiting for a free worker
+                done: Future = Future()
+                done.set_result(ready)
+                return done
+            pool = duo.guess_pool if guess else duo.tts_pool
+            return pool.submit(phrases.get, text, duo.voice[robot])
         except Exception as exc:
             logger.warning("Duo TTS prefetch not started: %s", exc)
             return None
@@ -2270,6 +2304,9 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
         "photo": lambda **kw: stackchan_duo_photo(**kw),  # defined below
         "sound": stackchan_duo_sound,
     })
+    if prepare_wav is not None:
+        auto.prepare_phrases = lambda: phrases.prepare_all(
+            [duo.voice["A"], duo.voice["B"]], duo.tts_pool.submit, voice_log)
     auto.cats = cats
     auto.photo_talk = photo_talk
     auto.morse = Morse(duo, ROBOT_NAMES)
@@ -2824,6 +2861,9 @@ def pad_wav_start(path: Any, ms: int) -> Any:
         return path
 
 
+AHEAD_KEEP_S = 120.0  # a voice made ahead and not spoken is dropped after this
+GUESS_MAX_S = 6.0     # a longer recording without a touch is not an order: nothing is made ahead
+TEMPERATURE_KEEP_S = 180.0  # the temperature read for a guess is still good this long
 AUTOPILOT_RECENT_USE_S = 10.0  # skip a scene only if a tool ran in the last 10 s
 AUTOPILOT_BEAT_S = 30.0    # the holder renews its lease at least this often while idle
 
@@ -2992,6 +3032,8 @@ class Autopilot:
     navidad: Navidad | None = None  # Christmas mode (navidad.py), set by register_duo_tools
     jokes: JokeCheck | None = None  # weekly jokes up to date?, set by register_duo_tools
     navidad_ready = False           # its carols were prepared (once per server)
+    prepare_phrases: Callable[[], None] | None = None  # the fixed answers, set by register_duo_tools
+    voice_ready = False             # Whisper loaded and phrases prepared (once per server)
 
     def __init__(self, duo: "Duo", tools: dict[str, Callable[..., str]]):
         self.duo = duo
@@ -3027,7 +3069,7 @@ class Autopilot:
                 transcribe=lambda path: str(audio_processing.transcribe_audio(
                     path, "es", config, prompt=whisper_hint()).get("text", "") or ""),
                 audio_dir=AUDIO_DIR,
-                poll_s=_env_float("STACKCHAN_VOICE_POLL_S", 1.0),
+                poll_s=_env_float("STACKCHAN_VOICE_POLL_S", 0.5),
                 probe_timeout=min(3.0, config.http_probe_timeout),
             )
         # Their own mood and what the person tells them (23-dic).
@@ -3054,6 +3096,8 @@ class Autopilot:
             # server takes over after AUTOPILOT_LEASE_S (13-dic hang).
             self.voice.on_transcribe = lambda: self.instance_lock.try_acquire(
                 f"escena: oyendo una orden desde {time.strftime('%H:%M:%S')}")
+            self.voice.on_recording = self._guess_answers
+        self.temperatures: dict[str, tuple[float, str]] = {}  # robot -> (monotonic, what it would say)
 
     def hear_music(self, ear: MusicEar) -> None:
         self.music = ear
@@ -3270,6 +3314,9 @@ class Autopilot:
             if self.navidad is not None and not self.navidad_ready:
                 self.navidad_ready = True
                 self.navidad.prepare_all()
+            if not self.voice_ready:
+                self.voice_ready = True
+                self._get_voice_ready()
             wait = random.uniform(self.min_s, self.max_s)
             self.next_at = time.monotonic() + wait
             if self._wait_holding(wait, self._idle_phase()):
@@ -3916,6 +3963,58 @@ class Autopilot:
         with self.duo.mics_paused((robot,)):
             self.tools["say"](robot=robot, text=text, mood=mood, wait=True)
 
+    def _get_voice_ready(self) -> None:
+        """Before the first order: Whisper in memory and the fixed answers spoken."""
+        try:
+            if self.prepare_phrases is not None:
+                self.prepare_phrases()
+            if self.voice is not None:
+                t0 = time.monotonic()
+                audio_processing.load_whisper_now()
+                voice_log(f"Whisper cargado en {time.monotonic() - t0:.1f} s")
+        except Exception as exc:
+            logger.warning("Voice not ready ahead: %s", exc)
+
+    def _guess_answers(self, robot: str, source: str, seconds: float, clear: bool) -> None:
+        """Whisper is about to work for a second: meanwhile make the two short answers
+        that change, the time and the temperature, in case one is the order (1-ene)."""
+        touch = source == "touch"
+        if "say_ahead" not in self.tools or not (touch or (clear and seconds <= GUESS_MAX_S)):
+            return
+        robots = [robot] if touch else ["A", "B"]  # without a touch the name decides who answers
+        try:
+            now = time.localtime()
+            for r in robots:
+                self.tools["say_ahead"](r, time_in_words(now.tm_hour, now.tm_min), guess=True)
+            for r in robots:
+                self.duo.guess_pool.submit(self._guess_temperature, r)
+        except Exception as exc:
+            logger.warning("Answers not made ahead: %s", exc)
+
+    def _guess_temperature(self, robot: str) -> None:
+        at, text = self.temperatures.get(robot, (-math.inf, ""))
+        if time.monotonic() - at >= TEMPERATURE_KEEP_S:
+            text = self.temperature_line(robot)
+            self.temperatures[robot] = (time.monotonic(), text)
+        if text:
+            self.tools["say_ahead"](robot, text, guess=True)
+
+    def temperature_line(self, robot: str) -> str:
+        """What the robot says about its sensor, or the other one's ("" = neither answers)."""
+        for r in (robot, self.duo.other(robot)):
+            try:
+                data = self.duo.client(r).read_env()
+            except Exception:
+                continue
+            temp = data.get("temperature") if data.get("success", True) else None
+            if isinstance(temp, (int, float)) and temp == temp:
+                text = f"Aquí hace {temp:.1f} grados".replace(".", ",")
+                hum = data.get("humidity")
+                if isinstance(hum, (int, float)) and hum == hum:
+                    text += f", con un {hum:.0f} por ciento de humedad"
+                return text + "."
+        return ""
+
     def next_joke(self) -> list[tuple[str, str, str]]:
         """A geek joke dialogue, none repeated until all have been told."""
         old = GEEK_DIALOGUES + GEEK_DIALOGUES_2
@@ -4105,19 +4204,12 @@ class Autopilot:
         if cmd == "tiempo":
             return self.weather.tell(speaker, order.arg)
         if cmd == "temperatura":
-            for r in (speaker, duo.other(speaker)):
-                try:
-                    data = duo.client(r).read_env()
-                except Exception:
-                    continue
-                temp = data.get("temperature") if data.get("success", True) else None
-                if isinstance(temp, (int, float)) and temp == temp:
-                    text = f"Aquí hace {temp:.1f} grados".replace(".", ",")
-                    hum = data.get("humidity")
-                    if isinstance(hum, (int, float)) and hum == hum:
-                        text += f", con un {hum:.0f} por ciento de humedad"
-                    self._speak(speaker, text + ".", "tranquilo")
-                    return f"temperatura {temp}"
+            at, text = self.temperatures.get(speaker, (-math.inf, ""))
+            if not text or time.monotonic() - at >= TEMPERATURE_KEEP_S:
+                text = self.temperature_line(speaker)
+            if text:
+                self._speak(speaker, text, "tranquilo")
+                return f"temperatura: {text}"
             self._speak(speaker, "Uy, ahora mismo no puedo leer el sensor.", "triste")
             return "temperatura (sin sensor)"
         if cmd == "foto":

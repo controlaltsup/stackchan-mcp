@@ -523,7 +523,7 @@ class VoiceListener:
     (no thread of its own), between scenes."""
 
     def __init__(self, clients: Callable[[str], Any], transcribe: Callable[[Path], str],
-                 audio_dir: Path, poll_s: float = 1.0, probe_timeout: float = 3.0):
+                 audio_dir: Path, poll_s: float = 0.5, probe_timeout: float = 3.0):
         self.clients = clients
         self.transcribe = transcribe
         self.audio_dir = audio_dir
@@ -548,6 +548,7 @@ class VoiceListener:
         self.busy_since = 0.0  # monotonic start of the transcription running now (0 = none)
         self.on_transcribe: Callable[[], Any] | None = None  # e.g. mark the lease as busy
         self.on_status: Callable[[str, dict], None] | None = None  # every GET /audio/status (caresses)
+        self.on_recording: Callable[[str, str, float, bool], None] | None = None  # (robot, source, seconds, clear voice)
         self.on_audio: Callable[[str, str, bytes], float] | None = None  # (robot, source, wav) -> music score
 
     def pause(self) -> None:
@@ -643,7 +644,7 @@ class VoiceListener:
         gap = now - seen_empty
         # A slow silent job between two checks (the cat look takes photos) does not make
         # an order old (26-dic), unless a tool may have made the robots talk meanwhile.
-        fresh = seen_empty > 0 and (gap <= self.poll_s * 3 + 1.0 or gap <= min(FRESH_MAX_S, seconds_idle()))
+        fresh = seen_empty > 0 and (gap <= max(4.0, self.poll_s * 3 + 1.0) or gap <= min(FRESH_MAX_S, seconds_idle()))
         try:  # never download while it plays something (a robot hung on that, 13-dic)
             playback = client.playback_status(timeout=self.probe_timeout)
         except Exception:
@@ -686,6 +687,8 @@ class VoiceListener:
             # only a voice well over the room, and not music (26-dic: orders said
             # from a distance came out empty).
             boost = source == "touch" or (music < 0.2 and stands_out(data))
+            if self.on_recording is not None:
+                self.on_recording(robot, source, seconds, boost)
             path.write_bytes(louder(data) if boost else data)
             text = self.transcribe(path) or ""
         except Exception as exc:

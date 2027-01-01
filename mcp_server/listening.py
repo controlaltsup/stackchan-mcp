@@ -77,6 +77,8 @@ def capture_ready_recording(
 # Load Whisper's compiled libraries now, in the main thread (13-dic hang).
 _t0 = time.monotonic()
 audio_processing.preimport_whisper()
+audio_processing.preimport_edge()
+audio_processing.whisper_gpu.log = voice_log
 voice_log(f"servidor pid {os.getpid()} arrancado; librerías de Whisper cargadas en {time.monotonic() - _t0:.1f} s")
 audio_processing.warm_whisper_async()
 

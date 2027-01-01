@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import os
 import shutil
@@ -22,6 +23,8 @@ from .stackchan_config import (
     PCM_SAMPLE_WIDTH,
     StackchanConfig,
 )
+from .whisper_gpu import WhisperGpu
+from .whisper_gpu_worker import load_wav_16k_mono
 
 logger = logging.getLogger(__name__)
 
@@ -92,6 +95,44 @@ def require_executable(name: str) -> str:
     return executable
 
 
+_edge_tts = None  # the edge_tts module, imported in the main thread by preimport_edge()
+EDGE_TIMEOUT_S = 20.0
+
+
+def preimport_edge() -> None:
+    """edge-tts inside this process: starting a Python for every line cost 0.5 s or more
+    (1-ene). Imported in the main thread at start, like Whisper's libraries (see there).
+    STACKCHAN_EDGE_INSIDE=0 goes back to one process per line."""
+    global _edge_tts
+    if os.environ.get("STACKCHAN_EDGE_INSIDE", "1").strip().lower() in {"0", "false", "no"}:
+        return
+    try:
+        import edge_tts
+
+        _edge_tts = edge_tts
+    except Exception as exc:  # noqa: BLE001 - the process per line still works
+        logger.warning("edge-tts not imported: %s", type(exc).__name__)
+
+
+def _edge_inside(text: str, voice: str, mp3_path: Path) -> bool:
+    """False = make it with a process, as before. The text never goes to the logs."""
+    if _edge_tts is None:
+        return False
+
+    async def save() -> None:
+        await asyncio.wait_for(_edge_tts.Communicate(text, voice).save(str(mp3_path)), EDGE_TIMEOUT_S)
+
+    try:
+        asyncio.run(save())
+        return mp3_path.stat().st_size > 0
+    except TimeoutError:
+        mp3_path.unlink(missing_ok=True)
+        raise subprocess.TimeoutExpired("edge_tts", EDGE_TIMEOUT_S) from None
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("edge-tts inside the server failed (%s); using a process", type(exc).__name__)
+        return False
+
+
 def tts_edge(text: str, lang: str, config: StackchanConfig) -> Path:
     # lang can also be a full edge-tts voice name (e.g. "es-ES-ElviraNeural"),
     # so each Stack-chan in a duo can have its own voice.
@@ -103,6 +144,7 @@ def tts_edge(text: str, lang: str, config: StackchanConfig) -> Path:
     mp3_path = TEMP_AUDIO_DIR / f"{stem}.mp3"
     temp_wav_path = TEMP_AUDIO_DIR / f"{stem}.wav"
     ffmpeg_bin = require_executable("ffmpeg")
+    inside = config.edge_tts_bin == "edge-tts" and _edge_inside(text, voice, mp3_path)
     try:
         # On Windows "edge-tts" is a launcher .exe that spawns python; a timeout
         # would only kill the launcher. Run the module with this interpreter.
@@ -111,22 +153,23 @@ def tts_edge(text: str, lang: str, config: StackchanConfig) -> Path:
             if config.edge_tts_bin == "edge-tts"
             else [config.edge_tts_bin]
         )
-        subprocess.run(  # noqa: S603 - shell=False and executable/args are controlled.
-            [
-                *edge_cmd,
-                "--voice",
-                voice,
-                "--text",
-                text,
-                "--write-media",
-                str(mp3_path),
-            ],
-            check=True,
-            stdout=subprocess.DEVNULL,  # no pipes: a timeout kill never waits on
-            stderr=subprocess.DEVNULL,  # a grandchild that still holds them (Windows)
-            stdin=subprocess.DEVNULL,
-            timeout=25,
-        )
+        if not inside:
+            subprocess.run(  # noqa: S603 - shell=False and executable/args are controlled.
+                [
+                    *edge_cmd,
+                    "--voice",
+                    voice,
+                    "--text",
+                    text,
+                    "--write-media",
+                    str(mp3_path),
+                ],
+                check=True,
+                stdout=subprocess.DEVNULL,  # no pipes: a timeout kill never waits on
+                stderr=subprocess.DEVNULL,  # a grandchild that still holds them (Windows)
+                stdin=subprocess.DEVNULL,
+                timeout=25,
+            )
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
         mp3_path.unlink(missing_ok=True)
         exc.cmd = "edge_tts"  # its text ends up in the logs, and it may be a private message
@@ -433,6 +476,24 @@ class _whisper_stderr:
         return False
 
 
+def whisper_threads() -> int:
+    """CTranslate2 uses 4 unless told otherwise; half the processor, 8 at most."""
+    return max(4, min(8, (os.cpu_count() or 8) // 2))
+
+
+# The NVIDIA card, if its folder is there. Only the server with the autopilot starts it.
+whisper_gpu = WhisperGpu(stderr_file=AUDIO_DIR / "whisper_gpu.log")
+
+
+def load_whisper_now() -> None:
+    """Have Whisper ready before the first order. Called from the autopilot thread, the
+    one that uses it, when its libraries are already imported."""
+    if asr_engine() != "whisper":
+        return
+    whisper_gpu.start()
+    _get_whisper_model()  # also with the card: it is the spare
+
+
 def _get_whisper_model():
     global _whisper_model
     with _whisper_lock:
@@ -441,7 +502,8 @@ def _get_whisper_model():
                 from faster_whisper import WhisperModel
 
                 _whisper_model = WhisperModel(
-                    os.environ.get("WHISPER_MODEL", "small"), device="cpu", compute_type="int8"
+                    os.environ.get("WHISPER_MODEL", "small"), device="cpu", compute_type="int8",
+                    cpu_threads=whisper_threads(),
                 )
         return _whisper_model
 
@@ -470,39 +532,15 @@ def warm_whisper_async() -> None:
     threading.Thread(target=_warm, name="whisper-warmup", daemon=True).start()
 
 
-def load_wav_16k_mono(wav_path: Path):
-    """Decode the device WAV without PyAV (avoids PyAV/faster-whisper version clashes)."""
-    import numpy as np
-
-    with wave.open(str(wav_path), "rb") as wav:
-        channels = wav.getnchannels()
-        width = wav.getsampwidth()
-        rate = wav.getframerate()
-        frames = wav.readframes(wav.getnframes())
-    if width == 2:
-        audio = np.frombuffer(frames, dtype="<i2").astype(np.float32) / 32768.0
-    elif width == 4:
-        audio = np.frombuffer(frames, dtype="<i4").astype(np.float32) / 2147483648.0
-    elif width == 1:
-        audio = (np.frombuffer(frames, dtype=np.uint8).astype(np.float32) - 128.0) / 128.0
-    else:
-        raise ValueError(f"unsupported WAV sample width: {width}")
-    if channels > 1:
-        audio = audio.reshape(-1, channels).mean(axis=1)
-    if rate != 16000 and len(audio) > 1:
-        target_len = int(round(len(audio) * 16000 / rate))
-        audio = np.interp(
-            np.linspace(0, len(audio) - 1, target_len), np.arange(len(audio)), audio
-        ).astype(np.float32)
-    return audio
-
-
 def transcribe_whisper(wav_path: Path, lang: str, prompt: str | None = None) -> dict:
-    model = _get_whisper_model()
     # WHISPER_LANGUAGE: "es" by default; "auto" lets Whisper detect it.
     language = os.environ.get("WHISPER_LANGUAGE", "es").strip().lower()
     if language == "auto":
         language = lang if lang and len(lang) == 2 and lang != "zh" else None
+    result = whisper_gpu.transcribe(wav_path, language, prompt)
+    if result is not None:
+        return result
+    model = _get_whisper_model()
     audio = load_wav_16k_mono(wav_path)
     with _whisper_lock, _whisper_stderr():
         # prompt: words we expect (voice orders), so Whisper spells them right.

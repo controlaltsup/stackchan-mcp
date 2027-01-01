@@ -15,7 +15,8 @@ def hourly(day=FRIDAY, code=3, temp=10.0, rain=10, gusts=20):
     start = day.replace(hour=0, minute=0)
     times = [(start + timedelta(hours=h)).strftime("%Y-%m-%dT%H:00") for h in range(48)]
     return {"time": times, "weather_code": [code] * 48, "temperature_2m": [temp] * 48,
-            "precipitation_probability": [rain] * 48, "wind_gusts_10m": [gusts] * 48}
+            "precipitation_probability": [rain] * 48, "wind_gusts_10m": [gusts] * 48,
+            "is_day": [int(9 <= h % 24 < 18) for h in range(48)]}
 
 
 class Clock(datetime):
@@ -29,7 +30,7 @@ class Clock(datetime):
 class FakeAuto:
     def __init__(self, answers):
         self.answers, self.said, self.asked = list(answers), [], []
-        self.duo = SimpleNamespace(led=lambda *a: None)
+        self.duo = SimpleNamespace(led=lambda *a: None, client=lambda r: SimpleNamespace(base_url="http://x"))
         self.idle = True
 
     def mic_idle(self, robot):
@@ -41,6 +42,9 @@ class FakeAuto:
     def wait_answer(self, robot):
         return self.answers.pop(0)
 
+    def _make_ahead(self, robot, text):
+        pass
+
     def _speak(self, robot, text, mood=""):
         self.said.append(text)
 
@@ -51,7 +55,8 @@ def offer(tmp_path, monkeypatch):
     monkeypatch.setattr(mod, "ENV_FILE", tmp_path / ".env.tiempo")
     monkeypatch.setattr(mod, "datetime", Clock)
     monkeypatch.setattr(mod, "voice_log", lambda *a: None)
-    monkeypatch.setattr(mod, "forecast", lambda place, now: ["Hoy, sol.", "Mañana, lluvia."])
+    monkeypatch.setattr(mod, "forecast", lambda place, now: [("Hoy, sol.", "sol_hoy"), ("Mañana, lluvia.", "lluvia_manana")])
+    monkeypatch.setattr(mod.time, "sleep", lambda s: None)
     return lambda *answers: WeatherOffer(FakeAuto(answers), duo_mod.parse_titular_answer, str(tmp_path / "s.json"))
 
 
@@ -82,12 +87,45 @@ def test_describe_uses_only_what_is_left_of_today():
     data["weather_code"][30], data["temperature_2m"][30] = 61, 15.0
     data["wind_gusts_10m"][31] = 70
     assert describe(data, FRIDAY) == [
-        "Hoy, cielo cubierto, unos 12 grados.",
-        "Mañana, lluvia suave, entre 12 y 15 grados. Llévate el paraguas. Y ojo, que sopla mucho viento."]
-    assert describe(data, FRIDAY.replace(hour=23))[0].startswith("Lo que queda de hoy, ")
+        ("Hoy, cielo cubierto, unos 12 grados.", "nube_hoy"),
+        ("Mañana, lluvia suave, entre 12 y 15 grados. Llévate el paraguas. Y ojo, que sopla mucho viento.",
+         "lluvia_manana")]
+    assert describe(data, FRIDAY.replace(hour=23))[0][0].startswith("Lo que queda de hoy, ")
 
 
-def test_yes_tells_both_days_and_only_once(offer):
+def test_every_code_has_its_icon():
+    for code in mod.weather.SKY:
+        for day in (0, 1):
+            icon = mod.icon_for([(code, 10.0, 0, 0, day)])
+            for when in ("hoy", "manana") if day else ("hoy",):
+                clip = (mod.ICON_DIR / f"{icon}_{when}.mjpg").read_bytes()
+                assert clip.count(b"\xff\xd8\xff") == 8 and clip.endswith(b"\xff\xd9")
+    names = {c: mod.icon_for([(c, 10.0, 0, 0, 1)]) for c in (0, 2, 3, 45, 53, 63, 75, 81, 86, 95)}
+    assert list(names.values()) == ["sol", "sol_nube", "nube", "niebla", "llovizna", "lluvia", "nieve",
+                                    "chubascos", "nieve", "tormenta"]
+    assert mod.icon_for([(0, 10.0, 0, 0, 0)]) == "luna" and mod.icon_for([(1, 10.0, 0, 80, 1)]) == "viento"
+
+
+def test_icon_comes_before_its_text_and_waits_for_the_mic(offer, monkeypatch):
+    o = offer("Sí, sí.")
+    order, busy = [], [1]
+
+    def send(url, clip, fps, loops):
+        if busy:
+            busy.pop()
+            raise mod.video.VideoError("busy")
+        order.append("icon")
+        return {"duration_ms": 3000}
+    monkeypatch.setattr(mod.video, "send", send)
+    o.auto._speak = lambda robot, text, mood="": order.append(text)
+    assert "2 de 2" in o.play("A")
+    assert order == ["icon", "Hoy, sol.", "icon", "Mañana, lluvia."]
+
+
+def test_yes_tells_both_days_and_only_once(offer, monkeypatch):
+    def no_screen(*a):
+        raise OSError("old firmware")
+    monkeypatch.setattr(mod.video, "send", no_screen)  # told all the same
     o = offer("Sí, sí.")
     assert o.due()
     o.play("A")
@@ -99,21 +137,22 @@ def test_yes_tells_both_days_and_only_once(offer):
 def test_no_and_unclear(offer):
     o = offer("No, no.")
     o.play("A")
-    assert o.auto.said == ["Vale, nada de tiempo."] and not o.due()
+    assert o.auto.said == ["Vale, otro rato."] and not o.due()
     o = offer("patata frita con huevo", "otra cosa rara distinta")
     o.play("B")
     assert len(o.auto.asked) == 2 and "No te he entendido" in o.auto.said[0]
 
 
-def test_nobody_answers_one_more_try(offer, monkeypatch):
-    o = offer("", "")
-    o.play("A")
-    assert not o.auto.said and not offer().due()
-    monkeypatch.setattr(mod, "RETRY_S", 0.0)  # an hour later
-    o = offer("")
-    assert o.due()
-    o.play("A")
-    assert not offer().due()
+def test_asks_again_every_hour_until_told(offer, monkeypatch):
+    for answers in (("",), ("No, no.",), ("patata frita con huevo", "otra cosa rara distinta"), ("",)):
+        o = offer(*answers)
+        monkeypatch.setattr(mod, "RETRY_S", 0.0)  # an hour later
+        assert o.due()
+        o.play("A")
+        assert "Hoy, sol." not in o.auto.said
+        monkeypatch.setattr(mod, "RETRY_S", 3600.0)
+        assert not offer().due()
+    assert "4 veces" in offer().describe()
 
 
 def test_not_due(offer, monkeypatch):
@@ -153,3 +192,16 @@ def test_autopilot_plays_it(tmp_path, monkeypatch):
     monkeypatch.setattr(auto.weather, "due", lambda: True)
     monkeypatch.setattr(auto.weather, "play", lambda: played.append(1) or "tiempo")
     assert auto._daily_tick() and played and auto.last.endswith("tiempo")
+
+
+def test_once_told_not_again_until_tomorrow(offer, monkeypatch):
+    monkeypatch.setattr(mod, "RETRY_S", 0.0)
+    offer("Sí, sí.").play("A")
+    assert not offer().due()  # not even after a restart or by the other server
+
+    class Tomorrow(mod.date):
+        @classmethod
+        def today(cls):
+            return super().today() + timedelta(days=1)
+    monkeypatch.setattr(mod, "date", Tomorrow)
+    assert offer().due()

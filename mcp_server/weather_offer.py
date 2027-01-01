@@ -1,10 +1,15 @@
-"""Once a day one robot asks the person if they want the weather forecast and,
+"""One robot asks the person if they want the weather forecast and,
 if they say yes, tells today's and tomorrow's (person asked 31-dic).
 
 It asks by itself from the first hour of the window, never in the person's
 working hours (the robots must be silent then) nor in the quiet hours of the
 autopilot. The forecast is read first: without it, the question is not asked.
-If nobody answers, it asks once more an hour later and no more that day.
+Once it has told it, it does not ask again until the next day. While it has not
+(a "no", nobody there, not understood), it asks again, at most once an hour, like
+the headlines (person asked 1-ene).
+Before telling each day, an animated icon of its weather fills the screen for
+about three seconds (person asked 1-ene): short clips in weather_icons/, sent
+as a video (video.py). Without them, it just tells it.
 
   STACKCHAN_WEATHER_ASK="1"            0 = never ask
   STACKCHAN_WEATHER_ASK_PLACE="Lugo"   town, or "name: latitude, longitude";
@@ -29,7 +34,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import weather
+from . import video, weather
 from .morning import parse_hours
 from .voice_commands import voice_log
 
@@ -37,13 +42,16 @@ logger = logging.getLogger("stackchan.weather_offer")
 
 ENV_FILE = Path(__file__).resolve().parents[1] / ".env.tiempo"
 STATE_FILE = os.path.join(tempfile.gettempdir(), "stackchan_tiempo.json")
-MAX_ASKS = 2            # the second one only if nobody answered the first
-RETRY_S = 3600.0
+RETRY_S = 3600.0        # between questions while the forecast has not been told
 NO_FORECAST_S = 1800.0
 EVENING = 16            # from this hour, "today" is only what is left of it
 # End of the working day, in minutes, for Monday to Friday; it starts at 8:00.
 WORK_START = 8 * 60
 WORK_END = {0: 1050, 1: 1050, 2: 1050, 3: 1050, 4: 900}
+ICON_DIR = Path(__file__).resolve().parent / "weather_icons"
+ICON_FPS, ICON_LOOPS = 8, 3      # clips of 8 pictures: 3 seconds
+ICON_WAIT_S = 4.0                # the robot refuses them while it still listens or plays
+WINDY = 60                       # km/h
 YES_NO = "Dime: sí, sí. O: no, no."
 
 
@@ -71,8 +79,31 @@ def parse_place(value: str) -> tuple[str, str]:
     return ("" if re.fullmatch(r"[-\d.,\s]+", value) else value.split(",")[0].strip()), value
 
 
+def icon_for(hours: list[tuple]) -> str:
+    """Name of the drawing, from the same hours and the same code as the text."""
+    code = max((int(h[0]) for h in hours if h[0] is not None), default=3)
+    night = all(h[4] == 0 for h in hours)
+    if code <= 3 and max((h[3] or 0 for h in hours), default=0) >= WINDY:
+        return "viento"
+    if code == 0:
+        return "luna" if night else "sol"
+    if code <= 2:
+        return "luna_nube" if night else "sol_nube"
+    if code == 3:
+        return "nube"
+    if code <= 48:
+        return "niebla"
+    if code <= 57:
+        return "llovizna"
+    if 71 <= code <= 77 or code in (85, 86):
+        return "nieve"
+    if code >= 95:
+        return "tormenta"
+    return "chubascos" if code >= 80 and not night else "lluvia"
+
+
 def describe_hours(when: str, hours: list[tuple]) -> str:
-    """One spoken text from (code, temperature, rain %, gusts km/h) of some hours."""
+    """One spoken text from (code, temperature, rain %, gusts km/h, is day) of some hours."""
     temps = [h[1] for h in hours if h[1] is not None]
     if not temps:
         raise ValueError("previsión incompleta")
@@ -83,30 +114,32 @@ def describe_hours(when: str, hours: list[tuple]) -> str:
     text = f"{when}, {sky}, {degrees}." if sky else f"{when}, {degrees}."
     if wet or max((h[2] or 0 for h in hours), default=0) >= 50:
         text += " Llévate el paraguas."
-    if max((h[3] or 0 for h in hours), default=0) >= 60:
+    if max((h[3] or 0 for h in hours), default=0) >= WINDY:
         text += " Y ojo, que sopla mucho viento."
     return text
 
 
-def describe(hourly: dict, now: datetime) -> list[str]:
-    """Today (what is left of it) and tomorrow, from an Open-Meteo "hourly" block."""
+def describe(hourly: dict, now: datetime) -> list[tuple[str, str]]:
+    """(text, icon clip) of today (what is left of it) and tomorrow, from an
+    Open-Meteo "hourly" block."""
     rows = list(zip(hourly["time"], hourly["weather_code"], hourly["temperature_2m"],
-                    hourly["precipitation_probability"], hourly["wind_gusts_10m"], strict=True))
+                    hourly["precipitation_probability"], hourly["wind_gusts_10m"], hourly["is_day"],
+                    strict=True))
     this_hour = now.strftime("%Y-%m-%dT%H:00")
     today = now.date().isoformat()
     tomorrow = (now.date() + timedelta(days=1)).isoformat()
-    return [
-        describe_hours("Lo que queda de hoy" if now.hour >= EVENING else "Hoy",
-                       [r[1:] for r in rows if r[0].startswith(today) and r[0] >= this_hour]),
-        describe_hours("Mañana", [r[1:] for r in rows if r[0].startswith(tomorrow)]),
-    ]
+    left = [r[1:] for r in rows if r[0].startswith(today) and r[0] >= this_hour]
+    next_day = [r[1:] for r in rows if r[0].startswith(tomorrow)]
+    when = "Lo que queda de hoy" if now.hour >= EVENING else "Hoy"
+    return [(describe_hours(when, left), f"{icon_for(left)}_hoy"),
+            (describe_hours("Mañana", next_day), f"{icon_for(next_day)}_manana")]
 
 
-def forecast(place: str, now: datetime, timeout: float = weather.WEATHER_TIMEOUT) -> list[str]:
+def forecast(place: str, now: datetime, timeout: float = weather.WEATHER_TIMEOUT) -> list[tuple[str, str]]:
     lat, lon = weather.locate(place, timeout)
     resp = weather.requests.get(weather.FORECAST_URL, timeout=timeout, params={
         "latitude": lat, "longitude": lon, "timezone": "auto", "forecast_days": 2,
-        "hourly": "weather_code,temperature_2m,precipitation_probability,wind_gusts_10m"})
+        "hourly": "weather_code,temperature_2m,precipitation_probability,wind_gusts_10m,is_day"})
     resp.raise_for_status()
     return describe(resp.json().get("hourly") or {}, now)
 
@@ -123,7 +156,7 @@ class WeatherOffer:
         self.hours = parse_hours(os.environ.get("STACKCHAN_WEATHER_ASK_HOURS", ""), (10, 22))
         self.next_try = 0.0  # monotonic
 
-    # ---- once a day -----------------------------------------------------------
+    # ---- told once a day -----------------------------------------------------------
 
     def _load(self) -> dict:
         try:
@@ -152,12 +185,33 @@ class WeatherOffer:
         now = datetime.now()
         if self.hours[0] <= now.hour < self.hours[1] and not in_work_hours(now):
             state = self._load()
-            asked = int(state.get("asked", 0))
-            if (not state.get("answered") and asked < MAX_ASKS
-                    and (not asked or time.time() - float(state.get("at", 0)) >= RETRY_S)):
+            if not state.get("told") and time.time() - float(state.get("at", 0)) >= RETRY_S:
                 return True
         self.postpone(30.0)  # look at the clock and the file less often
         return False
+
+    # ---- the icon -------------------------------------------------------------
+
+    def show_icon(self, robot: str, icon: str) -> bool:
+        """The icon on the whole screen; returns when it is over. Never raises:
+        without it the forecast is told all the same."""
+        try:
+            clip = (ICON_DIR / f"{icon}.mjpg").read_bytes()
+            url = self.auto.duo.client(robot).base_url
+            deadline = time.monotonic() + ICON_WAIT_S
+            while True:
+                try:
+                    reply = video.send(url, clip, ICON_FPS, ICON_LOOPS)
+                    break
+                except video.VideoError:  # still recording or playing the last words
+                    if time.monotonic() >= deadline:
+                        raise
+                    time.sleep(0.4)
+            time.sleep(float(reply.get("duration_ms", 0)) / 1000)
+            return True
+        except Exception as exc:  # noqa: BLE001
+            voice_log(f"tiempo: sin icono {icon} ({type(exc).__name__}: {exc})")
+            return False
 
     # ---- the scene ------------------------------------------------------------
 
@@ -171,7 +225,7 @@ class WeatherOffer:
             self.postpone(300.0)
             return f"tiempo omitido ({robot}: micro ocupado)"
         try:
-            texts = forecast(self.place, datetime.now())
+            days = forecast(self.place, datetime.now())
         except Exception as exc:  # noqa: BLE001 - no internet, odd answer...
             self.postpone(NO_FORECAST_S)
             voice_log(f"tiempo: sin previsión ({type(exc).__name__})")
@@ -191,13 +245,16 @@ class WeatherOffer:
             auto.duo.led(robot, (0, 0, 0))  # it was green: "speak now"
         if not transcript.strip():
             return f"tiempo ({robot}): nadie ha contestado"
-        self._save(answered=True)
         if answer == "yes":
-            for text in texts:
+            shown = 0
+            for text, icon in days:
+                auto._make_ahead(robot, text)  # the voice is made while the icon shows
+                shown += self.show_icon(robot, icon)
                 auto._speak(robot, text, "tranquilo")
-            return f"tiempo ({robot}): contado"
-        auto._speak(robot, "Vale, nada de tiempo." if answer == "no" else
-                    "No te he entendido. Mañana te lo vuelvo a preguntar.", "tranquilo")
+            self._save(told=True)
+            return f"tiempo ({robot}): contado, {shown} de {len(days)} iconos ({', '.join(i for _, i in days)})"
+        auto._speak(robot, "Vale, otro rato." if answer == "no" else
+                    "No te he entendido. Luego te lo vuelvo a preguntar.", "tranquilo")
         return f"tiempo ({robot}): respuesta «{transcript}» → {'no' if answer == 'no' else 'no entendida'}"
 
     def describe(self) -> str:
@@ -207,12 +264,10 @@ class WeatherOffer:
             when = "apagado"
         elif not self.place:
             when = "falta STACKCHAN_WEATHER_ASK_PLACE en .env.tiempo"
-        elif state.get("answered"):
-            when = "ya preguntado y contestado hoy"
-        elif asked >= MAX_ASKS:
-            when = "hoy nadie ha contestado, mañana otra vez"
+        elif state.get("told"):
+            when = "ya contado hoy, mañana otra vez"
         elif asked:
-            when = "preguntado sin respuesta, lo intentará una vez más"
+            when = f"preguntado {asked} {'vez' if asked == 1 else 'veces'} hoy, aún sin contar"
         else:
             when = "pendiente de preguntar hoy"
         return (f"🌦️ Ofrecer el tiempo{f' de {self.name}' if self.name else ''}: {when} "

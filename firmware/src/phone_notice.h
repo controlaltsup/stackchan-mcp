@@ -14,8 +14,8 @@ namespace phone {
 // What the first word says (30-dic, chosen by the person): a red telephone for
 // "Llamada", banknotes for "Banco", an envelope for "Gmail" and "Correo", a green
 // telephone for "WhatsApp", a paper plane for "Telegram",
-// an orange burst for "Claude" and a bell for the rest. Capitals do not matter.
-enum Icon : uint8_t { ICON_OTHER = 0, ICON_CALL, ICON_BANK, ICON_MAIL, ICON_WHATSAPP, ICON_TELEGRAM, ICON_CLAUDE };
+// an orange burst for "Claude", a parcel for "Amazon" and a bell for the rest. Capitals do not matter.
+enum Icon : uint8_t { ICON_OTHER = 0, ICON_CALL, ICON_BANK, ICON_MAIL, ICON_WHATSAPP, ICON_TELEGRAM, ICON_CLAUDE, ICON_AMAZON };
 
 struct Notice {
     char app[161] = "";
@@ -38,6 +38,7 @@ inline Icon iconFor(const char* text) {
     if (startsWithIgnoringCase(text, "whatsapp")) return ICON_WHATSAPP;
     if (startsWithIgnoringCase(text, "telegram")) return ICON_TELEGRAM;
     if (startsWithIgnoringCase(text, "claude")) return ICON_CLAUDE;
+    if (startsWithIgnoringCase(text, "amazon")) return ICON_AMAZON;
     return ICON_OTHER;
 }
 
@@ -52,6 +53,7 @@ inline bool lightFor(Icon icon, uint8_t rgb[3]) {
         case ICON_MAIL:     v = 0xFFFFFF; break;
         case ICON_WHATSAPP: v = 0x00FF20; break;
         case ICON_CLAUDE:   v = 0xFF4800; break;  // orange
+        case ICON_AMAZON:   v = 0x5A2A0A; break;  // brown: a weak orange, far from Claude's
         default: return false;
     }
     rgb[0] = (uint8_t)(v >> 16);

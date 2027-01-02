@@ -83,6 +83,9 @@ void test_light_colours() {
     TEST_ASSERT_TRUE(c[2] == 255 && c[0] == 0);
     TEST_ASSERT_EQUAL(phone::ICON_CLAUDE, phone::iconFor("Claude"));
     TEST_ASSERT_TRUE(phone::lightFor(phone::ICON_CLAUDE, c));
+    TEST_ASSERT_EQUAL(phone::ICON_AMAZON, phone::iconFor("amazon: pedido"));
+    TEST_ASSERT_TRUE(phone::lightFor(phone::iconFor("Amazon"), c));
+    TEST_ASSERT_TRUE(c[0] > c[1] && c[1] > c[2] && c[0] < 128);
 }
 
 void test_speak_names() {

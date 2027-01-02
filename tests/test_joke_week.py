@@ -3,7 +3,7 @@
 import json
 from datetime import datetime
 
-from mcp_server.joke_week import JokeCheck, expected_week, up_to_date
+from mcp_server.joke_week import JokeCheck, WeekJokes, expected_week, up_to_date
 
 
 def write(path, week):
@@ -46,3 +46,25 @@ def test_says_it_once_a_week_and_retries_if_not_heard(tmp_path):
     clock[0] = datetime(2027, 1, 5, 10)
     check.check()
     assert len(said) == 3                   # a new week, a new notice
+
+
+def test_notes_the_told_ones_and_warns_if_none(tmp_path):
+    path, logs = tmp_path / "semana.json", []
+    write(path, "2026-12-28")
+    scene = [("A", "Hola", ""), ("B", "Hola", "")]
+    clock = [datetime(2027, 1, 2, 10)]
+    week = WeekJokes(lambda: [scene], logs.append, path, tmp_path / "contadas.json", lambda: clock[0])
+    check = JokeCheck(lambda text: "", lambda: True, logs.append, path, tmp_path / "e.json", lambda: clock[0], week)
+    assert "Contadas 0 de 1." in check.describe() and "⚠️" not in check.describe()
+    clock[0] = datetime(2027, 1, 2, 13)
+    assert "⚠️" in check.describe()
+    week.played(scene, "🎭 Diálogo terminado:\nA: Hola  [❌ sin conexión]")
+    week.played(scene, "🎭 Diálogo terminado:\nA: Hola\n(diálogo del modo automático cortado: la persona pidió algo)")
+    assert week.pending() == [scene]
+    week.played(scene, "🎭 Diálogo terminado:\nA: Hola\nB: Hola")
+    assert not week.pending() and "contada (1 de 1)" in logs[-1]
+    assert "Contadas 1 de 1, la última el 2027-01-02 13:00." in check.describe() and "⚠️" not in check.describe()
+    week.played([("A", "Otra", ""), ("B", "Sí", "")], "🎭")
+    assert logs[-1] == "broma fija contada: «Otra»"
+    write(path, "2027-01-04")  # a new week starts from zero
+    assert week.pending() == [scene]

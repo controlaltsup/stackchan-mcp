@@ -425,10 +425,9 @@ const char STATUS_PAGE_HTML[] PROGMEM = R"HTML(<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Stack-chan</title>
-<script>try{const t=localStorage.getItem('scTheme');if(t)document.documentElement.dataset.theme=t;}catch(e){}</script>
 <style>
 :root{--bg:#f3f5f8;--card:#fff;--card2:#f8f9fb;--fg:#17202b;--mute:#647081;--line:#e2e6ec;--ok:#1a8a4a;--bad:#c63b2e;--acc:#2563eb;--acc2:#1d4ed8;--btn:#eef2f8;--btnfg:#1f2a37;--r:12px;--sh:0 1px 2px rgba(16,24,40,.05),0 1px 3px rgba(16,24,40,.08);--font:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--mono:ui-monospace,"Cascadia Mono",Consolas,monospace}
-@media (prefers-color-scheme:dark){:root:not([data-theme=retro]){--bg:#0f1216;--card:#171b21;--card2:#1c2128;--fg:#e8ebef;--mute:#98a2ae;--line:#2a3038;--ok:#3cc47a;--bad:#ef6b5b;--acc:#6d9bff;--acc2:#8cb0ff;--btn:#232a33;--btnfg:#e8ebef;--sh:none}}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1216;--card:#171b21;--card2:#1c2128;--fg:#e8ebef;--mute:#98a2ae;--line:#2a3038;--ok:#3cc47a;--bad:#ef6b5b;--acc:#6d9bff;--acc2:#8cb0ff;--btn:#232a33;--btnfg:#e8ebef;--sh:none}}
 *{box-sizing:border-box}html,body{margin:0}body{background:var(--bg);color:var(--fg);font:14px/1.5 var(--font)}
 header{position:sticky;top:0;z-index:5;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;padding:12px 20px;background:var(--card);border-bottom:1px solid var(--line);box-shadow:var(--sh)}
 h1{font-size:17px;margin:0;letter-spacing:.01em}h1:before{content:"";display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--ok);margin-right:8px;vertical-align:1px}
@@ -479,7 +478,7 @@ h2+.ab{border-top:0;padding-top:0}h2+.ab b{top:0}.vg .sl{flex:1 1 160px}
 .fr{flex-wrap:wrap;justify-content:flex-end}.fr span{flex:1 1 150px}
 @media(pointer:coarse){button,select,.ab input:not([type=range],[type=checkbox]),.fr button{min-height:40px}}
 @media(max-width:599px){header{position:static;padding:10px 12px}#acc,#bai,#fil,#ois{margin:10px 10px;padding:12px 10px}.oh{grid-template-columns:minmax(0,1fr)}main{padding:0 10px 20px;grid-template-columns:minmax(0,1fr)}.ac{padding:10px}select,input{font-size:16px}.fr span{flex-basis:100%}header .hd{flex-wrap:wrap;min-width:0}.vg>small{flex:1 1 100%}#gvol{flex:1 1 90px}}
-@container (max-width:285px){.bg:not(.c3)>button{flex-basis:45%}}@container (max-width:330px){[data-theme=retro] .bg:not(.c3)>button{flex-basis:45%}}
+@container (max-width:285px){.bg:not(.c3)>button{flex-basis:45%}}
 .two>.row{grid-column:1/-1}@container (min-width:700px){.bg.w>button{flex:1 1 11%}}
 @container (min-width:700px) and (max-width:900px){.two>.g:not(.row)>.bg>button{flex-basis:45%}.two>.ab{align-items:flex-start}}
 .bg.t>button{flex-basis:45%}
@@ -492,20 +491,8 @@ input[type=file]::file-selector-button{font:inherit;color:var(--btnfg);backgroun
 @media(min-width:600px){main{grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-flow:dense}main .wide{grid-column:span 2}.gr{display:grid;grid-template-columns:1fr 1fr;column-gap:20px}}
 @media(min-width:900px){main{grid-template-columns:repeat(3,minmax(0,1fr))}main:has(.wide)>:last-child{grid-column:span 2}}
 @media(min-width:1200px){main{grid-template-columns:repeat(4,minmax(0,1fr))}main:has(.wide)>:last-child{grid-column:span 3}}
-/* Retro: 80s green phosphor terminal */
-[data-theme=retro]{--bg:#020a02;--card:#041204;--card2:#031003;--fg:#39ff6a;--mute:#1fae45;--line:#145c25;--ok:#7dff9b;--bad:#ff5f3a;--acc:#39ff6a;--acc2:#a8ffbd;--btn:#041204;--btnfg:#39ff6a;--r:0;--sh:none;--font:"Courier New",ui-monospace,Consolas,monospace;--mono:var(--font)}
-[data-theme=retro] body{text-shadow:0 0 4px rgba(57,255,106,.55);text-transform:uppercase;letter-spacing:.03em}
-[data-theme=retro] body:after{content:"";pointer-events:none;position:fixed;inset:0;z-index:9;background:repeating-linear-gradient(0deg,rgba(0,0,0,.28) 0 1px,transparent 1px 3px)}
-[data-theme=retro] *{border-radius:0!important}
-[data-theme=retro] h1:before{content:">";width:auto;height:auto;background:none;color:var(--fg)}[data-theme=retro] h1:after{content:"_";animation:bl 1s steps(1) infinite}@keyframes bl{50%{opacity:0}}
-[data-theme=retro] section,[data-theme=retro] .ac,[data-theme=retro] header{border:1px solid var(--fg);box-shadow:0 0 6px rgba(57,255,106,.25) inset}
-[data-theme=retro] h2:before{content:"[ "}[data-theme=retro] h2:after{content:" ]"}
-[data-theme=retro] button,[data-theme=retro] #rs,[data-theme=retro] #abrb,[data-theme=retro] #amsgb,[data-theme=retro] #aremb,[data-theme=retro] #rplay,[data-theme=retro] #radd,[data-theme=retro] #aph,[data-theme=retro] #vidb{background:var(--card)!important;color:var(--fg)!important;border:1px solid var(--fg)!important;text-shadow:inherit}
-[data-theme=retro] button:hover{background:var(--fg)!important;color:var(--bg)!important}
-[data-theme=retro] .tg span{border:1px solid var(--fg);background:var(--bg)}[data-theme=retro] .tg span:before{background:var(--fg);box-shadow:none;top:2px}[data-theme=retro] .tg input:checked+span{background:var(--line)}[data-theme=retro] .sl{accent-color:var(--fg)}
-[data-theme=retro] img{filter:grayscale(1) sepia(1) hue-rotate(60deg) saturate(3) brightness(.9)}
 </style></head><body>
-<header><h1>Stack-chan<span id="who"></span></h1><span id="st">cargando…</span><span class="hd"><a href="/ayuda">Guía</a><select id="thm" title="Estilo"><option value="">Estilo normal</option><option value="retro">Estilo retro 80s</option></select><button id="rs" title="Volver a revisar los puertos Grove">Revisar Grove</button></span></header>
+<header><h1>Stack-chan<span id="who"></span></h1><span id="st">cargando…</span><span class="hd"><a href="/ayuda">Guía</a><button id="rs" title="Volver a revisar los puertos Grove">Revisar Grove</button></span></header>
 <section id="acc"><h2>Acciones</h2>
 <div class="ab vg"><b>🔊 Volumen</b><input id="gvol" class="sl" type="range" min="5" max="100" step="1" value="78" title="Volumen de todo: voz, radio, música SD y sonidos"><span id="gvolv" class="slv">—</span><small>voz, radio, música SD y sonidos</small></div>
 <div class="ag">
@@ -581,7 +568,7 @@ input[type=file]::file-selector-button{font:inherit;color:var(--btnfg);backgroun
 </div>
 <div class="ac"><h3>Bailes de los dos <small id="bst">—</small><button data-d="parar">⏹ Parar</button></h3>
 <div class="ab g"><b>Al azar</b><div class="bg"><button data-d="aleatorio">Mezcla</button><button data-d="gemelos">A la vez</button><button data-d="reflejo">En espejo</button><button data-d="contrarios">Al revés</button></div></div>
-<div class="ab g"><b>Coreografías</b><div class="bg c3"><button data-d="vals">Vals</button><button data-d="disco">Disco</button><button data-d="canon">Canon</button><button data-d="duelo">Duelo</button><button data-d="marea">Marea</button></div></div>
+<div class="ab g"><b>Coreografías</b><div class="bg c3"><button data-d="vals">Vals</button><button data-d="disco">Disco</button><button data-d="canon">Canon</button><button data-d="duelo">Duelo</button><button data-d="marea">Marea</button><button data-d="reloj">Reloj</button><button data-d="pajaros">Pájaros</button><button data-d="marcianos">Marcianos</button><button data-d="cohete">Cohete</button></div></div>
 </div>
 <div class="ac"><h3>Movimientos de los dos</h3>
 <div class="ab g"><b>Cabezas</b><div class="bg"><button data-d="mirarse">Mirarse</button><button data-d="frente">Al frente</button><button data-d="asentir">Asentir</button><button data-d="negar">Negar</button></div></div>
@@ -600,7 +587,6 @@ input[type=file]::file-selector-button{font:inherit;color:var(--btnfg);backgroun
 <main id="m"></main>
 <script>
 const $=s=>document.querySelector(s);
-{const th=document.querySelector('#thm');th.value=document.documentElement.dataset.theme||'';th.onchange=()=>{const v=th.value;if(v)document.documentElement.dataset.theme=v;else delete document.documentElement.dataset.theme;try{localStorage.setItem('scTheme',v)}catch(e){}};}
 const esc=v=>String(v??'—').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const yn=v=>v?'<span class="ok">sí</span>':'<span class="bad">no</span>';
 const si=v=>v?'sí':'no';

@@ -79,6 +79,24 @@ void drawBurst(Canvas& c, int x, int y, int s) {
     }
 }
 
+// Cardboard parcel seen from a corner, with its tape.
+template <typename Canvas>
+void drawParcel(Canvas& c, int x, int y, int s) {
+    const uint16_t top = c.color565(0xD9, 0xA0, 0x66), left = c.color565(0xB0, 0x74, 0x3C);
+    const uint16_t right = c.color565(0x8A, 0x56, 0x2A), tape = c.color565(0xF3, 0xDD, 0xB0);
+    const auto quad = [&](int x0, int y0, int x1, int y1, int x2, int y2, int x3, int y3, uint16_t colour) {
+        const auto px = [&](int v) { return x + s * v / 100; };
+        const auto py = [&](int v) { return y + s * v / 100; };
+        c.fillTriangle(px(x0), py(y0), px(x1), py(y1), px(x2), py(y2), colour);
+        c.fillTriangle(px(x0), py(y0), px(x2), py(y2), px(x3), py(y3), colour);
+    };
+    quad(50, 4, 96, 25, 50, 46, 4, 25, top);
+    quad(4, 25, 50, 46, 50, 98, 4, 77, left);
+    quad(50, 46, 96, 25, 96, 77, 50, 98, right);
+    quad(21, 17, 33, 12, 79, 33, 67, 38, tape);
+    quad(67, 38, 79, 33, 79, 53, 67, 58, tape);
+}
+
 template <typename Canvas>
 void drawBell(Canvas& c, int x, int y, int s, uint16_t colour) {
     const int cx = x + s / 2, r = s * 27 / 100;
@@ -101,6 +119,7 @@ void drawIcon(Canvas& c, Icon icon, int x, int y, int s, uint16_t own) {
         case ICON_MAIL:     drawEnvelope(c, x, y, s); break;
         case ICON_TELEGRAM: drawPlane(c, x, y, s); break;
         case ICON_CLAUDE:   drawBurst(c, x, y, s); break;
+        case ICON_AMAZON:   drawParcel(c, x, y, s); break;
         default:            drawBell(c, x, y, s, own); break;
     }
 }

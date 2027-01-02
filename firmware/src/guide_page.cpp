@@ -8,10 +8,9 @@ const char GUIDE_PAGE_HTML[] PROGMEM = R"HTML(<!doctype html>
 <html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Stack-chan: guía de uso</title>
-<script>try{const t=localStorage.getItem('scTheme');if(t)document.documentElement.dataset.theme=t;}catch(e){}</script>
 <style>
 :root{--bg:#f3f5f8;--card:#fff;--card2:#f8f9fb;--fg:#17202b;--mute:#647081;--line:#e2e6ec;--ok:#1a8a4a;--bad:#c63b2e;--acc:#2563eb;--acc2:#1d4ed8;--btn:#eef2f8;--btnfg:#1f2a37;--r:12px;--sh:0 1px 2px rgba(16,24,40,.05),0 1px 3px rgba(16,24,40,.08);--font:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--mono:ui-monospace,"Cascadia Mono",Consolas,monospace}
-@media (prefers-color-scheme:dark){:root:not([data-theme=retro]){--bg:#0f1216;--card:#171b21;--card2:#1c2128;--fg:#e8ebef;--mute:#98a2ae;--line:#2a3038;--ok:#3cc47a;--bad:#ef6b5b;--acc:#6d9bff;--acc2:#8cb0ff;--btn:#232a33;--btnfg:#e8ebef;--sh:none}}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1216;--card:#171b21;--card2:#1c2128;--fg:#e8ebef;--mute:#98a2ae;--line:#2a3038;--ok:#3cc47a;--bad:#ef6b5b;--acc:#6d9bff;--acc2:#8cb0ff;--btn:#232a33;--btnfg:#e8ebef;--sh:none}}
 *{box-sizing:border-box}html,body{margin:0}body{background:var(--bg);color:var(--fg);font:14px/1.5 var(--font)}
 header{position:sticky;top:0;z-index:5;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;padding:12px 20px;background:var(--card);border-bottom:1px solid var(--line);box-shadow:var(--sh)}
 h1{font-size:17px;margin:0;letter-spacing:.01em}h1:before{content:"";display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--ok);margin-right:8px;vertical-align:1px}
@@ -36,18 +35,6 @@ select,input{font:inherit;font-size:13px;padding:5px 8px;border:1px solid var(--
 .tg{position:relative;display:inline-block;width:40px;height:22px;flex:0 0 auto}.tg input{opacity:0;width:0;height:0}.tg span{position:absolute;inset:0;background:var(--line);border-radius:22px;cursor:pointer;transition:.2s}.tg span:before{content:"";position:absolute;width:16px;height:16px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.2s;box-shadow:0 1px 2px rgba(0,0,0,.25)}.tg input:checked+span{background:var(--acc)}.tg input:checked+span:before{transform:translateX(18px)}.tg input:disabled+span{opacity:.4;cursor:default}
 #ares{font-family:var(--mono)}
 section.new{animation:hl 1.8s ease-out}@keyframes hl{from{box-shadow:0 0 0 3px var(--acc)}to{box-shadow:var(--sh)}}
-/* Retro: 80s green phosphor terminal */
-[data-theme=retro]{--bg:#020a02;--card:#041204;--card2:#031003;--fg:#39ff6a;--mute:#1fae45;--line:#145c25;--ok:#7dff9b;--bad:#ff5f3a;--acc:#39ff6a;--acc2:#a8ffbd;--btn:#041204;--btnfg:#39ff6a;--r:0;--sh:none;--font:"Courier New",ui-monospace,Consolas,monospace;--mono:var(--font)}
-[data-theme=retro] body{text-shadow:0 0 4px rgba(57,255,106,.55);text-transform:uppercase;letter-spacing:.03em}
-[data-theme=retro] body:after{content:"";pointer-events:none;position:fixed;inset:0;z-index:9;background:repeating-linear-gradient(0deg,rgba(0,0,0,.28) 0 1px,transparent 1px 3px)}
-[data-theme=retro] *{border-radius:0!important}
-[data-theme=retro] h1:before{content:">";width:auto;height:auto;background:none;color:var(--fg)}[data-theme=retro] h1:after{content:"_";animation:bl 1s steps(1) infinite}@keyframes bl{50%{opacity:0}}
-[data-theme=retro] section,[data-theme=retro] .ac,[data-theme=retro] header{border:1px solid var(--fg);box-shadow:0 0 6px rgba(57,255,106,.25) inset}
-[data-theme=retro] h2:before{content:"[ "}[data-theme=retro] h2:after{content:" ]"}
-[data-theme=retro] button,[data-theme=retro] #rs,[data-theme=retro] #abrb,[data-theme=retro] #amsgb,[data-theme=retro] #aremb,[data-theme=retro] #rplay,[data-theme=retro] #radd,[data-theme=retro] #aph{background:var(--card)!important;color:var(--fg)!important;border:1px solid var(--fg)!important;text-shadow:inherit}
-[data-theme=retro] button:hover{background:var(--fg)!important;color:var(--bg)!important}
-[data-theme=retro] .tg span{border:1px solid var(--fg);background:var(--bg)}[data-theme=retro] .tg span:before{background:var(--fg);box-shadow:none;top:2px}[data-theme=retro] .tg input:checked+span{background:var(--line)}
-[data-theme=retro] img{filter:grayscale(1) sepia(1) hue-rotate(60deg) saturate(3) brightness(.9)}
 
 /* Guía: una columna y tablas de contenido (mismas variables que /status) */
 nav{display:flex;flex-wrap:wrap;gap:6px;padding:10px 20px}
@@ -65,7 +52,6 @@ main tr:last-child td{border-bottom:0}
 tr.me td{font-weight:700;color:var(--ok)}
 pre{background:var(--card2);border:1px solid var(--line);border-radius:8px;padding:8px 10px;overflow-x:auto;margin:6px 0;font:12px/1.4 var(--mono)}
 .hd a{color:var(--acc);text-decoration:none;font-weight:600}
-[data-theme=retro] nav a{border:1px solid var(--fg)}
 
 /* Rediseño guía: cabecera hero, acentos de color por sección e iconos */
 .hero{background:linear-gradient(135deg,var(--acc),var(--acc2));color:#fff;padding:24px 20px 20px;margin:0 0 6px;text-align:center}
@@ -79,11 +65,6 @@ main section:hover{box-shadow:0 5px 16px rgba(16,24,40,.12)}
 #robots{--sa:#2563eb}#controlar{--sa:#0891b2}#robot{--sa:#7c3aed}#status{--sa:#0d9488}#voz{--sa:#db2777}#claude-uno{--sa:#4f46e5}#claude-dos{--sa:#9333ea}#musica{--sa:#e11d48}#rutinas{--sa:#f59e0b}#extra{--sa:#16a34a}#web{--sa:#0284c7}#wifi{--sa:#059669}#pc{--sa:#64748b}#otropc{--sa:#c2410c}
 nav a{transition:background .15s,border-color .15s,color .15s}nav a:hover{border-color:var(--acc);background:var(--acc);color:#fff}
 main ul{margin:8px 0;padding-left:22px}main li{margin:5px 0}
-[data-theme=retro] .hero{background:var(--card);color:var(--fg);border-bottom:1px solid var(--fg)}
-[data-theme=retro] .hero h1,[data-theme=retro] .hero p{color:var(--fg)}
-[data-theme=retro] .hero .bot,[data-theme=retro] main section>h2 .ico{display:none}
-[data-theme=retro] main section{border-left:1px solid var(--fg)}
-[data-theme=retro] nav a:hover{background:var(--fg);color:var(--bg)}
 
 /* Responsive: móviles y pantallas estrechas */
 @media (max-width:600px){
@@ -106,7 +87,7 @@ main td:first-child{font-weight:600;color:var(--fg);padding-top:0}
 main tr.me td{color:var(--ok)}
 }
 </style></head><body>
-<header><div class="hd"><a href="/status">← /status</a></div><select id="thm" title="Estilo"><option value="">Estilo normal</option><option value="retro">Estilo retro 80s</option></select></header>
+<header><div class="hd"><a href="/status">← /status</a></div></header>
 <div class="hero"><span class="bot">🤖</span><h1>Guía de uso de los Stack-chan</h1><p>David y Leti, tus dos robots: todo lo que pueden hacer y cómo pedírselo.</p></div>
 <nav><a href="#robots">Robots</a><a href="#controlar">Cómo controlarlos</a><a href="#robot">El robot solo</a><a href="#status">Página /status</a><a href="#voz">Órdenes de voz</a><a href="#claude-uno">Claude: un robot</a><a href="#claude-dos">Claude: los dos</a><a href="#musica">Música y radio</a><a href="#rutinas">Rutinas solas</a><a href="#extra">Recuerdos y juegos</a><a href="#web">Páginas web</a><a href="#wifi">Wi-Fi y estado</a><a href="#pc">PC y grabar</a><a href="#otropc">Otro PC</a></nav>
 <main>
@@ -182,7 +163,7 @@ main tr.me td{color:var(--ok)}
 </section>
 
 <section id="status"><h2><span class="ico">📟</span>La página /status (sin Claude)</h2>
-<p>En <a href="/status">/status</a>, desde el móvil o el ordenador, manejas el robot sin escribir a Claude. Arriba a la derecha está el enlace a esta guía y el selector de estilo (normal o retro). Tiene dos partes de mandos, <b>Acciones</b> y <b>Bailes y movimientos</b>, y debajo unas tarjetas de información.</p>
+<p>En <a href="/status">/status</a>, desde el móvil o el ordenador, manejas el robot sin escribir a Claude. Arriba a la derecha está el enlace a esta guía. Tiene dos partes de mandos, <b>Acciones</b> y <b>Bailes y movimientos</b>, y debajo unas tarjetas de información.</p>
 <h3>Acciones</h3>
 <p>Arriba del todo, la fila <b>🔊 Volumen</b>: un deslizador único (de 5 a 100 %, 78 % por defecto) para todo lo que suena —voz, radio, música SD y sonidos—; se guarda en el robot y se mantiene al reiniciar. En tu horario de trabajo (de lunes a jueves de 8:00 a 17:30 y los viernes de 8:00 a 15:00, salvo los festivos nacionales, autonómicos y locales) todo lo que suena —voz, juegos, sonidos, radio y música— baja solo al 5 %: la barra lo muestra y vuelve a tu valor al terminar, y si la mueves en ese rato el cambio dura hasta que acaba y no se guarda. Por encima del 78 % solo suben la música SD y los sonidos. Debajo están las cajas:</p>
 <table><tr><th>Caja</th><th>Qué tiene</th></tr>
@@ -202,7 +183,7 @@ main tr.me td{color:var(--ok)}
 <h3>Bailes y movimientos</h3>
 <p>Tres cajas: <b>Este robot</b>, <b>Bailes de los dos</b> y <b>Movimientos de los dos</b>. «Parar» está arriba a la derecha en «Este robot» y en «Bailes de los dos», y «Mirar» es una cruz de direcciones con «Al frente» en el centro.</p>
 <p>En <b>Este robot</b>, solo con el robot (sin PC): mover la cabeza despacio (su izquierda, su derecha, arriba, abajo o al frente), asentir o negar, «Bailar solo» (Mezcla, Ola, Remolino, Paseo o Saludo) o «Figura» (una sola): duran de 5 a 35 s, con cara contenta y luces, y acaban mirando al frente; «Parar» los corta, solo se lanzan con el botón y mientras baila no atiende a la voz.</p>
-<p>Con Claude Desktop abierto, en <b>Bailes de los dos</b> bailan juntos unos 20-40 s, distintos cada vez: <b>Mezcla</b>, <b>A la vez</b>, <b>En espejo</b> (izquierda y derecha cambiadas), <b>Al revés</b> (también arriba y abajo) y las coreografías <b>Vals</b>, <b>Disco</b>, <b>Canon</b>, <b>Duelo</b> y <b>Marea</b>. En <b>Movimientos de los dos</b>: Mirarse, Al frente, Asentir, Negar y una figura suelta (balanceo, cabeceo, diagonal, zigzag, cuadrado, reverencia, miradita, círculo, ocho, serpiente o espiral), a la vez, en espejo o al revés. «Parar» corta cualquier baile; si pulsas otro, lo sustituye. Los gestos de la cabeza se apagan mientras bailan.</p>
+<p>Con Claude Desktop abierto, en <b>Bailes de los dos</b> bailan juntos unos 20-40 s, distintos cada vez: <b>Mezcla</b>, <b>A la vez</b>, <b>En espejo</b> (izquierda y derecha cambiadas), <b>Al revés</b> (también arriba y abajo) y las coreografías <b>Vals</b>, <b>Disco</b>, <b>Canon</b>, <b>Duelo</b>, <b>Marea</b>, <b>Reloj</b>, <b>Pájaros</b>, <b>Marcianos</b> y <b>Cohete</b>. En <b>Movimientos de los dos</b>: Mirarse, Al frente, Asentir, Negar y una figura suelta (balanceo, cabeceo, diagonal, zigzag, cuadrado, reverencia, miradita, círculo, ocho, serpiente o espiral), a la vez, en espejo o al revés. «Parar» corta cualquier baile; si pulsas otro, lo sustituye. Los gestos de la cabeza se apagan mientras bailan. Los dos bailan también solos de vez en cuando (en el modo automático) y puedes pedirles un baile por voz («baila») o a Claude. En tu horario de trabajo y de 23:00 a 8:00, los bailes de los dos salen sin pitidos, solo con las luces.</p>
 <p><small>Debajo hay tarjetas de información (Ambiente, Tarjetas NFC, Modos, Cara, Wi-Fi, Firmware, Última foto…): ver «Páginas web» y «Wi-Fi y estado».</small></p>
 <p><small>La tarjeta «Evolución» dibuja temperatura, humedad, presión y gases, con cuatro botones: <b>Día</b>, <b>Semana</b>, <b>Mes</b> y <b>Año</b>. En Semana la línea es la media de cada hora; en Mes, la de cada 4 horas; en Año, la de cada día. La franja de color va del mínimo al máximo y, arriba, se ve la media del periodo y qué día fueron el mínimo y el máximo. El robot guarda un resumen de cada hora en la microSD (o en la memoria interna si no hay tarjeta), que no se borra a medianoche y se va llenando desde el día en que se instaló; los huecos son ratos con el robot apagado. El navegador recuerda el botón que elegiste. Las tarjetas «Ambiente» y «Evolución» solo salen en el robot que tiene sensor: en Leti ya no aparecen, y volverían solas si le conectas uno (tras reiniciarlo). Si el sensor de David deja de responder, sus gráficas siguen y «Ambiente» pone «no responde».</small></p>
 <h3>Archivos de la tarjeta SD</h3>
@@ -219,7 +200,7 @@ main tr.me td{color:var(--ok)}
 <p>En <code>/status</code> de cada robot hay una tarjeta «Vídeo»: eliges un vídeo de ese ordenador o móvil, desde qué segundo empieza, cuántos segundos dura (hasta 30), cuántas imágenes por segundo (10, 15 o 20) y cuántas veces se repite, y pulsas «Ver en el robot». Se ve a pantalla completa y sin sonido, recortando lo que sobra. El navegador tarda unos segundos en prepararlo. No necesita el PC ni Claude Desktop.</p>
 <p>Se para con «Parar» o tocándole la cabeza. No empieza si el robot está hablando, escuchando, bailando o con música. Pidiéndoselo a Claude: la herramienta <code>stackchan_video</code> (poner, parar, estado y medir) con la ruta del vídeo en el PC.</p>
 <h3>Avisos (móvil y Claude)</h3>
-<p>El robot puede avisar de las notificaciones del móvil Android y de los avisos de Claude. En /status, en la caja <b>Pantalla</b>, está el interruptor <b>«Avisos»</b> (se guarda, viene encendido y cada robot el suyo) y un botón <b>«Probar»</b>. Cuando llega un WhatsApp, una llamada, un correo, un aviso del banco o un aviso de Claude, bajo la cara sale un icono y, al lado, la app y de quién es («WhatsApp: Ana»), en una franja propia que tapa los subtítulos mientras dura. El icono depende de cómo empiece la primera línea del aviso (da igual mayúsculas o minúsculas): <b>«Llamada»</b>, teléfono rojo; <b>«WhatsApp»</b>, teléfono verde; <b>«Telegram»</b>, un avión de papel azul; <b>«Banco»</b>, billetes; <b>«Gmail»</b> o <b>«Correo»</b>, un sobre; los de Claude, un icono naranja; cualquier otra, una campana del color del robot. Dura 20 segundos si la primera línea empieza por «Llamada» (por ejemplo «Llamada perdida») y 8 segundos el resto. Mientras se ve, las luces parpadean según el tipo (rojo la llamada, amarillo el banco, azul Telegram, blanco Gmail o Correo, verde WhatsApp, naranja Claude; el resto, el color del robot) y, con los estilos Búho, Gato, Nutria o Ardilla, sale cara de sorpresa. Sale a cualquier hora, también con el robot dormido (enciende la pantalla, enseña el aviso y sigue durmiendo); de noche o dormido se ve con el brillo normal de la pantalla y, al acabar, vuelve el brillo de noche. El texto del mensaje solo se manda si añades la línea <code>{notification}</code> a la macro, para que lo lean en voz (ver abajo). No sale si hay una foto, un vídeo o un mensaje en pantalla, ni el mismo aviso repetido en 10 s.</p>
+<p>El robot puede avisar de las notificaciones del móvil Android y de los avisos de Claude. En /status, en la caja <b>Pantalla</b>, está el interruptor <b>«Avisos»</b> (se guarda, viene encendido y cada robot el suyo) y un botón <b>«Probar»</b>. Cuando llega un WhatsApp, una llamada, un correo, un aviso del banco o un aviso de Claude, bajo la cara sale un icono y, al lado, la app y de quién es («WhatsApp: Ana»), en una franja propia que tapa los subtítulos mientras dura. El icono depende de cómo empiece la primera línea del aviso (da igual mayúsculas o minúsculas): <b>«Llamada»</b>, teléfono rojo; <b>«WhatsApp»</b>, teléfono verde; <b>«Telegram»</b>, un avión de papel azul; <b>«Banco»</b>, billetes; <b>«Gmail»</b> o <b>«Correo»</b>, un sobre; <b>«Amazon»</b>, un paquete de cartón; los de Claude, un icono naranja; cualquier otra, una campana del color del robot. Dura 20 segundos si la primera línea empieza por «Llamada» (por ejemplo «Llamada perdida») y 8 segundos el resto. Mientras se ve, las luces parpadean según el tipo (rojo la llamada, amarillo el banco, azul Telegram, blanco Gmail o Correo, verde WhatsApp, marrón tenue Amazon, naranja Claude; el resto, el color del robot) y, con los estilos Búho, Gato, Nutria o Ardilla, sale cara de sorpresa. Sale a cualquier hora, también con el robot dormido (enciende la pantalla, enseña el aviso y sigue durmiendo); de noche o dormido se ve con el brillo normal de la pantalla y, al acabar, vuelve el brillo de noche. El texto del mensaje solo se manda si añades la línea <code>{notification}</code> a la macro, para que lo lean en voz (ver abajo). No sale si hay una foto, un vídeo o un mensaje en pantalla, ni el mismo aviso repetido en 10 s.</p>
 <p>Con la opción <b>«Decir avisos»</b> de /status (caja <b>Pantalla</b>, cada robot la suya), un robot puede además decir el aviso en voz: <b>«No decir nada»</b>, <b>«Solo avisar»</b> (dice «Tienes un WhatsApp») o <b>«Leer el aviso»</b> (viene de serie; lee el texto del mensaje, por ejemplo «WhatsApp de Ana: ¿vienes a cenar?», y en las llamadas dice quién llama). Para que lea el texto, la macro del móvil necesita una tercera línea <code>{notification}</code> (ver abajo); sin ella dice solo quién lo envía. El texto no sale en la pantalla salvo que tengas los subtítulos activados, y se corta a unos 300 caracteres. Habla un solo robot, de 8 a 23, nunca dormido ni con música; varios mensajes seguidos los lee uno tras otro (guarda los cuatro últimos) y uno idéntico lo repite como mucho cada 30 s. La voz necesita el PC encendido con Claude Desktop abierto; sin él, el aviso sale solo en la pantalla y las luces.</p>
 <p>Los <b>avisos de Claude</b> salen aquí también: cuando Claude termina una tarea, un hilo o un paso, el robot lo enseña con el icono naranja y «tarea terminada», «hilo terminado» o «paso terminado», y lo dice en voz según la opción «Decir avisos». De 23 a 8 solo salen en pantalla y luces, sin voz. Esto sustituye al aviso hablado de antes.</p>
 <p>El aviso se ajusta a la pantalla: las palabras pasan enteras a la línea siguiente, hasta tres líneas; si no cabe, la letra se hace más pequeña solo para ese aviso y, si aun así no cabe, acaba en «…». El tamaño de partida y el estilo son los de la fila <b>«Letra»</b> de /status. Los nombres con letras que ese estilo no tiene (griego, japonés…) salen en Normal, los emojis se quitan y el signo € sí se ve.</p>
@@ -230,6 +211,7 @@ main tr.me td{color:var(--ok)}
 <li><b>Llamadas:</b> disparador «Llamada entrante» (dale permisos de teléfono y contactos); cuerpo <code>Llamada</code> y el nombre del contacto (se elige con el botón «…»).</li>
 <li><b>Correos:</b> disparador «Notificación recibida» de tu app de correo; cuerpo <code>Correo</code>, <code>{not_title}</code> y <code>{notification}</code>.</li>
 <li><b>Banco:</b> disparador «Notificación recibida» de tu app del banco; cuerpo <code>Banco</code>, <code>{not_title}</code> y <code>{notification}</code>.</li>
+<li><b>Amazon:</b> disparador «Notificación recibida» de la app de Amazon; cuerpo <code>Amazon</code>, <code>{not_title}</code> y <code>{notification}</code>.</li>
 </ul>
 <p>La tercera línea <code>{notification}</code> es el texto del mensaje, lo que el robot lee con «Leer el aviso»; si la quitas, dice solo quién lo envía. Comprobado con avisos reales de WhatsApp, llamadas y correos en David y Leti (la macro del banco se añade igual, con «Banco» en la primera línea).</p>
 </section>
@@ -303,7 +285,7 @@ main tr.me td{color:var(--ok)}
 <tr><td><code>stackchan_duo_move</code></td><td>Mover la cabeza de uno o de los dos</td><td>«Inclina la cabeza de Leti hacia arriba»</td></tr>
 <tr><td><code>stackchan_duo_pose</code></td><td>Caras y LEDs de los dos a la vez; en vez de un color puedes poner un efecto («ola azul», «respirar rosa», «aleatorio»)</td><td>«Pon a David cara de chulo en verde y a Leti tímida en rosa»</td></tr>
 <tr><td><code>stackchan_duo_gesture</code></td><td>Asentir, negar o centro, a la vez o en eco</td><td>«Que asientan, primero David y luego Leti»</td></tr>
-<tr><td><code>stackchan_duo_dance</code></td><td>Baile de los dos: mezcla, a la vez, en espejo (izq./dcha. cambiadas), al revés (también arriba/abajo), ola, turnos, o coreografías (vals, disco, canon, duelo, marea); también una figura suelta a la vez, en espejo o al revés</td><td>«Que bailen en espejo» / «Haced un círculo al revés»</td></tr>
+<tr><td><code>stackchan_duo_dance</code></td><td>Baile de los dos: mezcla, a la vez, en espejo (izq./dcha. cambiadas), al revés (también arriba/abajo), ola, turnos, o coreografías (vals, disco, canon, duelo, marea, reloj, pájaros, marcianos, cohete); también una figura suelta a la vez, en espejo o al revés</td><td>«Que bailen en espejo» / «Haced un círculo al revés»</td></tr>
 <tr><td><code>stackchan_duo_photo</code></td><td>Uno hace una foto y el otro reacciona</td><td>«Que Leti haga una foto y David la comente». Con «auto_comment» lo hacen ellos solos, igual que en el modo automático</td></tr>
 <tr><td><code>stackchan_duo_chain</code></td><td>Efectos en cadena: pingpong, luces, ola, respirar, fiesta, contagio, susto, eco</td><td>«Haz el efecto susto empezando por Leti»</td></tr>
 <tr><td><code>stackchan_duo_lights</code></td><td>Efectos de luz animados en los dos (o en uno): respirar, ola, arcoíris girando, aleatorio o parar; con color y duración opcionales</td><td>«Pon los LEDs en ola azul» / «Luces aleatorias en los dos robots 30 segundos»</td></tr>
@@ -471,5 +453,4 @@ Start-Process http://192.168.1.243/status</pre>
   }
 })();
 </script>
-<script>{const th=document.querySelector('#thm');th.value=document.documentElement.dataset.theme||'';th.onchange=()=>{const v=th.value;if(v)document.documentElement.dataset.theme=v;else delete document.documentElement.dataset.theme;try{localStorage.setItem('scTheme',v)}catch(e){}};}</script>
 </body></html>)HTML";

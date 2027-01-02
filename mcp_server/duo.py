@@ -27,6 +27,7 @@ from __future__ import annotations
 import array
 import contextlib
 import faulthandler
+import functools
 import json
 import logging
 import math
@@ -57,13 +58,14 @@ from .audio_server import AUDIO_DIR, audio_url, start_audio_server
 from .birthday import Birthday
 from .cats import CatWatch, register_cats
 from .claude_state import ClaudeWatch
+from .dance_shows import SHOW_TEXTS, SHOWS, Cue, beeps_allowed
 from .dances import (RANDOM_DANCES, DanceButtons, DancePlayer, DanceStopped, heads_lock, make_dance, one_figure,
                      order_time, parse_figure, show_state, wait_or_stop)
 from .end_faces import HOLD_S as FINAL_FACES_S
 from .end_faces import after_joke, hold_in_background, put_faces
 from .humor import CARESS_SETTLE_S, REMARK_MIN_INTERVAL, Humor
 from .games import Games, register_games
-from .joke_week import JokeCheck
+from .joke_week import JokeCheck, WeekJokes
 from .listening import capture_ready_recording
 from .memories import MemoryStore, is_delicate, listing, memory_dialogue, recall_text
 from .morning import Morning
@@ -342,6 +344,7 @@ class Duo:
         # Answers made while Whisper still works, in case they are asked for (1-ene).
         self.guess_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="duo-guess")
         self.lock = threading.Lock()  # one choreography at a time
+        self.dancing = False  # then play_fx keeps quiet when beeps_allowed() says so
         # Last commanded head position per robot (None = unknown: read it).
         self.pos: dict[str, tuple[float, float] | None] = {"A": None, "B": None}
         self.pos_at = {"A": -math.inf, "B": -math.inf}  # when it was known (monotonic)
@@ -800,6 +803,8 @@ class Duo:
     def play_fx(self, robot: str, notes: list[tuple[float, float]]) -> dict:
         if self.config.transport != "direct":
             return {"success": False, "error": "efectos de sonido solo en modo direct"}
+        if self.dancing and not beeps_allowed():
+            return {"success": True, "skipped": "sin pitidos a estas horas"}
         start_audio_server(self.config.audio_serve_port)
         name = self.tone_file(notes, gain=get_volume(robot) / 100.0)
         return self.client(robot).play(audio_url(self.config.mac_ip, self.config.audio_serve_port, name))
@@ -902,6 +907,7 @@ CHOREOGRAPHIES = {
     "canon": "canon: uno hace una frase de movimientos y el otro la repite medio segundo después; luego al revés",
     "duelo": "duelo de baile: reto y respuesta cada vez más rápidos y más agudos, y al final hacen las paces",
     "marea": "marea: una ola de luz y de cabeza que pasa de un robot al otro, ida y vuelta",
+    **SHOW_TEXTS,
 }
 GAME_MIN_INTERVAL = 1500.0    # they play against each other at most every 25 min
 CHOREO_MIN_INTERVAL = 1200.0  # the autopilot plays one at most every 20 min
@@ -1330,12 +1336,14 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
         with heads(since, one_is_enough) as missing:
             dance_since = since
             show_state(f"bailando: {name}")
+            duo.dancing = True
             try:
                 # The first step of a dance expects the heads near the front.
                 duo.both({r: (lambda r=r: duo.glide(r, 0, duo.look_y)) for r in ("A", "B") if r not in missing
                           and math.dist(duo.pos[r] or (0, duo.look_y), (0, duo.look_y)) > 20})
                 yield missing
             finally:
+                duo.dancing = False
                 show_state("")
 
     def choreo_clock() -> Callable[[float], None]:
@@ -1519,7 +1527,25 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
         duo.both({r: (lambda r=r: (duo.led(r, parse_colour("cyan")), duo.gesture(r, "nod"))) for r in ("A", "B")})
         dance_wait(1.0)
 
+    def choreo_show(name: str) -> None:
+        def perform(cue: Cue) -> None:
+            if cue.notes:
+                duo.play_fx(cue.robot, list(cue.notes))
+            if cue.light:
+                effect, rgb = parse_led_spec(cue.light)
+                if effect:
+                    duo.led_fx(cue.robot, effect, rgb, 30)
+                elif rgb:
+                    duo.led(cue.robot, dim(rgb) if cue.low else rgb)
+            if cue.face:
+                duo.face(cue.robot, cue.face)
+
+        DancePlayer(duo, parse_colour, wait=dance_wait, carry_on=True).show(SHOWS[name], perform)
+        duo.both({r: (lambda r=r: (duo.face(r, "happy"), duo.play_fx(r, FX["ta-da"]))) for r in ("A", "B")})
+        dance_wait(0.8)
+
     CHOREO_RUNNERS: dict[str, Callable[[], None]] = {
+        **{name: functools.partial(choreo_show, name) for name in SHOWS},
         "vals": choreo_vals,
         "disco": choreo_disco,
         "canon": choreo_canon,
@@ -1570,14 +1596,15 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
         ola (B repite lo de A con un tiempo de retraso), turnos (uno se mueve y el otro espera).
         beats 2-32, tempo_ms 400-2000. sound=True pone un pitido al empezar y al acabar.
         Coreografías largas (20-40 s, ignoran beats/tempo/speed): vals, disco,
-        canon, duelo y marea. Acaban en casa, cara tranquila y luces normales.
+        canon, duelo, marea, reloj, pajaros, marcianos y cohete. Acaban en casa, cara tranquila y luces normales.
         Bailes aleatorios (unos 20-40 s, distintos cada vez, siempre suaves; también ignoran
         beats/tempo/speed): aleatorio (mezcla figuras a la vez y al revés), gemelos (los dos
         lo mismo a la vez), reflejo (izquierda/derecha al revés), contrarios (movimiento
         inverso completo).
         Una sola figura: "figura-modo", por ejemplo circulo-espejo. Figuras: balanceo, cabeceo,
         diagonal, zigzag, cuadro, reverencia, miradita, circulo, ocho, serpiente, espiral.
-        Modos: igual, espejo, inverso."""
+        Modos: igual, espejo, inverso.
+        En horas de trabajo y de 23 a 8 bailan solo con luces, sin pitidos."""
         def run() -> str:
             try:
                 return dance()
@@ -2318,7 +2345,7 @@ def register_duo_tools(mcp, client_a: StackchanClient, config: StackchanConfig, 
     notices = Notices(duo, stackchan_duo_say, auto.in_quiet_hours, ROBOT_NAMES)
     register_notices(mcp, notices, safe)
     # At every start: are this week's jokes here? (24-dic)
-    auto.jokes = JokeCheck(notices.notify, auto.instance_lock.held, voice_log)
+    auto.jokes = JokeCheck(notices.notify, auto.instance_lock.held, voice_log, week=week_jokes)
     # Focused faces while Claude works (30-dic).
     claude_watch = ClaudeWatch(lambda r: duo.clients.get(r), AutopilotLock(
         os.path.join(tempfile.gettempdir(), "stackchan_claude_watch.json")))
@@ -2619,18 +2646,29 @@ def load_weekly_dialogues(path: Path = WEEKLY_DIALOGUES_FILE) -> list[list[tuple
     return out[:200]
 
 
+# Which of the week's jokes were already told (2-ene); survives restarts.
+week_jokes = WeekJokes(lambda: load_weekly_dialogues(), voice_log)
+_week_turn = True  # the autopilot alternates: one of the week, one of the fixed ones
+
+
 def next_dialogue() -> list[tuple[str, str, str]]:
-    """Shuffle bag: no dialogue repeats until all have played. Each round reloads
-    the weekly file; the week's and ABSURD_DIALOGUES come first, then the rest."""
-    global _last_dialogue
+    """Every other time a joke of the week not told yet (the file is read each
+    time, so new ones need no restart); otherwise a shuffle bag of the fixed
+    ones, ABSURD_DIALOGUES first, where none repeats until all have played."""
+    global _last_dialogue, _week_turn
+    pending = week_jokes.pending() if _week_turn else []
+    _week_turn = not _week_turn
+    if pending:
+        scene = random.choice(pending)
+        _last_scene[:] = scene
+        return scene
     if not _dialogue_bag:
-        weekly = load_weekly_dialogues() + ABSURD_DIALOGUES
-        _dialogue_pool[:] = weekly + list(AUTO_DIALOGUES)
-        new = list(range(len(weekly)))
-        old = list(range(len(weekly), len(_dialogue_pool)))
+        _dialogue_pool[:] = ABSURD_DIALOGUES + AUTO_DIALOGUES
+        new = list(range(len(ABSURD_DIALOGUES)))
+        old = list(range(len(ABSURD_DIALOGUES), len(_dialogue_pool)))
         random.shuffle(new)
         random.shuffle(old)
-        order = old + new  # pop() takes from the end: the week's ones first
+        order = old + new  # pop() takes from the end
         if len(order) > 1 and _dialogue_pool[order[-1]] == _last_scene:
             order[0], order[-1] = order[-1], order[0]  # never the same one twice in a row
         _dialogue_bag.extend(order)
@@ -3508,7 +3546,7 @@ class Autopilot:
         if kind == "dialogue":
             script = next_dialogue()
             lines = [{"robot": r, "text": t, "mood": m} for r, t, m in script]
-            tools["dialogue"](lines=lines, joke=True)
+            week_jokes.played(script, tools["dialogue"](lines=lines, joke=True))
             self._final_faces_time()
             return f"diálogo «{script[0][1]}»"
         if kind == "dance":
@@ -4029,7 +4067,11 @@ class Autopilot:
         return ""
 
     def next_joke(self) -> list[tuple[str, str, str]]:
-        """A geek joke dialogue, none repeated until all have been told."""
+        """A joke: first those of the week not told yet, then the fixed ones,
+        none repeated until all have been told."""
+        pending = week_jokes.pending()
+        if pending:
+            return random.choice(pending)
         old = GEEK_DIALOGUES + GEEK_DIALOGUES_2
         jokes = old + ABSURD_DIALOGUES
         if not self.joke_bag:
@@ -4044,7 +4086,7 @@ class Autopilot:
         """Play a dialogue; the robot that was asked starts it (roles swapped if needed)."""
         swap = first in ("A", "B") and script[0][0] != first
         lines = [{"robot": ({"A": "B", "B": "A"}[r] if swap else r), "text": t, "mood": m} for r, t, m in script]
-        self.tools["dialogue"](lines=lines, joke=True)
+        week_jokes.played(script, self.tools["dialogue"](lines=lines, joke=True))
 
     def _final_faces_time(self) -> None:
         """After a joke: leave its faces a moment before those of their mood (rest_faces)."""

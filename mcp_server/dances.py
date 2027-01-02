@@ -242,11 +242,20 @@ class DancePlayer:
             elif self.misses[robot] >= MAX_MISSES:
                 raise RuntimeError(f"el robot {robot} no responde: {result.get('error')}")
 
-    def play(self, dance: list[Step]) -> None:
+    def _to_centre(self) -> None:
         # The caller has just read where the heads really are (Duo.locate).
         self.duo.both({r: (lambda r=r: self.duo.glide(r, *CENTRE)) for r in ("A", "B") if r not in self.out})
+
+    def play(self, dance: list[Step]) -> None:
+        self._to_centre()
         for number, step in enumerate(dance):
             self._figure(number, step)
+
+    def show(self, scenes: Iterable[Any], perform: Callable[[Any], None]) -> None:
+        """A written choreography (dance_shows.py); perform(cue) does its lights, beeps and faces."""
+        self._to_centre()
+        for scene in scenes:
+            self._follow(scene.seconds, scene.targets, scene.timeline(perform))
 
     def _figure(self, number: int, step: Step) -> None:
         seconds = step.seconds
@@ -260,11 +269,15 @@ class DancePlayer:
         def halfway(robot: str) -> None:
             self.duo.led(robot, self.colour(step.colour(robot, True)))
 
-        cues = [(0.0, start), (seconds / 2, halfway)]
+        self._follow(seconds, step.targets, [(0.0, start), (seconds / 2, halfway)])
+
+    def _follow(self, seconds: float, targets: Callable[[float], dict[str, Point]],
+                cues: list[tuple[float, Callable[[str], None]]]) -> None:
+        """Both heads along their paths; cues: (second, what each robot does then), in order."""
         t, last = 0.0, time.monotonic()
         while True:
             extra = cues.pop(0)[1] if cues and t >= cues[0][0] else None
-            self._tick(step.targets(t), extra)
+            self._tick(targets(t), extra)
             if t >= seconds:
                 return
             self.wait(max(0.0, last + TICK_S - time.monotonic()))

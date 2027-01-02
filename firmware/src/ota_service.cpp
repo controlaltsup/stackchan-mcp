@@ -2,12 +2,10 @@
 
 #include <ArduinoJson.h>
 #include <Update.h>
+#include <esp_app_desc.h>
 #include <esp_ota_ops.h>
 #include <esp_system.h>
 #include <esp_timer.h>
-#include <mbedtls/md.h>
-#include <mbedtls/sha256.h>
-#include <mbedtls/version.h>
 
 #include "camera_service.h"
 #include "config_loader.h"
@@ -18,6 +16,7 @@
 #include "led_service.h"
 #include "mic_service.h"
 #include "music_player.h"
+#include "ota_crypto.h"
 #include "playback_service.h"
 
 #if !defined(STACKCHAN_USE_PUBLIC_CONFIG) && __has_include("ota_key.inc")
@@ -25,12 +24,6 @@
 #endif
 #ifndef STACKCHAN_OTA_KEY
 #define STACKCHAN_OTA_KEY ""
-#endif
-
-#if MBEDTLS_VERSION_MAJOR >= 3  // the voice build uses a newer core
-#define mbedtls_sha256_starts_ret mbedtls_sha256_starts
-#define mbedtls_sha256_update_ret mbedtls_sha256_update
-#define mbedtls_sha256_finish_ret mbedtls_sha256_finish
 #endif
 
 static constexpr size_t OTA_KEY_MIN_CHARS = 16;
@@ -53,8 +46,7 @@ static bool s_pieceOk = false;  // the piece on its way starts where the last on
 static uint32_t s_overlayId = 0;    // the "do not switch me off" message
 static int s_shownPercent = -1;     // last percent drawn under it
 static uint8_t s_expected[32];
-static mbedtls_sha256_context s_sha;
-static bool s_shaOpen = false;
+static SHA256Builder s_sha;
 static String s_error;
 static bool s_trial = false;
 static esp_timer_handle_t s_trialTimer = nullptr;
@@ -113,16 +105,10 @@ static int fail(int status, const char* error, String& body) {
     return status;
 }
 
-static void closeSha() {
-    if (s_shaOpen) mbedtls_sha256_free(&s_sha);
-    s_shaOpen = false;
-}
-
 static void abandon(const char* error) {
     Serial.printf("[OTA] Abandoned after %u of %u bytes: %s\n", (unsigned)s_received, (unsigned)s_size,
                   error);
     if (Update.isRunning()) Update.abort();
-    closeSha();
     s_error = error;
     setState(OtaState::IDLE);
     dismissOverlay();
@@ -155,6 +141,12 @@ void initOtaGuard() {
 
 static void passTrial() {
     if (!s_trial || millis() < OTA_TRIAL_MIN_MS) return;
+    // A firmware that cannot check the next one must not stay: without this it
+    // could only be replaced with the cable. The trial runs out and it goes back.
+    if (!otaEnabled() || !otaCryptoWorks()) {
+        s_error = "signature self-test failed";
+        return;
+    }
     if (esp_ota_mark_app_valid_cancel_rollback() != ESP_OK) return;
     s_trial = false;
     if (s_trialTimer) {
@@ -174,7 +166,7 @@ int otaStatus(String& body) {
     JsonDocument doc;
     doc["success"] = true;
     doc["enabled"] = otaEnabled();
-    doc["app_sha256"] = toHex(esp_ota_get_app_description()->app_elf_sha256, 32);
+    doc["app_sha256"] = toHex(esp_app_get_description()->app_elf_sha256, 32);
     doc["slot"] = running ? running->label : "";
     doc["max_size"] = next && next != running ? next->size : 0;
     doc["on_trial"] = s_trial;
@@ -219,10 +211,8 @@ int otaBegin(const String& request, String& body) {
     uint8_t given[32];
     uint8_t expected[32];
     const String message = "stackchan-ota:" + nonce + ":" + String((unsigned)size) + ":" + sha;
+    hmacSha256(STACKCHAN_OTA_KEY, sizeof(STACKCHAN_OTA_KEY) - 1, message.c_str(), message.length(), expected);
     if (!fromHex(auth, given) ||
-        mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256),
-                        reinterpret_cast<const uint8_t*>(STACKCHAN_OTA_KEY), sizeof(STACKCHAN_OTA_KEY) - 1,
-                        reinterpret_cast<const uint8_t*>(message.c_str()), message.length(), expected) != 0 ||
         !sameBytes(given, expected, sizeof(expected))) {
         return fail(401, "wrong key", body);
     }
@@ -237,12 +227,7 @@ int otaBegin(const String& request, String& body) {
     }
     musicStop();
     if (!Update.begin(size)) return fail(500, Update.errorString(), body);
-    mbedtls_sha256_init(&s_sha);
-    s_shaOpen = true;
-    if (mbedtls_sha256_starts_ret(&s_sha, 0) != 0) {
-        abandon("sha256 failed");
-        return fail(500, s_error.c_str(), body);
-    }
+    s_sha.begin();
 
     s_size = size;
     s_received = 0;
@@ -273,10 +258,7 @@ void otaRaw(OtaRawStatus status, long offset, uint8_t* data, size_t size) {
                 abandon("more data than announced");
                 return;
             }
-            if (mbedtls_sha256_update_ret(&s_sha, data, size) != 0) {
-                abandon("sha256 failed");
-                return;
-            }
+            s_sha.add(data, size);
             if (Update.write(data, size) != size) {
                 abandon(Update.errorString());
                 return;
@@ -306,9 +288,9 @@ int otaPieceDone(String& body) {
         return 200;
     }
     uint8_t actual[32];
-    const bool hashed = mbedtls_sha256_finish_ret(&s_sha, actual) == 0;
-    closeSha();
-    if (!hashed || !sameBytes(actual, s_expected, sizeof(actual))) {
+    s_sha.calculate();
+    s_sha.getBytes(actual);
+    if (!sameBytes(actual, s_expected, sizeof(actual))) {
         abandon("the firmware arrived damaged");
         return fail(400, s_error.c_str(), body);
     }

@@ -12,13 +12,15 @@ Setting in .env:
 
 from __future__ import annotations
 
+import json
 import random
 import time
 import unicodedata
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
-from .end_faces import LOVE_WORDS, hold, put_faces
+from .end_faces import FACES, LOVE_WORDS, hold, put_faces
 from .stackchan_config import env_float
 
 DOT_MS = 126          # a dot; a dash is three (5 % slower: person, 1-ene)
@@ -27,7 +29,8 @@ RETRY_S = 300.0       # it could not be: not again before this
 
 # Who starts ("A" David, "B" Leti, "" either of them) and what they say, in turns.
 # Third, the final faces of the one who starts and of the other one: "amor" or one of end_faces.FACES.
-EXCHANGES: list[tuple[str, tuple[str, ...], tuple[str, str]]] = [
+Exchange = tuple[str, tuple[str, ...], tuple[str, str]]
+EXCHANGES: list[Exchange] = [
     # Cariñosos
     ("A", ("Ánimo, Leti", "Ánimo, David"), ("amor", "amor")),
     ("", ("Te quiero", "Yo también te quiero"), ("amor", "amor")),
@@ -75,6 +78,33 @@ def encode(text: str) -> str:
     return " / ".join(words)
 
 
+# More of them every week (person, 2-ene): Claude adds some to this file, which is
+# read each time, so they need no restart. None is taken away. Format:
+# {"mensajes": [{"semana": "2027-01-04", "empieza": "A", "lineas": ["...", "..."], "caras": ["risa", "enfado"]}]}
+EXTRA_FILE = Path(__file__).resolve().parent.parent / "morse_extra.json"
+MAX_CODE = 120  # signs of one text: about 20 s, and it fits in the robot
+
+
+def load_extra(path: Path = EXTRA_FILE) -> dict[str, list[Exchange]]:
+    """The valid ones by week ({} if the file is missing or broken)."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return {}
+    weeks: dict[str, list[Exchange]] = {}
+    items = data.get("mensajes") if isinstance(data, dict) else None
+    for item in items if isinstance(items, list) else []:
+        if not isinstance(item, dict) or not isinstance(item.get("lineas"), list) or not isinstance(item.get("caras"), list):
+            continue
+        lines = tuple(str(t).strip() for t in item["lineas"])
+        faces = tuple(str(f) for f in item["caras"])
+        starter = item.get("empieza") if item.get("empieza") in ("A", "B") else ""
+        good = all(0 < len(encode(t)) <= MAX_CODE and len(t.encode()) <= 60 for t in lines)
+        if 2 <= len(lines) <= 4 and good and len(faces) == 2 and all(f == "amor" or f in FACES for f in faces):
+            weeks.setdefault(str(item.get("semana", "")), []).append((starter, lines, faces))
+    return weeks
+
+
 class Morse:
     def __init__(self, duo: Any, names: dict[str, str]):
         self.duo = duo
@@ -82,6 +112,7 @@ class Morse:
         self.every_s = max(0.0, env_float("STACKCHAN_MORSE_EVERY_MIN", 30.0)) * 60
         self.next_at = time.monotonic() + self.every_s / 2  # first one ~15 min after start
         self.used: set[Any] = set()
+        self.new_turn = True  # every other time, one of the last week
 
     def due(self) -> bool:
         return self.every_s > 0 and time.monotonic() >= self.next_at
@@ -95,6 +126,12 @@ class Morse:
         choice = random.choice(fresh)  # noqa: S311
         self.used.add(choice)
         return choice
+
+    def _pick_exchange(self) -> Exchange:
+        weeks = load_extra()
+        newest = [e for e in weeks[max(weeks)] if e not in self.used] if weeks and self.new_turn else []
+        self.new_turn = not self.new_turn
+        return self._pick(newest or EXCHANGES + [e for week in weeks.values() for e in week])
 
     def send(self, robot: str, text: str, keep_going: Callable[[], bool] = lambda: True) -> bool:
         """One message, until its last dot. False: cut, the person asked for something."""
@@ -114,7 +151,7 @@ class Morse:
     def scene(self, keep_going: Callable[[], bool] = lambda: True) -> str:
         """Both robots: one sends a message and the other one answers."""
         self.next_at = time.monotonic() + RETRY_S
-        starter, lines, faces = self._pick(EXCHANGES)
+        starter, lines, faces = self._pick_exchange()
         first = robot = starter or random.choice("AB")  # noqa: S311
         for i, text in enumerate(lines):
             if i:

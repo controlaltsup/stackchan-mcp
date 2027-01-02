@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <M5StackChan.h>
 #include <M5Unified.h>
+#include <Preferences.h>
 #include <string.h>
 
 #include "face_service.h"
@@ -46,6 +47,13 @@ int8_t lastClickZone = -1;
 uint32_t lastContactMs = 0;  // last frame with any pad touched
 bool alarmTouch = false;     // the current contact stopped an alarm
 uint32_t alarmTouchStartMs = 0;
+
+PressToTalk press;
+
+void applySensitivity() {
+    M5StackChan.TouchSensor.setSensitivity(SI12T_Type_Low,
+                                           static_cast<SI12T_Sensitivity_Level>(status.sensitivity));
+}
 
 void clearIntensities() {
     for (uint8_t& intensity : status.intensities) {
@@ -115,9 +123,50 @@ void finishPettingIfDue(uint32_t nowMs) {
     pettingOwnsFace = false;
 }
 
+// Green = "talk now" (2-ene, the person's exception to the own colours), while a
+// recording asked for on the head is running. The microphone drops its first
+// 250 ms (the noise of the finger), so the light waits for that.
+constexpr uint32_t LISTEN_LIGHT_DELAY_MS = 250;
+constexpr uint32_t LISTEN_LIGHT_MAX_MS = 9000;  // a recording is 8 s at most
+bool listening = false;
+bool listenLit = false;
+uint32_t listenStartMs = 0;
+uint32_t listenLightId = 0;
+
+void updateListenLight(uint32_t nowMs) {
+    if (!listening) return;
+    if (!isMicRecordingActive()) {
+        listening = false;
+        if (listenLightId) endLedFlash(listenLightId);
+        listenLightId = 0;
+    } else if (!listenLit && nowMs - listenStartMs >= LISTEN_LIGHT_DELAY_MS) {
+        listenLit = true;
+        listenLightId = startLedFlash(0, 160, 0, LISTEN_LIGHT_MAX_MS, 300);
+    }
+}
+
+// A press or a double tap: the person wants to talk.
+void startListening(const char* event, uint32_t nowMs) {
+    recordEvent(event, nowMs);
+    if (isBoothMode()) return;
+    noteActivity();
+    ++status.recordRequestCount;
+    if (requestTouchRecording()) {
+        listening = true;
+        listenLit = false;
+        listenStartMs = nowMs;
+        recordEvent("recording_started", nowMs);
+    } else {
+        ++status.recordStartFailureCount;
+        recordEvent("recording_rejected", nowMs);
+    }
+}
+
 void handleSwipe(TouchSwipeDirection direction, uint32_t nowMs) {
     lastSwipeMs = nowMs;
     if (pettingDetector.observe(direction, nowMs)) {
+        // Not for a single swipe: a finger landing on two pads looks like one.
+        press.cancel();
         recordEvent("petting", nowMs);
         startPetting(nowMs, !isBoothMode());
         petCaress();  // after the face and the head shake: the hoot makes the audio busy
@@ -133,6 +182,13 @@ bool initTouchService() {
     status.suspended = false;
     status.available = M5.In_I2C.scanID(TOUCH_SENSOR_ADDRESS);
     touchSensorExpected = status.available;
+    Preferences prefs;
+    if (prefs.begin("touch", true)) {
+        const uint8_t level = prefs.getUChar("sens", 3);
+        if (level <= 7) status.sensitivity = level;
+        prefs.end();
+    }
+    if (status.available && status.sensitivity != 3) applySensitivity();
     resumeRetryPending = false;
     clearIntensities();
     trajectoryDetector.reset();
@@ -146,6 +202,7 @@ bool initTouchService() {
 void updateTouchService() {
     const uint32_t nowMs = millis();
     finishPettingIfDue(nowMs);
+    updateListenLight(nowMs);
 
     if (status.suspended) {
         return;
@@ -163,6 +220,8 @@ void updateTouchService() {
         status.intensities[i] = intensities[i];
         if (intensities[i] > 0) anyTouched = true;
     }
+    const PressResult pressed = press.update(anyTouched, nowMs);
+    status.lastTouchMs = press.durationMs();
     if (anyTouched) {
         lastContactMs = nowMs;
         if (!contactActive) {
@@ -192,6 +251,7 @@ void updateTouchService() {
         // no click at all, so -2 would stick and eat the next tap: use -1.
         const bool longContact = nowMs - alarmTouchStartMs >= 450;
         lastClickZone = longContact ? -1 : -2;
+        press.cancel();
         if (!anyTouched) alarmTouch = false;
         return;
     }
@@ -249,17 +309,8 @@ void updateTouchService() {
     }
     if (M5StackChan.TouchSensor.wasDoubleClicked() && lastClickZone != -2) {
         // Double tap (17-dic): start listening, like a long press.
-        recordEvent("double_tap", nowMs);
         lastClickZone = -1;
-        if (isBoothMode()) return;
-        noteActivity();
-        ++status.recordRequestCount;
-        if (requestTouchRecording()) {
-            recordEvent("recording_started", nowMs);
-        } else {
-            ++status.recordStartFailureCount;
-            recordEvent("recording_rejected", nowMs);
-        }
+        startListening("double_tap", nowMs);
         return;
     }
     if (M5StackChan.TouchSensor.wasSingleClicked() && lastClickZone >= 0) {
@@ -276,17 +327,12 @@ void updateTouchService() {
     if (M5StackChan.TouchSensor.wasDecideClickCount()) {
         lastClickZone = -1;  // 3+ taps, or a swipe: nothing to do
     }
-    if (M5StackChan.TouchSensor.wasHold()) {
-        // Touch-to-talk moved from tap to long press, so a tap can be "happy".
-        recordEvent("hold", nowMs);
-        if (isBoothMode()) return;
-        ++status.recordRequestCount;
-        if (requestTouchRecording()) {
-            recordEvent("recording_started", nowMs);
-        } else {
-            ++status.recordStartFailureCount;
-            recordEvent("recording_rejected", nowMs);
-        }
+    // Touch-to-talk moved from tap to long press, so a tap can be "happy".
+    if (pressed == PressResult::LISTEN) {
+        startListening("hold", nowMs);
+    } else if (pressed == PressResult::TOO_LONG) {
+        ++status.tooLongCount;
+        recordEvent("hold_too_long", nowMs);
     }
 }
 
@@ -296,6 +342,7 @@ bool touchContactRecently(uint32_t windowMs) {
 
 void suspendTouchService() {
     status.suspended = true;
+    press.reset();
     contactActive = false;
     lastClickZone = -1;
     clearIntensities();
@@ -309,6 +356,7 @@ bool resumeTouchService() {
     const bool sensorPresent = busReady && M5.In_I2C.scanID(TOUCH_SENSOR_ADDRESS);
     if (sensorPresent) {
         M5StackChan.TouchSensor.begin();
+        if (status.sensitivity != 3) applySensitivity();  // begin() goes back to 3
     }
 
     status.available = sensorPresent;
@@ -332,6 +380,18 @@ bool resumeTouchService() {
 
     Serial.printf("[TOUCH] Internal I2C resumed (sensor=%s)\n",
                   sensorPresent ? "ready" : "not present");
+    return true;
+}
+
+bool setTouchSensitivity(int level) {
+    if (level < 0 || level > 7) return false;
+    status.sensitivity = (uint8_t)level;
+    if (status.available && !status.suspended) applySensitivity();  // otherwise, on resume
+    Preferences prefs;
+    if (prefs.begin("touch", false)) {
+        prefs.putUChar("sens", status.sensitivity);
+        prefs.end();
+    }
     return true;
 }
 

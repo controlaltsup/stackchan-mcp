@@ -157,6 +157,46 @@ void test_window_handles_millis_wraparound() {
     TEST_ASSERT_TRUE(detector.observe(TouchSwipeDirection::FORWARD, 300));
 }
 
+static PressResult touchFor(PressToTalk& press, uint32_t& now, uint32_t ms) {
+    for (uint32_t t = 0; t <= ms; t += 50, now += 50) press.update(true, now);
+    PressResult result = PressResult::NONE;
+    for (int i = 0; i < 5; ++i, now += 50) {
+        const PressResult r = press.update(false, now);
+        if (r != PressResult::NONE) result = r;
+    }
+    return result;
+}
+
+void test_only_a_press_of_half_to_two_seconds_listens() {
+    PressToTalk press;
+    uint32_t now = UINT32_MAX - 3000;  // millis() wraps in the middle
+    TEST_ASSERT_TRUE(touchFor(press, now, 200) == PressResult::NONE);
+    TEST_ASSERT_TRUE(touchFor(press, now, 700) == PressResult::LISTEN);
+    TEST_ASSERT_TRUE(touchFor(press, now, 1900) == PressResult::LISTEN);
+    TEST_ASSERT_TRUE(touchFor(press, now, 5000) == PressResult::TOO_LONG);
+    TEST_ASSERT_EQUAL(5000, press.durationMs());
+}
+
+void test_a_short_gap_does_not_cut_a_false_touch_in_pieces() {
+    PressToTalk press;
+    uint32_t now = 1000;
+    for (int piece = 0; piece < 5; ++piece) {
+        for (int i = 0; i < 20; ++i, now += 50) TEST_ASSERT_TRUE(press.update(true, now) == PressResult::NONE);
+        for (int i = 0; i < 2; ++i, now += 50) TEST_ASSERT_TRUE(press.update(false, now) == PressResult::NONE);
+    }
+    now += 100;
+    TEST_ASSERT_TRUE(press.update(false, now) == PressResult::TOO_LONG);
+}
+
+void test_stroking_cancels_the_press_but_not_the_next_one() {
+    PressToTalk press;
+    uint32_t now = 1000;
+    press.update(true, now);
+    press.cancel();
+    TEST_ASSERT_TRUE(touchFor(press, now, 1000) == PressResult::NONE);
+    TEST_ASSERT_TRUE(touchFor(press, now, 1000) == PressResult::LISTEN);
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_single_zone_tap_remains_a_click);
@@ -176,5 +216,8 @@ int main() {
     RUN_TEST(test_stale_opposite_swipe_does_not_trigger_petting);
     RUN_TEST(test_detector_resets_after_a_completed_pair);
     RUN_TEST(test_window_handles_millis_wraparound);
+    RUN_TEST(test_only_a_press_of_half_to_two_seconds_listens);
+    RUN_TEST(test_a_short_gap_does_not_cut_a_false_touch_in_pieces);
+    RUN_TEST(test_stroking_cancels_the_press_but_not_the_next_one);
     return UNITY_END();
 }

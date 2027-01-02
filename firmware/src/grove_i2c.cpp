@@ -6,9 +6,18 @@ GroveI2cBus GroveI2C;
 // ── arduino-esp32 3.x: Arduino Wire on I2C0 ─────────────────────────────────
 #include <Wire.h>
 #include <driver/gpio.h>
+#include <esp_idf_version.h>
 #include <esp_rom_gpio.h>
+#if ESP_IDF_VERSION_MAJOR >= 6
+#include <esp_private/gpio.h>
+#include <soc/io_mux_reg.h>
+#endif
 #include <soc/gpio_sig_map.h>
+#if __has_include(<hal/i2c_periph.h>)  // ESP-IDF 6
+#include <hal/i2c_periph.h>
+#else
 #include <soc/i2c_periph.h>
+#endif
 
 enum class XferState : uint8_t { Idle, Write, Read, ReadDone };
 static XferState s_state = XferState::Idle;
@@ -47,10 +56,14 @@ static void unroutePins(int sda, int scl) {
 
 static void routePin(int pin, uint32_t outSig, uint32_t inSig) {
     gpio_set_level((gpio_num_t)pin, 1);
+#if ESP_IDF_VERSION_MAJOR >= 6
+    gpio_iomux_output((gpio_num_t)pin, PIN_FUNC_GPIO);  // as M5GFX does on IDF 6
+#else
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
     gpio_iomux_out((uint8_t)pin, PIN_FUNC_GPIO, false);  // as M5GFX does on IDF 5.x
 #pragma GCC diagnostic pop
+#endif
     gpio_set_direction((gpio_num_t)pin, GPIO_MODE_INPUT_OUTPUT_OD);
     gpio_set_pull_mode((gpio_num_t)pin, GPIO_PULLUP_ONLY);
     esp_rom_gpio_connect_out_signal(pin, outSig, false, false);

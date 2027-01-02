@@ -14,6 +14,9 @@ struct TouchRuntimeStatus {
     uint32_t recordRequestCount = 0;
     uint32_t recordStartFailureCount = 0;
     uint32_t resumeFailureCount = 0;
+    uint8_t sensitivity = 3;       // of the sensor: 0 (most) to 7 (least)
+    uint32_t lastTouchMs = 0;      // how long the last touch was
+    uint32_t tooLongCount = 0;     // presses too long to be a person who wants to talk
 };
 
 // M5StackChan.begin() initializes the driver. This probe records whether the
@@ -29,6 +32,9 @@ void suspendTouchService();
 bool resumeTouchService();
 
 TouchRuntimeStatus getTouchRuntimeStatus();
+
+// 0 (most sensitive) to 7; 3 is the factory one. Saved on the robot.
+bool setTouchSensitivity(int level);
 
 // True while the head is touched or within windowMs after (stroking moves the
 // head a little, which the IMU must not read as a lift or tilt).

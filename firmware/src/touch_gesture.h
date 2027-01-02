@@ -100,6 +100,46 @@ private:
     Zone lastZone_ = Zone::NONE;
 };
 
+// Press and let go to talk (2-ene). Leti's sensor marks touches nobody made, at full
+// strength: they lasted 5, 5 and 41 s. So a long press is decided when the head is
+// let go, and only one of HOLD_MS to MAX_MS counts.
+enum class PressResult : uint8_t { NONE, LISTEN, TOO_LONG };
+
+class PressToTalk {
+public:
+    static constexpr uint32_t HOLD_MS = 500;  // shorter: a tap (same limit as the button of the BSP)
+    static constexpr uint32_t MAX_MS = 2000;
+    static constexpr uint32_t GAP_MS = 250;   // a gap this short is the same press
+
+    PressResult update(bool touched, uint32_t nowMs) {
+        if (touched) {
+            if (!active_) {
+                active_ = true;
+                cancelled_ = false;
+                startMs_ = nowMs;
+            }
+            lastMs_ = nowMs;
+            return PressResult::NONE;
+        }
+        if (!active_ || nowMs - lastMs_ < GAP_MS) return PressResult::NONE;
+        active_ = false;
+        durationMs_ = lastMs_ - startMs_;
+        if (cancelled_ || durationMs_ < HOLD_MS) return PressResult::NONE;
+        return durationMs_ <= MAX_MS ? PressResult::LISTEN : PressResult::TOO_LONG;
+    }
+
+    void cancel() { cancelled_ = true; }  // it was stroking, or it stopped an alarm
+    void reset() { active_ = cancelled_ = false; }
+    uint32_t durationMs() const { return durationMs_; }  // of the last touch
+
+private:
+    bool active_ = false;
+    bool cancelled_ = false;
+    uint32_t startMs_ = 0;
+    uint32_t lastMs_ = 0;
+    uint32_t durationMs_ = 0;
+};
+
 class PettingDetector {
 public:
     explicit PettingDetector(uint32_t windowMs = 1500) : windowMs_(windowMs) {}

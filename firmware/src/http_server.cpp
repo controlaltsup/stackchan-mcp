@@ -610,10 +610,25 @@ static void handleTouchStatus() {
     doc["record_request_count"] = status.recordRequestCount;
     doc["record_start_failure_count"] = status.recordStartFailureCount;
     doc["resume_failure_count"] = status.resumeFailureCount;
+    doc["sensitivity"] = status.sensitivity;
+    doc["last_touch_ms"] = status.lastTouchMs;
+    doc["too_long_count"] = status.tooLongCount;
 
     String body;
     serializeJson(doc, body);
     server.send(200, "application/json", body);
+}
+
+// POST /touch/sensitivity {"level":0-7}: 0 notices the lightest touch, 3 is the
+// factory one, 7 needs the most.
+static void handleTouchSensitivity() {
+    JsonDocument doc;
+    if (deserializeJson(doc, server.arg("plain")) != DeserializationError::Ok ||
+        !doc["level"].is<int>() || !setTouchSensitivity(doc["level"].as<int>())) {
+        server.send(400, "application/json", "{\"success\":false,\"error\":\"level must be 0-7\"}");
+        return;
+    }
+    handleTouchStatus();
 }
 
 // ────────────────────────────────────────────
@@ -2649,6 +2664,7 @@ void initHttpServer() {
     httpServer.on("/dance",        HTTP_POST, handleDance);
     httpServer.on("/servo/status", HTTP_GET,  handleServoStatus);
     httpServer.on("/touch/status", HTTP_GET,  handleTouchStatus);
+    httpServer.on("/touch/sensitivity", HTTP_POST, handleTouchSensitivity);
     httpServer.on("/playback/status", HTTP_GET, handlePlaybackStatus);
     httpServer.on("/audio/log",    HTTP_GET,  handleAudioLog);
     httpServer.on("/audio/test",   HTTP_GET,  handleAudioTest);

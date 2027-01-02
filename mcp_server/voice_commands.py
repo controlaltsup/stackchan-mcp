@@ -741,7 +741,28 @@ class VoiceListener:
                 pass
         logger.info("Voice orders: %s heard (%s, %.1f s): %s", robot, source, seconds, text)
         voice_log(f"{robot}: oído en {time.monotonic() - t0:.1f} s: «{text}»" + (f" (música {music:.0%})" if music >= 0.2 else ""))
+        if (source != "touch" and text.strip() and time.monotonic() > self.followup[robot]
+                and find_name(normalize(text))[0] is None and self._other_touched(robot)):
+            other = "B" if robot == "A" else "A"
+            voice_log(f"{robot}: se lo dicen a {other}, que está grabando porque le han tocado la cabeza")
+            return None
         return Heard(robot=robot, source=source, text=text, music=music)
+
+    def _other_touched(self, robot: str) -> bool:
+        """2-ene 18:26: Leti was touched and asked the time, but David heard it too,
+        finished recording first and answered. Is the other robot recording, or has it
+        just recorded, because its head was touched? Then that one answers."""
+        other = "B" if robot == "A" else "A"
+        client = self.clients(other)
+        if client is None or self.last_seen_empty[other] <= 0 or time.monotonic() < self.offline_until[other]:
+            return False
+        try:
+            if client.playback_status(timeout=self.probe_timeout).get("mic_recording_source") == "touch":
+                return True
+            audio = client.audio_status(timeout=self.probe_timeout)  # it may have just finished
+            return bool(audio.get("ready")) and str(audio.get("source") or "").lower() == "touch"
+        except Exception:
+            return False
 
     def call_back(self, robot: str, seconds: float = 12.0) -> None:
         """Only the name was said: the next phrase of this robot needs no name."""

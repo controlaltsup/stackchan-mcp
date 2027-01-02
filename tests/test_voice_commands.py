@@ -72,13 +72,14 @@ class FakeRobot:
         self.ready = False
         self.source = "voice"
         self.mic = "idle"
+        self.recording = "none"
         self.calls = []
 
     def audio_status(self, timeout=None):
         return {"ready": self.ready, "source": self.source}
 
     def playback_status(self, timeout=None):
-        return {"mic_state": self.mic, "playing": False}
+        return {"mic_state": self.mic, "playing": False, "mic_recording_source": self.recording}
 
     def get_audio(self):
         self.ready = False
@@ -785,3 +786,36 @@ def test_a_touch_with_only_noise_gets_no_answer(tmp_path, monkeypatch):
     assert say("el cielo es de queso") == (True, ["say"])  # right after "¿Sí? Dime."
     auto.headline_unanswered = time.monotonic()
     assert say("no, no") == (True, ["say"])
+
+
+def test_the_touched_robot_answers_although_the_other_finishes_first():  # 2-ene 18:26
+    a, b = FakeRobot(), FakeRobot()
+    vl, heard = listener({"A": a, "B": b}, text="¿qué hora es?")
+    assert poll_now(vl) is None
+    a.ready, b.mic, b.recording = True, "recording", "touch"  # David has it, Leti is still recording
+    assert poll_now(vl) is None and heard
+    b.ready, b.source, b.mic, b.recording = True, "touch", "idle", "none"
+    got = poll_now(vl)
+    assert got is not None and got.robot == "B" and vl.order_for(got).robot == "B"
+    # Both ready in the same check, David first.
+    assert poll_now(vl) is None
+    a.ready = b.ready = True
+    assert poll_now(vl).robot == "B"
+
+
+def test_a_touch_on_the_other_robot_does_not_take_an_order_with_the_name():
+    a, b = FakeRobot(), FakeRobot()
+    vl, _ = listener({"A": a, "B": b}, text="David, ¿qué hora es?")
+    poll_now(vl)
+    a.ready, b.mic, b.recording = True, "recording", "touch"  # maybe a touch nobody made
+    got = poll_now(vl)
+    assert got is not None and vl.order_for(got).robot == "A"
+
+
+def test_without_a_touch_the_first_one_still_answers():
+    a, b = FakeRobot(), FakeRobot()
+    vl, _ = listener({"A": a, "B": b}, text="¿qué hora es?")
+    poll_now(vl)
+    a.ready, b.mic, b.recording = True, "recording", "voice"
+    got = poll_now(vl)
+    assert got is not None and got.robot == "A"

@@ -66,6 +66,36 @@ def test_all_cues_are_played_in_order():
     assert [c.at for c in done] == sorted(c.at for c in done)
 
 
+@pytest.mark.parametrize("took", [0.02, 0.17, 0.24, 0.6])
+def test_slow_robots_keep_the_rhythm_but_never_turn_fast(took):
+    """Each command takes `took` seconds, as with the real robots (about 0.15-0.25)."""
+    clock, sent = [0.0], {"A": [], "B": []}
+
+    class SlowDuo:
+        pos = {"A": CENTRE, "B": CENTRE}
+
+        def both(self, jobs):
+            out = {r: fn() or {"success": True} for r, fn in jobs.items()}
+            clock[0] += took
+            return out
+
+        def glide(self, robot, x, y):
+            pass
+
+        def _move(self, robot, x, y, speed):
+            self.pos[robot] = (x, y)
+            sent[robot].append((clock[0], x, y))
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr("mcp_server.dances.time.monotonic", lambda: clock[0])
+        DancePlayer(SlowDuo(), None, wait=lambda s: clock.__setitem__(0, clock[0] + s)).show(SHOWS["cohete"], lambda cue: None)
+    seconds = SHOWS["cohete"][0].seconds
+    assert clock[0] <= seconds * 1.05 + 1 or took > 0.5
+    for path in sent.values():
+        for (t0, *a), (t1, *b) in zip(path, path[1:]):
+            assert math.dist(a, b) <= min(30 * (t1 - t0), 7.5) + 1e-6
+
+
 @pytest.mark.parametrize("when, allowed", [
     (datetime(2027, 1, 4, 7, 59), False),   # Monday, still night
     (datetime(2027, 1, 4, 8, 0), False),    # working

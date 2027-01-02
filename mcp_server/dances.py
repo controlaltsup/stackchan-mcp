@@ -40,6 +40,9 @@ MAX_LAG_S = 0.105            # a late tick advances the dance this much at most
 MAX_STEP_DEG = 4.0           # 40 deg/s, also while catching up
 MIN_LINE_S = 0.5             # short stretches keep a soft start and stop
 STEP_SPEED = 40              # firmware speed of each small step (as Duo.glide)
+SHOW_LAG_S = 0.6             # written choreographies: the beeps do not wait for a late head,
+SHOW_DPS = 30.0              # so there a longer wait allows a longer step, never a faster one,
+SHOW_STEP_S = 0.25           # up to the step of this wait; the head catches up little by little
 MAX_MISSES = 5               # failed steps in a row before giving up
 SLOW_MISS_S = 1.0            # a failed step this slow also keeps the partner waiting: one is enough
 REJOIN_S = 3.0               # how often a robot that dropped out of the dance is looked for
@@ -175,6 +178,8 @@ class DancePlayer:
         self.beep = beep     # beep(robot, figure number), or None for a silent dance
         self.wait = wait     # wait(seconds) between steps; it may raise DanceStopped
         self.misses = {"A": 0, "B": 0}
+        self.max_lag = MAX_LAG_S  # a late tick advances the dance this much at most
+        self.stepped: dict[str, float] = {}  # robot -> when its last step was sent
         # carry_on: a robot that stops answering (weak Wi-Fi) sits out while its partner
         # keeps dancing, and joins in again when it answers. False = give up.
         self.carry_on = carry_on
@@ -204,6 +209,12 @@ class DancePlayer:
             else:
                 self.out[robot] = time.monotonic() + REJOIN_S
 
+    def _longest_step(self, robot: str) -> float:
+        if self.max_lag <= MAX_LAG_S:
+            return MAX_STEP_DEG
+        waited = time.monotonic() - self.stepped.get(robot, -math.inf)
+        return SHOW_DPS * min(SHOW_STEP_S, waited)
+
     def _step(self, robot: str, target: Point) -> None:
         # Bounded from the last position the robot confirmed: after a lost
         # command the head catches up slowly instead of jumping.
@@ -212,7 +223,8 @@ class DancePlayer:
             raise RuntimeError("no sé dónde está la cabeza")
         x0, y0 = known
         dist = math.dist((x0, y0), target)
-        k = min(1.0, MAX_STEP_DEG / dist) if dist else 1.0
+        k = min(1.0, self._longest_step(robot) / dist) if dist else 1.0
+        self.stepped[robot] = time.monotonic()
         self.duo._move(robot, x0 + (target[0] - x0) * k, y0 + (target[1] - y0) * k, STEP_SPEED)
 
     def _tick(self, targets: dict[str, Point], extra: Callable[[str], None] | None) -> None:
@@ -253,6 +265,7 @@ class DancePlayer:
 
     def show(self, scenes: Iterable[Any], perform: Callable[[Any], None]) -> None:
         """A written choreography (dance_shows.py); perform(cue) does its lights, beeps and faces."""
+        self.max_lag = SHOW_LAG_S
         self._to_centre()
         for scene in scenes:
             self._follow(scene.seconds, scene.targets, scene.timeline(perform))
@@ -282,7 +295,7 @@ class DancePlayer:
                 return
             self.wait(max(0.0, last + TICK_S - time.monotonic()))
             now = time.monotonic()
-            t = min(seconds, t + min(now - last, MAX_LAG_S))
+            t = min(seconds, t + min(now - last, self.max_lag))
             last = now
 
 

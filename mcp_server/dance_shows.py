@@ -22,6 +22,10 @@ from datetime import datetime
 from .dances import FIGURES, MIN_LINE_S, MODES, PEAK_DPS, CENTRE, Path, Point, _smooth
 from .weather_offer import in_work_hours
 
+# The real robots take about 0.2 s per command, and with such long steps a head
+# goes some 20 % faster than its path at times. Smaller paths leave room for it.
+SIZE = 0.85
+
 Notes = tuple[tuple[float, float], ...]  # (Hz, seconds); 0 Hz = silence
 
 
@@ -52,7 +56,7 @@ class Scene:
         return max(self.a.seconds, self.b.seconds)
 
     def targets(self, t: float) -> dict[str, Point]:
-        return {robot: (CENTRE[0] + dx, CENTRE[1] + dy)
+        return {robot: (CENTRE[0] + SIZE * dx, CENTRE[1] + SIZE * dy)
                 for robot, (dx, dy) in (("A", self.a.at(t)), ("B", self.b.at(t)))}
 
     def timeline(self, perform: Callable[[Cue], None]) -> list[tuple[float, Callable[[str], None]]]:

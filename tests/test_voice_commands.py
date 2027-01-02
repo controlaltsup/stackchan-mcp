@@ -764,3 +764,24 @@ def test_thanks_made_up_from_a_noise_gets_no_answer():  # 2-ene 02:15: "¿Sí? D
         assert parse_order(text, need_name=False) is None
     assert parse_order("Leti", need_name=False) is not None
     assert parse_order("Leti, gracias").robot == "B"
+
+
+def test_a_touch_with_only_noise_gets_no_answer(tmp_path, monkeypatch):
+    """2-ene 17:20: Leti, touched by nobody, answered the noise of the keyboard."""
+    auto, calls = make_autopilot(tmp_path, monkeypatch)
+    monkeypatch.setattr(duo_mod, "person_busy", lambda *a, **k: False)
+    monkeypatch.setattr(auto, "in_quiet_hours", lambda: False)
+    auto.voice.audio_dir = tmp_path
+
+    def say(text, source="touch"):
+        calls.clear()
+        monkeypatch.setattr(auto.voice, "poll", lambda: Heard("B", source, text))
+        return auto._voice_tick(), [c[0] for c in calls]
+    for noise in ("No, no, no, no, no, no,", "¡Shhh!", "Está instalado el aviso de Amazon en los robots."):
+        assert say(noise) == (False, []), noise
+    assert say("baila") == (True, ["dance"])
+    assert say("Leti, el cielo es de queso") == (True, ["say"])  # called by her name
+    assert say("Leti") == (True, ["say"])
+    assert say("el cielo es de queso") == (True, ["say"])  # right after "¿Sí? Dime."
+    auto.headline_unanswered = time.monotonic()
+    assert say("no, no") == (True, ["say"])

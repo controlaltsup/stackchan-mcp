@@ -3913,6 +3913,12 @@ class Autopilot:
             if name is None or (order.command is None and len(rest.split()) > 1):
                 voice_log(f"{heard.robot}: de noche solo con el nombre y una orden clara («{heard.text}»)")
                 order = None  # the TV or a chat: no answer at night
+        why = "sin nombre ni toque en la cabeza"
+        if (order is not None and order.command is None and heard.source == "touch" and not called_back
+                and find_name(order.text)[0] is None and not self._late_answer(order.text)):
+            # 2-ene: about 70 touches nobody meant on Leti in a day, and she told the noise
+            # of the keyboard that she had not understood.
+            order, why = None, "toque en la cabeza, pero sin nombre ni orden clara: no contesto"
         if order is not None or heard.source == "touch":
             self.humor.talked(heard.robot)
         if order is None and not quiet and "buenos dias" in normalize(heard.text) and self.morning.pending():
@@ -3921,7 +3927,7 @@ class Autopilot:
         if order is None:
             if self.music is not None and self.music.is_music(heard.music):
                 return self.dance_to_music(heard.robot, heard.music)  # lyrics are not for the inbox
-            voice_log(f"{heard.robot}: no es una orden (sin nombre ni toque en la cabeza)")
+            voice_log(f"{heard.robot}: no es una orden ({why})")
             heard_log.record(heard.robot, heard.text, heard.source == "touch", "other")
             if heard.text.strip():  # not for us: keep it for stackchan_voice_inbox
                 try:
@@ -4176,6 +4182,12 @@ class Autopilot:
             break
         return f"titulares del día ({start + 1}-{told})" if start else f"titulares del día ({told})"
 
+    def _late_answer(self, text: str) -> str | None:
+        """"yes" or "no" to the headlines, said after "no te he oído"."""
+        if time.monotonic() - getattr(self, "headline_unanswered", -1e9) >= LATE_ANSWER_S:
+            return None
+        return parse_titular_answer(text)
+
     def run_order(self, order: Order, mic: str) -> str:
         duo = self.duo
         target = order.robot if order.robot in ("A", "B", "both") else mic
@@ -4184,16 +4196,14 @@ class Autopilot:
         cmd = order.command
         if cmd is None:
             _, rest = find_name(order.text)
-            if time.monotonic() - getattr(self, "headline_unanswered", -1e9) < LATE_ANSWER_S:
-                # "David, no, no" said after "no te he oído" (25-dic).
-                late = parse_titular_answer(rest or order.text)
-                if late is not None:
-                    self.headline_unanswered = -1e9
-                if late == "yes":
-                    return self.tell_top_headlines(speaker, more=True)
-                if late == "no":
-                    self._speak(speaker, "Vale, pues ya está.", "tranquilo")
-                    return "titulares: no quiere más"
+            late = self._late_answer(rest or order.text)  # "David, no, no" (25-dic)
+            if late is not None:
+                self.headline_unanswered = -1e9
+            if late == "yes":
+                return self.tell_top_headlines(speaker, more=True)
+            if late == "no":
+                self._speak(speaker, "Vale, pues ya está.", "tranquilo")
+                return "titulares: no quiere más"
             if len(rest.split()) <= 1:  # only the name: "¿Sí?" and wait for the order
                 duo.face(speaker, "happy")
                 self._speak(speaker, "¿Sí? Dime.", "contento")

@@ -2229,9 +2229,18 @@ static void handleSdVolume() {
 //   HTTP only: it writes straight to httpServer, so keep it out of the
 //   outbound route table.
 // ────────────────────────────────────────────
+// GET /env/history?range=week|month|year
+// → same arrays (t, h, p, g are averages of 1 h, 4 h or 1 day) plus the lowest
+//   and highest of each point: "tl","th","hl","hh","pl","ph","gl","gh".
+// ────────────────────────────────────────────
 static void handleEnvHistory() {
+    const String range = httpServer.arg("range");
+    const int groupHours = range == "week" ? 1 : range == "month" ? 4 : range == "year" ? 24 : 0;
     size_t n = 0;
-    EnvSample* s = envHistorySnapshot(n);
+    EnvBucket* b = nullptr;
+    EnvSample* s = nullptr;
+    if (groupHours) b = envHistoryBuckets((groupHours == 1 ? 7 : groupHours == 4 ? 30 : 365) * 86400UL, groupHours, n);
+    else s = envHistorySnapshot(n);
     const uint32_t now = envHistoryUptimeS();
 
     char buf[512];
@@ -2255,6 +2264,28 @@ static void handleEnvHistory() {
     httpServer.sendHeader("Cache-Control", "no-store");
     httpServer.setContentLength(CONTENT_LENGTH_UNKNOWN);
     httpServer.send(200, "application/json", "");
+    if (groupHours) {
+        static const char* const KEYS[ENV_CHANNELS][3] = {{"t", "tl", "th"}, {"h", "hl", "hh"}, {"p", "pl", "ph"}, {"g", "gl", "gh"}};
+        put("{\"now\":%lu,\"interval\":%lu", (unsigned long)now, groupHours * 3600UL);
+        for (int c = 0; c < ENV_CHANNELS; c++) {
+            for (int k = 0; k < 3; k++) {
+                put(",\"%s\":[", KEYS[c][k]);
+                for (size_t i = 0; i < n; i++) {
+                    const EnvRange& r = b[i].v[c];
+                    const uint16_t v = k == 0 ? r.avg : k == 1 ? r.lo : r.hi;
+                    putX10(c == ENV_T ? (int32_t)v - ENV_T_OFFSET : v, v != 0, i > 0);
+                }
+                put("%s", "]");
+            }
+        }
+        put("%s", ",\"age\":[");
+        for (size_t i = 0; i < n; i++) put("%s%lu", i ? "," : "", (unsigned long)b[i].age_s);
+        put("%s", "]}");
+        flush();
+        httpServer.sendContent("");
+        free(b);
+        return;
+    }
     put("{\"now\":%lu,\"interval\":%lu,\"t\":[", (unsigned long)now, (unsigned long)ENV_HISTORY_INTERVAL_S);
     for (size_t i = 0; i < n; i++) putX10(s[i].t_x10, true, i > 0);
     put("%s", "],\"h\":[");

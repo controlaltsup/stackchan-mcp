@@ -29,7 +29,23 @@ static constexpr uint32_t INTERVAL_SLACK_S = 10;
 // microSD first (/envhist.bin); without a card, the internal flash (SPIFFS).
 static const char* const HIST_PATH = "/envhist.bin";
 static constexpr uint16_t REC_MAGIC = 0xE5A1;
-static constexpr size_t PENDING_MAX = 16;  // ~1 h of samples waiting for idle audio
+static constexpr size_t PENDING_MAX = 96;  // ~6 h of samples waiting for idle audio (radio on)
+static constexpr size_t WRITES_PER_PASS = 8;  // so a long queue does not stall loop()
+
+// ── Hour summaries for week, month and year (2-ene) ────────────────────────
+// Same place as the day file. Never rewritten or deleted: 281 KB a year.
+static const char* const HOURS_PATH = "/envhour.bin";
+static constexpr size_t HOURS_DROP = 168;
+static constexpr size_t HOURS_CAPACITY = 366 * 24 + HOURS_DROP;
+static constexpr size_t HOURS_READ_MAX = HOURS_CAPACITY * sizeof(EnvHour);  // the end of the file is enough
+static constexpr uint32_t HOURS_RETRY_MS = 300000;
+static EnvHour* s_hours = nullptr;  // PSRAM, oldest first (loop task only, like all below)
+static size_t s_hoursCount = 0;
+static size_t s_hoursUnsaved = 0;   // the last ones, not in the file yet
+static bool s_hoursLoaded = false;
+static uint8_t s_hoursLoadTries = 0;
+static uint32_t s_hoursFailMs = 0;  // last failed write, 0 = none
+static EnvHourBuilder s_builder;
 
 struct __attribute__((packed)) EnvRecord {
     uint32_t epoch;  // UTC seconds
@@ -104,13 +120,11 @@ void envHistoryOffer(float t, float h, float p, float gasOhm) {
     portEXIT_CRITICAL(&s_mux);
 
     // Also for the file (offered from loop(), like updateEnvHistory()).
-    if (!s_fileOff) {
-        if (s_pendingCount == PENDING_MAX) {  // audio busy for an hour: drop the oldest
-            memmove(s_pending, s_pending + 1, (PENDING_MAX - 1) * sizeof(EnvSample));
-            s_pendingCount--;
-        }
-        s_pending[s_pendingCount++] = s;
+    if (s_pendingCount == PENDING_MAX) {  // audio busy for hours: drop the oldest
+        memmove(s_pending, s_pending + 1, (PENDING_MAX - 1) * sizeof(EnvSample));
+        s_pendingCount--;
     }
+    s_pending[s_pendingCount++] = s;
 }
 
 EnvSample* envHistorySnapshot(size_t& count) {
@@ -160,9 +174,9 @@ static uint8_t* storeRead(size_t& len) {
     return buf;
 }
 
-static bool storeAppend(const uint8_t* data, size_t len) {
-    if (s_useSd) return sdAppendFile(HIST_PATH, data, len);
-    File f = SPIFFS.open(HIST_PATH, FILE_APPEND);
+static bool storeAppend(const char* path, const uint8_t* data, size_t len) {
+    if (s_useSd) return sdAppendFile(path, data, len);
+    File f = SPIFFS.open(path, FILE_APPEND);
     if (!f) return false;
     const bool ok = f.write(data, len) == len;
     f.close();
@@ -184,10 +198,195 @@ static void fillRecord(EnvRecord& r, uint32_t epoch, const EnvSample& s) {
     r.magic = REC_MAGIC;
 }
 
+// ── Hour summaries ─────────────────────────────────────────────────────────
+static uint32_t lastHour() { return s_hoursCount ? s_hours[s_hoursCount - 1].hour : 0; }
+
+static void hoursPush(const EnvHour& r) {
+    if (!s_hours) return;
+    if (s_hoursCount == HOURS_CAPACITY) {  // once a week after the first year
+        memmove(s_hours, s_hours + HOURS_DROP, (HOURS_CAPACITY - HOURS_DROP) * sizeof(EnvHour));
+        s_hoursCount -= HOURS_DROP;
+        s_hoursUnsaved = min(s_hoursUnsaved, s_hoursCount);
+    }
+    s_hours[s_hoursCount++] = r;
+    s_hoursUnsaved++;
+}
+
+static void hoursAdd(uint32_t epoch, int16_t t, uint16_t h, uint16_t p, uint16_t g) {
+    const uint16_t v[ENV_CHANNELS] = {(uint16_t)(t + ENV_T_OFFSET), h == ENV_HISTORY_NO_VALUE ? (uint16_t)0 : h, p, g};
+    EnvHour done;
+    if (s_builder.add(epoch, v, lastHour(), done)) hoursPush(done);
+}
+
+static void hoursAddSample(const EnvSample& s) {
+    // Hours "of the future", saved before the clock was corrected: out, or no new one would be taken.
+    while (lastHour() > (uint32_t)(time(nullptr) / 3600)) {
+        s_hoursCount--;
+        if (s_hoursUnsaved) s_hoursUnsaved--;
+    }
+    hoursAdd((uint32_t)(time(nullptr) - (time_t)(envHistoryUptimeS() - s.uptime_s)), s.t_x10, s.h_x10, s.p_x10, s.g_x10);
+}
+
+// Appends records and reads the last one back: a full card can fail only when
+// the file is closed, and close() does not say so.
+static bool hoursAppend(const uint8_t* data, size_t len) {
+    if (len < sizeof(EnvHour) || !storeAppend(HOURS_PATH, data, len)) return false;
+    EnvHour back;
+    bool ok = false;
+    if (s_useSd) {
+        uint8_t b;
+        uint32_t total = 0;
+        ok = sdReadAt(HOURS_PATH, 0, &b, 1, &total) == 1 && total >= sizeof(back) &&
+             sdReadAt(HOURS_PATH, total - sizeof(back), (uint8_t*)&back, sizeof(back), &total) == (int)sizeof(back);
+    } else {
+        File f = SPIFFS.open(HOURS_PATH, "r");
+        ok = f && f.size() >= sizeof(back) && f.seek(f.size() - sizeof(back)) &&
+             f.read((uint8_t*)&back, sizeof(back)) == sizeof(back);
+        if (f) f.close();
+    }
+    return ok && memcmp(&back, data + len - sizeof(back), sizeof(back)) == 0;
+}
+
+static void hoursSave() {
+    if (!s_hoursUnsaved) return;
+    if (s_hoursFailMs && millis() - s_hoursFailMs < HOURS_RETRY_MS) return;
+    const EnvHour* from = s_hours + (s_hoursCount - s_hoursUnsaved);
+    if (hoursAppend((const uint8_t*)from, s_hoursUnsaved * sizeof(EnvHour))) {
+        s_hoursUnsaved = 0;
+        s_hoursFailMs = 0;
+        return;
+    }
+    // Repeated or cut records from a failed try are sorted out when reading.
+    if (s_useSd && !sdAvailable()) s_useSd = false;  // card pulled out: next try, internal flash
+    s_hoursFailMs = millis() | 1;
+}
+
+// The end of a file into PSRAM (caller frees). False = try again later.
+static bool hoursReadFile(bool sd, uint8_t*& buf, size_t& len) {
+    buf = nullptr;
+    len = 0;
+    uint32_t total = 0;
+    File f;
+    if (sd) {
+        uint8_t b;
+        const int got = sdReadAt(HOURS_PATH, 0, &b, 1, &total);
+        if (got == SD_READ_BUSY) return false;
+        // No file, or it could not be read? A busy card also looks like no file: believe it the third time.
+        if (got < 0) return s_hoursLoadTries >= 2 && !sdExists(HOURS_PATH);
+    } else {
+        if (!SPIFFS.exists(HOURS_PATH)) return true;
+        f = SPIFFS.open(HOURS_PATH, "r");
+        if (!f) return false;
+        total = f.size();
+    }
+    const size_t size = min((size_t)total, HOURS_READ_MAX);
+    const uint32_t start = total - size;
+    if (size) buf = (uint8_t*)ps_malloc(size);
+    bool ok = !size || buf;
+    if (ok && size && !sd) ok = f.seek(start) && f.read(buf, size) == size;
+    if (f) f.close();
+    for (size_t at = 0; ok && sd && at < size;) {  // one bus lock per piece: the face keeps drawing
+        const size_t want = min(size - at, (size_t)(32 * 1024));
+        ok = sdReadAt(HOURS_PATH, start + at, buf + at, want, &total) == (int)want;
+        at += want;
+    }
+    if (!ok) {
+        free(buf);
+        buf = nullptr;
+        return false;
+    }
+    len = size;
+    return true;
+}
+
+// Reads the saved hours back. False = try again later.
+static bool hoursLoad() {
+    if (!s_hours) {
+        s_hours = (EnvHour*)heap_caps_malloc(HOURS_CAPACITY * sizeof(EnvHour), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!s_hours) {
+            Serial.println("[ENV] hours: no PSRAM, only the 24 h chart");
+            return true;
+        }
+    }
+    const uint32_t nowHour = (uint32_t)(time(nullptr) / 3600);
+    uint8_t* buf;
+    size_t len;
+    if (!hoursReadFile(s_useSd, buf, len) && ++s_hoursLoadTries < 5) return false;
+    size_t n = buf ? envHoursParse(buf, len, nowHour, s_hours, 0, HOURS_CAPACITY) : 0;
+    free(buf);
+    if (s_useSd && hoursReadFile(false, buf, len) && buf) {
+        // Hours kept in the internal flash while there was no card: move them.
+        n = envHoursParse(buf, len, nowHour, s_hours, n, HOURS_CAPACITY);
+        if (hoursAppend(buf, len)) SPIFFS.remove(HOURS_PATH);
+        free(buf);
+    }
+    s_hoursCount = envHoursTidy(s_hours, n);
+    s_hoursUnsaved = 0;
+    Serial.printf("[ENV] hours: %u read back\n", (unsigned)s_hoursCount);
+    return true;
+}
+
+bool envHistoryRecent() {
+    return s_count > 0 || (timeIsValid() && lastHour() + 7 * 24 > (uint32_t)(time(nullptr) / 3600));
+}
+
+EnvBucket* envHistoryBuckets(uint32_t spanS, int groupHours, size_t& count) {
+    count = 0;
+    const time_t now = time(nullptr);
+    if (!s_hours || !timeIsValid()) return nullptr;
+    const size_t total = s_hoursCount + 1;  // and the hour being filled
+    const uint32_t from = (uint32_t)((now - (time_t)spanS) / 3600);
+    size_t first = 0;
+    while (first < s_hoursCount && s_hours[first].hour < from) first++;
+    EnvBucket* out = (EnvBucket*)heap_caps_malloc((total - first) * sizeof(EnvBucket), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!out) return nullptr;
+    EnvSummary sum;
+    uint32_t key = 0, h0 = 0, h1 = 0;
+    auto close = [&]() {
+        if (!h0) return;
+        EnvBucket& b = out[count++];
+        const time_t end = min((time_t)(h1 + 1) * 3600, now);
+        b.age_s = (uint32_t)(now - ((time_t)h0 * 3600 + end) / 2);
+        for (int c = 0; c < ENV_CHANNELS; c++) b.v[c] = sum.range(c);
+    };
+    for (size_t i = first; i < total; i++) {
+        EnvHour r;
+        if (i < s_hoursCount) r = s_hours[i];
+        else if (s_builder.hour) s_builder.seal(r);
+        else break;
+        if (r.hour < from || (time_t)r.hour * 3600 > now) continue;
+        uint32_t k = r.hour;
+        if (groupHours > 1) {  // groups start at local midnight
+            const time_t at = (time_t)r.hour * 3600;
+            struct tm t;
+            localtime_r(&at, &t);
+            k = (uint32_t)(((t.tm_year * 366) + t.tm_yday) * 24 + t.tm_hour / groupHours);
+        }
+        if (!h0 || k != key) {
+            close();
+            sum = EnvSummary();
+            key = k;
+            h0 = r.hour;
+        }
+        h1 = r.hour;
+        for (int c = 0; c < ENV_CHANNELS; c++) sum.add(c, r.v[c].avg, r.v[c].lo, r.v[c].hi);
+    }
+    close();
+    if (!count) {
+        free(out);
+        return nullptr;
+    }
+    return out;
+}
+
 // Reads today's records and puts them before the samples taken since boot.
 static void loadToday() {
+    if (!s_hoursLoaded) {
+        s_useSd = sdAvailable();
+        if (!hoursLoad()) return;  // card busy: again in 2 s
+        s_hoursLoaded = true;
+    }
     s_loaded = true;
-    s_useSd = sdAvailable();
     Serial.printf("[ENV] history file on %s\n", s_useSd ? "microSD" : "internal flash");
     const time_t nowEpoch = time(nullptr);
     const int today = localDay(nowEpoch);
@@ -216,6 +415,8 @@ static void loadToday() {
             continue;
         }
         pos += sizeof(r);
+        // Any day: the hours that were not summarised before the robot went off.
+        if ((time_t)r.epoch < nowEpoch - (time_t)upNow) hoursAdd(r.epoch, r.t_x10, r.h_x10, r.p_x10, r.g_x10);
         if (localDay((time_t)r.epoch) != today) {
             otherDay = true;
             continue;
@@ -237,6 +438,9 @@ static void loadToday() {
     }
     if (pos < len) junk = true;  // a cut record at the end
     free(data);
+    EnvHour done;
+    if (s_builder.finish((uint32_t)(nowEpoch / 3600), done)) hoursPush(done);
+    hoursSave();  // before the day file goes
     if (otherDay || junk) {
         // Yesterday's file, or a broken record: start the file again with
         // today's good records only (rare: once a day or after a power cut).
@@ -247,7 +451,7 @@ static void loadToday() {
             for (size_t i = 0; i < n; i++) {
                 fillRecord(recs[i], (uint32_t)(nowEpoch - (time_t)(upNow - old[i].uptime_s)), old[i]);
             }
-            if (n) storeAppend((const uint8_t*)recs, n * sizeof(EnvRecord));
+            if (n) storeAppend(HIST_PATH, (const uint8_t*)recs, n * sizeof(EnvRecord));
             Serial.printf("[ENV] history file rewritten (%s)\n", otherDay ? "new day" : "broken record");
         }
         free(recs);
@@ -271,34 +475,36 @@ static void loadToday() {
     free(old);
 }
 
-static void writePending() {
+static void writePending(size_t maxWrites) {
     if (!s_pendingCount) return;
     const time_t nowEpoch = time(nullptr);
     const uint32_t upNow = envHistoryUptimeS();
     size_t done = 0;
-    for (; done < s_pendingCount; done++) {
+    for (; done < s_pendingCount && done < maxWrites; done++) {
         const EnvSample& s = s_pending[done];
+        hoursAddSample(s);  // a sample tried again is not counted twice
+        if (s_fileOff) continue;
         const time_t epoch = nowEpoch - (time_t)(upNow - s.uptime_s);
         const int day = localDay(epoch);
         if (day < s_fileDay) continue;  // taken before midnight, written after: today's file only
         if (day != s_fileDay) {
+            hoursSave();
             storeRemove();  // a new day: one file per day
             s_fileDay = day;
         }
         EnvRecord r;
         fillRecord(r, (uint32_t)epoch, s);
-        if (!storeAppend((const uint8_t*)&r, sizeof(r))) {
+        if (!storeAppend(HIST_PATH, (const uint8_t*)&r, sizeof(r))) {
             if (s_useSd && !sdAvailable()) {
                 // Card pulled out: go on in the internal flash.
                 Serial.println("[ENV] history: microSD gone, using the internal flash");
                 s_useSd = false;
-                if (storeAppend((const uint8_t*)&r, sizeof(r))) continue;
+                if (storeAppend(HIST_PATH, (const uint8_t*)&r, sizeof(r))) continue;
             }
             if (++s_failures >= (s_useSd ? 10 : 3)) {  // card full/read-only, or flash trouble
                 Serial.println("[ENV] history: cannot write the file; RAM only");
-                s_fileOff = true;
-                s_pendingCount = 0;
-                return;
+                s_fileOff = true;  // the samples still count for the hour summaries
+                continue;
             }
             break;  // bus busy or a write error: try again later
         }
@@ -311,18 +517,22 @@ static void writePending() {
 }
 
 void updateEnvHistory() {
-    if (s_fileOff || !timeIsValid()) return;  // without the time: nothing read, written or deleted
-    if (s_loaded && !s_pendingCount) return;
+    if (!timeIsValid()) return;  // without the time: nothing read, written or deleted
+    if (s_loaded && !s_pendingCount && !s_hoursUnsaved) return;
     const uint32_t nowMs = millis();
     if (nowMs - s_lastTryMs < 2000) return;  // at most every 2 s
     s_lastTryMs = nowMs;
     if (audioBusy()) return;
     if (!s_loaded) loadToday();
-    writePending();
+    if (!s_loaded) return;
+    writePending(WRITES_PER_PASS);
+    hoursSave();
 }
 
 void envHistoryFlushNow() {
-    if (s_fileOff || !timeIsValid()) return;
+    if (!timeIsValid()) return;
     if (!s_loaded) loadToday();
-    writePending();
+    if (!s_loaded) return;
+    writePending(PENDING_MAX);
+    hoursSave();
 }

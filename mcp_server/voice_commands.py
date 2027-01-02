@@ -341,6 +341,10 @@ def parse_command(text: str) -> tuple[str | None, str]:
     return None, ""
 
 
+# What Whisper wrote for "David, ¿qué hora es?" twice (1-ene). Only after a name.
+MISHEARD_TIME = {"que habras", "que veras"}
+
+
 def parse_order(transcript: str, *, need_name: bool = True) -> Order | None:
     """The order in a transcript, or None if it is not for the robots (no name
     when one is needed). Order.command None = they were called but the order
@@ -359,6 +363,8 @@ def parse_order(transcript: str, *, need_name: bool = True) -> Order | None:
     if memory is not None:
         return Order(robot=None if robot == HEARD_BY else robot, command=memory[0], arg=memory[1], text=text)
     command, arg = parse_command(rest)
+    if command is None and robot is not None and rest.strip() in MISHEARD_TIME:
+        command = "hora"
     if robot == HEARD_BY:
         robot = None
     if command is None and to_us:
@@ -424,6 +430,7 @@ MAX_BOOST = 10.0
 VOICE_OVER_ROOM = 4.0  # voice level / room level that makes a recording worth boosting
 NAME_WAIT_S = 1.5  # an order came without a name: wait this long for the other robot's recording
 TALKED_RECENTLY_S = 10.0
+AFTER_ANSWER_S = 15.0  # a question said on top of the end of an answer is looked at this long after it
 DROPPED_KEEP_S = 8.0  # a recording thrown away is still looked at this long for a name
 FRESH_MAX_S = 30.0  # longest gap between two checks that still counts as listening
 TOUCH_KEEP_S = 30.0  # a question made by touching the head while the other robot talked: up to this old
@@ -488,6 +495,10 @@ def stands_out(data: bytes) -> bool:
         return voice >= VOICE_OVER_ROOM * room
     except Exception:
         return False
+
+
+def names_a_robot(said: str) -> bool:
+    return any(regex.search(normalize(said)) for _, regex in _NAME_RE)
 
 
 def is_echo(heard: str, said: str) -> bool:
@@ -565,6 +576,7 @@ class VoiceListener:
         # Recordings thrown away because a robot was talking: one may still hold the
         # name that the robot just called missed (see who_was_named).
         self.dropped: dict[str, tuple[float, bytes]] = {}
+        self.answered_at = -math.inf  # end of the last answer without robot names in it
         self.quick: Callable[[], bool] = lambda: False  # True: understanding takes 0.2 s (NVIDIA card)
         self.on_recording: Callable[[str, str, float, bool], None] | None = None  # (robot, source, seconds, clear voice)
         self.on_audio: Callable[[str, str, bytes], float] | None = None  # (robot, source, wav) -> music score
@@ -684,6 +696,10 @@ class VoiceListener:
         if not data:
             return None
         if contaminated and source != "touch":
+            text = self._question_after_answer(robot, data) if fresh else ""
+            if text:
+                voice_log(f"{robot}: orden dicha nada más acabar una respuesta: «{text}»")
+                return Heard(robot=robot, source=source, text=text)
             logger.info("Voice orders: dropped %s's recording (robots were talking)", robot)
             voice_log(f"{robot}: grabación descartada (los robots estaban hablando)")
             self.dropped[robot] = (time.monotonic(), data)
@@ -728,6 +744,23 @@ class VoiceListener:
     def call_back(self, robot: str, seconds: float = 12.0) -> None:
         """Only the name was said: the next phrase of this robot needs no name."""
         self.followup[robot] = time.monotonic() + seconds
+
+    def _question_after_answer(self, robot: str, data: bytes) -> str:
+        """1-ene 22:02: the time asked again right after an answer was thrown away,
+        twice, as it could hold a robot's voice. From the name on, it is an order:
+        the answer before it had no names. "" = nothing there for the robots."""
+        if not self.quick() or time.monotonic() - self.answered_at > AFTER_ANSWER_S:
+            return ""
+        heard = self._other_heard(robot, data, 0.0)
+        raw, words = heard.split(), normalize(heard).split()
+        if len(raw) != len(words):
+            raw = words
+        for i in reversed(range(len(words))):
+            if any(regex.match(words[i]) for _, regex in _NAME_RE):
+                text = " ".join(raw[i:])
+                order = parse_order(text)
+                return text if order is not None and order.command is not None else ""
+        return ""
 
     def who_was_named(self, robot: str) -> str | None:
         """Right after a robot talks its mic comes back late and misses the first word:

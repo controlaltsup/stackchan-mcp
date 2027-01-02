@@ -710,7 +710,47 @@ def test_an_order_not_understood_is_looked_up_in_the_other_recording():
         b.ready = True
         vl.last_seen_empty["B"] = time.monotonic() if seen else 0.0
         vl.drop_next["B"] = False
-        got = vl.order_for(Heard(robot="A", source=source, text="David, ¿qué habrás?"))
+        got = vl.order_for(Heard(robot="A", source=source, text="David, ¿qué haces raro?"))
         assert (got.robot, got.command) == ("A", command), (other_text, source, seen)
     got = vl.order_for(Heard(robot="A", source="voice", text="David"))
     assert got.command is None and b.ready  # only the name: "¿Sí? Dime." at once
+
+
+def test_a_question_right_after_an_answer_is_not_lost():
+    """1-ene 22:02: "David, ¿qué hora es?" repeated at once was thrown away twice."""
+    for text, since, quick, want in (
+            ("Son las diez y dos de la noche. David, ¿qué hora es?", 3, True, "David, ¿qué hora es?"),
+            ("David, ¿qué hora es?", 3, True, "David, ¿qué hora es?"),
+            ("Son las diez y dos de la noche.", 3, True, None), ("David, qué bien", 3, True, None),
+            ("David, ¿qué hora es?", 60, True, None), ("David, ¿qué hora es?", 3, False, None)):
+        a = FakeRobot()
+        vl, _ = listener({"A": a}, text=text)
+        vl.quick = lambda quick=quick: quick
+        a.mic = "recording"
+        vl.poll()
+        vl.answered_at = time.monotonic() - since
+        a.mic, a.ready = "idle", True
+        got = poll_now(vl)
+        assert (got and got.text) == want, text
+        assert ("A" in vl.dropped) == (want is None)
+
+
+def test_time_misheard_by_whisper():
+    assert parse_order("David, ¿qué verás?").command == parse_order("David, ¿qué habrás?").command == "hora"
+    assert parse_order("¿Qué verás?") is None
+    assert parse_order("David, ¿qué verás mañana?").command != "hora"
+
+
+def test_only_an_answer_without_names_lets_the_next_question_through(tmp_path, monkeypatch):
+    auto, _ = make_autopilot(tmp_path, monkeypatch)
+    monkeypatch.setattr(duo_mod, "person_busy", lambda *a, **k: False)
+    for answer, ok in (("Son las diez y dos.", True), ("Leti, baila conmigo.", False), (None, False)):
+        def run(order, robot, answer=answer):
+            if answer:
+                auto.last_said = (answer, time.monotonic() + 0.001)
+            return "ok"
+        monkeypatch.setattr(auto, "run_order", run)
+        monkeypatch.setattr(auto.voice, "poll", lambda: Heard("A", "touch", "David, ¿qué hora es?"))
+        auto.last_said = ("", 0.0)
+        assert auto._voice_tick()
+        assert (auto.voice.answered_at > 0) == ok

@@ -80,7 +80,7 @@ from .ready_phrases import ReadyPhrases
 from .robot_games import RobotGames
 from .stackchan_client import StackchanClient
 from .stackchan_config import PCM_SAMPLE_RATE, VALID_FACES, StackchanConfig
-from .voice_commands import Order, VoiceListener, find_name, has_s_sound, is_echo, time_in_words, voice_log, whisper_hint
+from .voice_commands import Order, VoiceListener, find_name, has_s_sound, is_echo, names_a_robot, time_in_words, voice_log, whisper_hint
 from .voice_inbox import append_event
 from .weather_offer import WeatherOffer
 
@@ -3893,6 +3893,7 @@ class Autopilot:
                     pass
             return False
         shown = heard_log.record(heard.robot, heard.text, heard.source == "touch", "wait")  # in /status
+        started = time.monotonic()
         self.instance_lock.try_acquire(f"escena: orden de voz desde {time.strftime('%H:%M:%S')}")
         try:
             with autopilot_context():
@@ -3902,6 +3903,8 @@ class Autopilot:
             logger.warning("Voice order failed: %s", exc)
         finally:
             voice.pause()  # the robots just talked: start listening afresh
+            said, said_at = self.last_said
+            voice.answered_at = said_at if said_at > started and not names_a_robot(said) else -math.inf
             if not quiet:
                 self.birthday.notice(heard.robot)  # that day, the party comes right after the answer
             note_seen(self.duo, heard.robot)

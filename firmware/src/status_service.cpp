@@ -12,6 +12,7 @@
 #include <string.h>
 #include "camera_service.h"
 #include "dht_service.h"
+#include "env_history.h"
 #include "env_service.h"
 #include "face_service.h"
 #include "grove_bus.h"
@@ -358,6 +359,7 @@ void buildStatusJson(JsonDocument& doc) {
         setNum(env, "gas_ohm", gas);
         env["gas_age_s"] = age / 1000;
     }
+    sensors["env_history"] = envHistoryRecent();  // /status keeps its cards if the sensor fails
     JsonObject am = sensors["am2302"].to<JsonObject>();
     am["search_enabled"] = isDhtAvailable();
     am["found"] = dhtPin() >= 0;
@@ -468,7 +470,7 @@ section.new{animation:hl 1.8s ease-out}@keyframes hl{from{box-shadow:0 0 0 3px v
 .pad{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;flex:1 1 100%}.pad>button{padding-left:4px;padding-right:4px}.pad>:first-child,.pad>:last-child{grid-column:2}.pad>:nth-child(2){grid-column:1}
 .ac .ab>select,.ac .ab>button,.ac .ab>input:not([type=number]){flex:1 1 auto;min-width:0}.ac .ab>input[type=range]{flex:1 1 70px;width:70px!important;min-width:0}.ab>input[type=file]{max-width:100%}
 #fin,#amsg,#arem{flex:1 1 120px!important;min-width:0;width:120px}#rrm{flex:0 0 auto!important}
-#fsty .on,#pwe .on{outline:2px solid var(--fg);outline-offset:1px;font-weight:700}#fsty .on:before,#pwe .on:before{content:"✓ "}
+#fsty .on,#pwe .on,#hrg .on{outline:2px solid var(--fg);outline-offset:1px;font-weight:700}#fsty .on:before,#pwe .on:before,#hrg .on:before{content:"✓ "}
 .ac h3 button{margin-left:auto;flex:0 0 auto;padding:3px 10px;font-weight:400}
 @container (max-width:460px){.ab:not(:has(>.tg)){padding-left:0}.ab:not(:has(>.tg)) b{position:static;flex:1 1 100%;width:auto;line-height:1.4}.ab b:empty{display:none}}
 @container (max-width:340px){.ab:has(>.tg){padding-left:0}.ab:has(>.tg) b{position:static;flex:1 1 100%;width:auto;line-height:1.4}}
@@ -610,45 +612,68 @@ const dur=s=>s==null?'—':s<60?s+' s':s<3600?Math.floor(s/60)+' min '+s%60+' s'
 const sw=c=>c?`<span class="sw" style="background:${esc(c)}"></span>${esc(c)}`:'—';
 function card(t,rows){return `<section><h2>${t}</h2><table>${rows.filter(Boolean).map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</table></section>`}
 const SER=[['t','Temperatura','°C','#e67e22'],['h','Humedad','%','#2f80ed'],['p','Presión','hPa','#8e44ad'],['g','Gases','kΩ','#16a085']];
+const RNG={day:['Día',86400],week:['Semana',604800],month:['Mes',2592000],year:['Año',31536000]},MES=['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'];
+const dmy=t=>t.getDate()+' '+MES[t.getMonth()];
+// Marks under the graph: [seconds ago, text, line here?].
+function ticks(r){
+ if(r==='day')return [[86400,'-24h'],[43200,'-12h',1],[0,'ahora']];
+ const now=Date.now(),o=[],t=new Date(now-RNG[r][1]*1e3),ag=x=>(now-x)/1e3;t.setHours(0,0,0,0);
+ if(r==='year')t.setDate(1);
+ for(;t<=now;r==='year'?t.setMonth(t.getMonth()+1):t.setDate(t.getDate()+1)){
+  if(r==='month'&&t.getDay()!==1)continue;
+  const m=new Date(t);if(r==='week')m.setHours(12);if(r==='year')m.setDate(15);
+  o.push([ag(t),'',1],[ag(m),r==='month'?dmy(t):r==='week'?['dom','lun','mar','mié','jue','vie','sáb'][t.getDay()]:MES[t.getMonth()][0].toUpperCase()]);}
+ return o;
+}
 function spark(k,name,u,col){
- const H=hist,W=300,T=6,B=52,pts=[];
+ const H=hist,W=300,T=6,B=52,L=RNG[rng][1],day=rng==='day',X=a=>W*(1-a/L),pts=[],lows=H[k+'l']||H[k]||[],highs=(k==='t'?H.th:H[k+'h'])||H[k]||[];
  // A jump of more than 3 samples (robot off) breaks the line instead of joining it.
- (H[k]||[]).forEach((v,i)=>{if(i>0&&H.age[i-1]-H.age[i]>3*(H.interval||240))pts.push(null);pts.push(v==null||H.age[i]>86400?null:[W*(1-H.age[i]/86400),v]);});
- const vs=pts.filter(Boolean).map(q=>q[1]);
- if(!vs.length)return '';
- const lo=Math.min(...vs),hi=Math.max(...vs),cur=vs[vs.length-1];
+ (H[k]||[]).forEach((v,i)=>{if(i>0&&H.age[i-1]-H.age[i]>3*(H.interval||240))pts.push(null);pts.push(v==null||H.age[i]>L?null:{x:X(H.age[i]),v,l:lows[i],h:highs[i],a:H.age[i]});});
+ const ok=pts.filter(Boolean);
+ if(!ok.length)return '';
+ const mn=ok.reduce((a,b)=>b.l<a.l?b:a),mx=ok.reduce((a,b)=>b.h>a.h?b:a),lo=mn.l,hi=mx.h,cur=day?ok[ok.length-1].v:ok.reduce((a,b)=>a+b.v,0)/ok.length;
+ const when=q=>day?'':' ('+dmy(new Date(Date.now()-q.a*1e3))+')';
  const pad=Math.max((hi-lo)*.1,k==='p'?.5:.2),a=lo-pad,b=hi+pad,y=v=>(B-(v-a)/(b-a)*(B-T)).toFixed(1);
- let d='',pen='M';
- pts.forEach(q=>{if(!q){pen='M';return}d+=pen+q[0].toFixed(1)+','+y(q[1]);pen='L'});
- const one=pts.filter(Boolean);
- const lab=(x,t,an)=>`<text x="${x}" y="66" text-anchor="${an}" style="fill:var(--mute);font-size:9px">${t}</text>`;
- return `<div style="margin:6px 0 10px"><div><span style="color:${col}">●</span> ${name}: <b>${cur.toFixed(1)} ${u}</b> <small>mín ${lo.toFixed(1)} · máx ${hi.toFixed(1)}</small></div>`+
-  `<svg viewBox="0 0 ${W} 68" style="width:100%;height:auto;display:block"><line x1="0" y1="${B}" x2="${W}" y2="${B}" style="stroke:var(--line)"/><line x1="${W/2}" y1="${T}" x2="${W/2}" y2="${B}" style="stroke:var(--line);stroke-dasharray:2 3"/>`+
-  `<path d="${d}" fill="none" stroke="${col}" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>`+
-  (one.length===1?`<circle cx="${one[0][0].toFixed(1)}" cy="${y(one[0][1])}" r="2" fill="${col}"/>`:'')+
-  lab(1,'-24h','start')+lab(W/2,'-12h','middle')+lab(W-1,'ahora','end')+`</svg></div>`;
+ let d='',band='',seg=[];
+ // A point alone gets a line to itself, which the round ends draw as a dot.
+ const end=()=>{if(seg.length){const P=f=>seg.map(q=>q.x.toFixed(1)+','+y(f(q)));d+='M'+P(q=>q.v).join('L')+(seg.length<2?'h.01':'');if(!day&&seg.length>1)band+='M'+P(q=>q.h).concat(P(q=>q.l).reverse()).join('L')+'Z';}seg=[];};
+ pts.forEach(q=>q?seg.push(q):end());end();
+ const tk=ticks(rng).map(([s,t,ln])=>{const x=X(s),e=day?(s?s===L?'start':'middle':'end'):'middle';
+  return (ln&&x>0&&x<W?`<line x1="${x.toFixed(1)}" y1="${T}" x2="${x.toFixed(1)}" y2="${B}" style="stroke:var(--line);stroke-dasharray:2 3"/>`:'')+(t&&(day||x>12&&x<W-12)?`<text x="${Math.min(W-1,Math.max(1,x)).toFixed(1)}" y="66" text-anchor="${e}" style="fill:var(--mute);font-size:9px">${t}</text>`:'');}).join('');
+ return `<div style="margin:6px 0 10px"><div><span style="color:${col}">●</span> ${name}: ${day?'':'<small>media</small> '}<b>${cur.toFixed(1)} ${u}</b> <small>mín ${lo.toFixed(1)}${when(mn)} · máx ${hi.toFixed(1)}${when(mx)}</small></div>`+
+  `<svg viewBox="0 0 ${W} 68" style="width:100%;height:auto;display:block"><line x1="0" y1="${B}" x2="${W}" y2="${B}" style="stroke:var(--line)"/>${tk}`+
+  (band?`<path d="${band}" fill="${col}" fill-opacity=".2"/>`:'')+
+  `<path d="${d}" fill="none" stroke="${col}" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/></svg></div>`;
 }
 function histCard(){
  let b;
  if(!hist)b='<small>Cargando…</small>';
- else if(hist.t.length<2)b='<small>Recogiendo datos… (un punto cada 4 min)</small>';
- else b='<div class="gr">'+SER.map(s=>spark(...s)).join('')+'</div>';
- return `<section class="wide"><h2>Evolución (24 h)</h2>${b}</section>`;
+ else if(hist.t.length<(rng==='day'?2:1))b='<small>Recogiendo datos… (un punto cada 4 min)</small>';
+ else{b='<div class="gr">'+SER.map(s=>spark(...s)).join('')+'</div>';
+  if(rng!=='day'){const o=hist.age[0];b+='<small>La línea es la media '+{week:'de cada hora',month:'de cada 4 horas',year:'de cada día'}[rng]+'; la franja, del mínimo al máximo.'+(o<RNG[rng][1]*.95?' Hay datos desde el '+dmy(new Date(Date.now()-o*1e3))+'.':'')+'</small>';}}
+ return `<section class="wide"><h2>Evolución</h2><div class="bg" id="hrg">${Object.entries(RNG).map(([k,v])=>`<button data-h="${k}" aria-pressed="${k===rng}"${k===rng?' class="on"':''}>${v[0]}</button>`).join('')}</div>${b}</section>`;
 }
-async function loadHist(){try{const r=await fetch('/env/history',{cache:'no-store'});if(r.ok){hist=await r.json();if(lastD)render(lastD);}}catch(e){}}
+async function loadHist(){const q=rng;try{const r=await fetch('/env/history'+(q==='day'?'':'?range='+q),{cache:'no-store'});if(r.ok){const j=await r.json();if(q===rng){hist=j;if(lastD)render(lastD);}}}catch(e){}}
+// The cards are drawn again every 2 s: not in the middle of a click, and keeping the focus.
+let held=0;
+$('#m').addEventListener('pointerdown',e=>{if(e.target.closest('#hrg'))held=Date.now();});
+['pointerup','pointercancel'].forEach(n=>addEventListener(n,()=>setTimeout(()=>{held=0},50)));
+$('#m').addEventListener('click',e=>{const b=e.target.closest('#hrg button');if(!b||b.dataset.h===rng)return;rng=b.dataset.h;held=0;hist=null;try{localStorage.setItem('scRng',rng)}catch(e){}if(lastD)render(lastD);loadHist();});
 function render(d){
  lastD=d;
+ if(held&&Date.now()-held<3000)return;
  const f=d.firmware,w=d.wifi,fa=d.face,s=d.servo,i=d.imu,p=d.power,l=d.led,a=d.audio,se=d.sensors,g=d.grove||{};
  const ago=x=>x==null?'—':'hace '+dur(x);
  $('#who').textContent=f.robot&&f.robot!=='Stack-chan'?' · '+f.robot:'';
  let h='';
- // 1. Habitación: sensor ambiental y su gráfica de 24 h.
+ // 1. Habitación: sensor ambiental y su gráfica.
  {const e=se.env3,m=se.am2302,rows=[];
   if(e.present){rows.push(['Temperatura',e.temperature!=null?'<b>'+esc(e.temperature)+' °C</b>':'—'],['Humedad',e.humidity!=null?'<b>'+esc(e.humidity)+' %</b>':'—'],['Presión',e.pressure!=null?esc(e.pressure)+' hPa':'—'],e.model==='ENV Pro'?['Gases',e.gas_ohm!=null?esc((e.gas_ohm/1000).toFixed(1))+' kΩ'+(e.gas_age_s!=null?' <small>(hace '+dur(e.gas_age_s)+')</small>':''):'— <small>('+esc(e.gas_state)+')</small>']:null,['Sensor',esc(e.model)+' · puerto '+esc(e.port)],['Leído',ago(e.age_s)]);}
   if(m.found)rows.push(['AM2302',m.temperature!=null?esc(m.temperature)+' °C · '+esc(m.humidity)+' %':'—']);
-  if(!rows.length)rows.push(['Sensor','ninguno conectado']);
-  h+=card('Ambiente',rows);
-  if(e.present||m.found)h+=histCard();}
+  // A robot without a sensor shows neither card (2-ene). Once there are readings or saved
+  // data they stay, even if the sensor stops answering for a while.
+  if(rows.length||se.env_history)envSeen=true;
+  if(envSeen){if(!rows.length)rows.push(['Sensor','no responde']);h+=card('Ambiente',rows)+histCard();}}
  // 2. Tarjetas NFC: lector y últimas lecturas (el sensor de gestos no se muestra, 24-dic).
  {const c=se.cards||{},ev=(se.events||[]).filter(x=>x.type!=='gesture');
   const rows=[['Lector',c.nfc_present?'NFC integrado':c.rfid2_present?'RFID2 en el puerto '+esc(c.rfid2_port):'<span class="bad">no encontrado</span>']];
@@ -676,9 +701,11 @@ function render(d){
  h+=card('Puertos Grove',gr);
  const ph=d.photo||{};
  h+=`<section><h2>Última foto</h2>${ph.available?`<img id="ph" alt="última foto" style="width:100%;border-radius:6px;display:block" src="/status/last-photo.jpg?seq=${esc(ph.seq)}"><div style="color:var(--mute);margin-top:6px">hace ${dur(ph.age_s)} · a las ${new Date(Date.now()-ph.age_s*1000).toLocaleTimeString()} · ${(ph.bytes/1024).toFixed(0)} KB</div>`:'Ninguna desde el arranque'}</section>`;
+ const fo=document.activeElement&&document.activeElement.dataset.h;
  $('#m').innerHTML=h;
+ if(fo){const b=$('#hrg [data-h='+fo+']');if(b)b.focus({preventScroll:true});}
 }
-let filB=false,busy=false,lastSeq=-1,hist=null,lastD=null;
+let filB=false,busy=false,lastSeq=-1,hist=null,lastD=null,envSeen=false,rng='day';try{const v=localStorage.getItem('scRng');if(Object.hasOwn(RNG,v||''))rng=v;}catch(e){}
 async function tick(){if(busy||filB)return;busy=true;try{const r=await fetch('/status.json',{cache:'no-store'});{const d=await r.json();render(d);try{radioInfo(d)}catch(e){}try{heardInfo(d)}catch(e){}try{danceInfo(d)}catch(e){}try{soloInfo(d)}catch(e){}try{fNow(d)}catch(e){}try{tgSync(d)}catch(e){}try{szSync(d)}catch(e){}try{faceSync(d)}catch(e){}try{petSync(d)}catch(e){}}$('#st').textContent='actualizado '+new Date().toLocaleTimeString();}catch(e){$('#st').textContent='sin conexión: '+e.message}busy=false}
 $('#rs').onclick=async()=>{const b=$('#rs');b.disabled=true;try{const r=await fetch('/status/rescan-grove',{method:'POST'});if(!r.ok)$('#st').textContent='revisión rechazada ('+r.status+')';await tick();}finally{b.disabled=false}};
 tick();setInterval(tick,2000);loadHist();setInterval(loadHist,60000);

@@ -1,5 +1,6 @@
 #pragma once
 #include <Arduino.h>
+#include "env_hours.h"
 
 // 24 h history of the ENV unit (or the AM2302 when it is the only sensor) for
 // the "Evolución (24 h)" chart on /status. Fed from updateEnvOverlay(): one
@@ -17,6 +18,10 @@
 //   their real age, so the time the robot was off shows as a gap;
 // - the first sample of a new day deletes the file and starts a new one.
 //   Nothing is deleted while the clock is unknown.
+//
+// Since 2-ene each finished hour is also summarised (average, lowest and
+// highest) in /envhour.bin, in the same place, for the week, month and year
+// charts. That file only grows (281 KB a year); the last year is kept in PSRAM.
 
 static constexpr uint32_t ENV_HISTORY_INTERVAL_S = 240;
 static constexpr size_t ENV_HISTORY_CAPACITY = 360;
@@ -39,6 +44,19 @@ void envHistoryOffer(float t, float h, float p, float gasOhm = NAN);
 // Copy the samples, oldest first, into a new PSRAM buffer the caller frees
 // with free(). Returns nullptr (count 0) when empty or out of memory.
 EnvSample* envHistorySnapshot(size_t& count);
+
+// One point of the week, month or year chart.
+struct EnvBucket {
+    uint32_t age_s;  // age of its middle
+    EnvRange v[ENV_CHANNELS];
+};
+// Hour summaries of the last spanS seconds in groups of 1, 4 or 24 local hours,
+// oldest first, in a PSRAM buffer the caller frees with free(). nullptr (count
+// 0) when there is nothing yet. loop() task ONLY.
+EnvBucket* envHistoryBuckets(uint32_t spanS, int groupHours, size_t& count);
+
+// True if there are readings of the last 7 days (loop() task ONLY).
+bool envHistoryRecent();
 
 // loop() task: reads today's file back once the clock is set, then writes
 // the waiting samples when the audio is idle.

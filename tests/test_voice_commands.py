@@ -729,10 +729,13 @@ def test_a_question_right_after_an_answer_is_not_lost():
         a.mic = "recording"
         vl.poll()
         vl.answered_at = time.monotonic() - since
+        guessed = []
+        vl.on_recording = lambda *args: guessed.append(args[:2])
         a.mic, a.ready = "idle", True
         got = poll_now(vl)
         assert (got and got.text) == want, text
         assert ("A" in vl.dropped) == (want is None)
+        assert guessed == ([("A", "voice")] if quick and since < 15 else [])
 
 
 def test_time_misheard_by_whisper():
@@ -754,3 +757,10 @@ def test_only_an_answer_without_names_lets_the_next_question_through(tmp_path, m
         auto.last_said = ("", 0.0)
         assert auto._voice_tick()
         assert (auto.voice.answered_at > 0) == ok
+
+
+def test_thanks_made_up_from_a_noise_gets_no_answer():  # 2-ene 02:15: "¿Sí? Dime." at night
+    for text in ("¡Gracias!", "Muchas gracias."):
+        assert parse_order(text, need_name=False) is None
+    assert parse_order("Leti", need_name=False) is not None
+    assert parse_order("Leti, gracias").robot == "B"

@@ -199,6 +199,8 @@ HALLUCINATIONS = re.compile(
 def is_hallucination(transcript: str) -> bool:
     text = normalize(transcript or "")
     raw = (transcript or "").lower()
+    if text in {"gracias", "muchas gracias"}:
+        return True  # a noise, for the big model: Leti answered it at 00:52 and 02:15 (2-ene)
     if HALLUCINATIONS.search(text) or re.search(r"www\.|\.org\b|\.com\b", raw):
         return True
     # With a hint, Whisper may "hear" the hint itself in noise.
@@ -751,6 +753,8 @@ class VoiceListener:
         the answer before it had no names. "" = nothing there for the robots."""
         if not self.quick() or time.monotonic() - self.answered_at > AFTER_ANSWER_S:
             return ""
+        if self.on_recording is not None:  # the time is got ready meanwhile, as in _poll_robot()
+            self.on_recording(robot, "voice", wav_seconds(data), stands_out(data))
         heard = self._other_heard(robot, data, 0.0)
         raw, words = heard.split(), normalize(heard).split()
         if len(raw) != len(words):

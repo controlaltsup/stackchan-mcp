@@ -12,7 +12,7 @@ static constexpr uint32_t FX_LENGTH_MS = 90;
 // Silence in front of every effect: the amplifier pops/crackles if the sound
 // starts right as the speaker powers up (19-dic: boot "pi, pi" crackled; the
 // PC already pads its voice lines the same way).
-static constexpr size_t FX_LEAD_SAMPLES = FX_SAMPLE_RATE * 150 / 1000;
+static constexpr size_t FX_LEAD_SAMPLES = FX_SAMPLE_RATE * TONE_TRACK_LEAD_MS / 1000;
 
 // calloc so the lead is zero; effects write after it.
 static int16_t* allocFx(size_t samples) {
@@ -129,6 +129,55 @@ bool playAlarmBeep() {
         pcm[i] = (int16_t)v;
     }
     return playPcmBuffer(buf, samples, "alarm-beep-");
+}
+
+static int16_t* s_track = nullptr;  // prepared, not playing yet
+static size_t s_trackSamples = 0;
+
+bool prepareToneTrack(const ToneNote* notes, int count) {
+    stopToneTrack();
+    static constexpr uint32_t MAX_MS = 40000;  // startPcmPlayback() takes some 43 s
+    static constexpr float PEAK = 9000.0f;     // like the other beeps
+    static constexpr size_t EDGE = FX_SAMPLE_RATE * 5 / 1000;  // soft start and end of each note
+    uint32_t endMs = 0;
+    for (int i = 0; i < count; ++i) endMs = max(endMs, notes[i].atMs + notes[i].ms);
+    if (endMs == 0 || endMs > MAX_MS) return false;
+    const size_t samples = (size_t)FX_SAMPLE_RATE * endMs / 1000;
+    int16_t* buf = allocFx(samples);
+    if (!buf) return false;
+    for (int i = 0; i < count; ++i) {
+        const ToneNote& note = notes[i];
+        int16_t* pcm = buf + FX_LEAD_SAMPLES + (size_t)FX_SAMPLE_RATE * note.atMs / 1000;
+        const size_t length = (size_t)FX_SAMPLE_RATE * note.ms / 1000;
+        if (length == 0 || note.fromHz == 0 || note.toHz == 0) continue;
+        float hz = note.fromHz, phase = 0.0f;
+        const float bend = powf((float)note.toHz / note.fromHz, 1.0f / length);
+        for (size_t n = 0; n < length; ++n) {
+            const size_t edge = min(n, length - n);
+            const float env = edge < EDGE ? (float)edge / EDGE : 1.0f;
+            const float v = sinf(2.0f * (float)M_PI * phase);
+            pcm[n] = (int16_t)(v * env * PEAK * note.level / 100.0f);
+            phase += hz / FX_SAMPLE_RATE;
+            if (phase >= 1.0f) phase -= 1.0f;
+            hz *= bend;
+        }
+    }
+    s_track = buf;
+    s_trackSamples = samples;
+    return true;
+}
+
+bool startToneTrack() {
+    if (!s_track) return false;
+    int16_t* buf = s_track;
+    s_track = nullptr;  // played or freed
+    return playPcmBuffer(buf, s_trackSamples, TONE_TRACK_SESSION);
+}
+
+void stopToneTrack() {
+    free(s_track);
+    s_track = nullptr;
+    yieldToneTrack();
 }
 
 bool playCameraClick() {

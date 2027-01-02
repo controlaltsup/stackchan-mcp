@@ -38,7 +38,7 @@ static bool isHoliday(const struct tm& t) {
     return fromEaster == -47 || fromEaster == -3 || fromEaster == -2;  // Carnival Tuesday, Holy Thursday, Good Friday
 }
 
-static bool isWorkHours() {
+bool isWorkHours() {
     if (!timeIsValid()) return false;
     const time_t now = time(nullptr);
     struct tm t;

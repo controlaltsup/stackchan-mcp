@@ -11,11 +11,15 @@
 
 // Dances:  mezcla (five figures at random, new every time), ola, remolino,
 //          paseo, saludo
+// Shows:   reloj, pajaros, marcianos, cohete: the ones of the pair
+//          (mcp_server/dance_shows.py) for one robot, with lights and beeps.
+//          The beeps are off in work hours, from 23 to 8 and while the clock is
+//          unknown; then only the lights.
 // Figures: balanceo, cabeceo, diagonal, zigzag, cuadro, reverencia, miradita,
 //          circulo, ocho, serpiente, espiral
 bool isDanceName(const char* name);
 
-// Glide to the middle pose, dance, glide home; happy face and moving lights
+// Glide to the middle pose, dance, glide home; faces and moving lights
 // meanwhile. Replaces a dance already running. False if the head cannot move.
 bool startDance(const char* name);
 // Ends the dance with a slow glide home. False if it was not dancing.

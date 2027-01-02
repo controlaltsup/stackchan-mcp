@@ -904,6 +904,7 @@ static void handleStreamClient(WiFiClient client) {
         s_clientConnected = false;
         return;
     }
+    yieldToneTrack();
     musicYieldSpeaker(2000);  // voice/camera win over SD music; still playing -> busy
     if (
         s_active || s_udpActive || isPlaybackActive() || isCameraSessionActive()
@@ -990,6 +991,7 @@ UdpPcmSessionResult beginUdpPcmSession() {
         }
         memset(s_udpRing, 0, sizeof(UdpFrameSlot) * PCM_UDP_RING_FRAMES);
     }
+    yieldToneTrack();
     musicYieldSpeaker(2000);  // voice/camera win over SD music; still playing -> busy
     if (
         s_active || s_playing || s_udpActive || s_udpPlaying || isPlaybackActive()

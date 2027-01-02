@@ -46,6 +46,13 @@ void clearQueuedPcmPlayback();
 void clearQueuedPcmSession(const String& sessionId, PcmOrigin origin, uint32_t generation = 0);
 void clearStaleOutboundPcm();
 PlaybackStatus getPlaybackStatus();
+// The beeps of a dance (sound_fx) are one long PCM playback, silences included,
+// whose session starts with this. Voice, alarms and the camera win over them.
+#define TONE_TRACK_SESSION "tone-track-"
+bool isToneTrackPlaying();  // any task
+// Ends them at once (loop) or asks loop() to and waits (other tasks), like
+// musicYieldSpeaker(). True if they are not playing any more.
+bool yieldToneTrack(uint32_t waitMs = 2000);
 // Audio diary only. Call right after every M5.Speaker.end() or stream end; any task.
 void noteSpeakerEnded();
 // Main-loop only. Last 40 plays (newest last) with volumes and amp registers, as JSON.

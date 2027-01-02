@@ -17,6 +17,8 @@ void initAudioVolume();          // setup(), before the first sound
 // hours lasts until they end and is not saved; then the saved volume is back.
 // loop(), and setup() once the clock is set: follows the start and the end.
 void updateAudioVolume();
+// True in those hours. False while the clock is unknown. Any task.
+bool isWorkHours();
 uint8_t getAudioVolume();        // 13..255
 int getAudioVolumePct();         // 5..100
 // Clamps to AUDIO_VOLUME_MIN..255, applies it to M5.Speaker and saves it

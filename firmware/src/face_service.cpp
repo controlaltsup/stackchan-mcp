@@ -782,7 +782,7 @@ static void faceTask(void* param) {
         }
 
         const uint8_t style = s_faceStyle;
-        const bool talking = isTalking || isPlaybackActive() || isPcmStreamActive();
+        const bool talking = isTalking || (isPlaybackActive() && !isToneTrackPlaying()) || isPcmStreamActive();
         const WhaleFace wanted = faceToDraw(currentFace, talking, millis(), style != FACE_STYLE_OFFICIAL);
         bool dirty = false;
         if (style != shownStyle) {

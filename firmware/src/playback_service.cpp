@@ -102,6 +102,28 @@ static uint32_t msSinceSpeakerEnded() {
 }
 
 static void processAudioQueue();
+static bool notifyPlaybackFinished();
+
+static TaskHandle_t s_playbackLoopTask = nullptr;
+static volatile bool s_tonePlaying = false;
+static volatile bool s_toneStopRequested = false;
+
+bool isToneTrackPlaying() { return s_tonePlaying; }
+
+bool yieldToneTrack(uint32_t waitMs) {
+    if (!s_tonePlaying) return true;
+    if (xTaskGetCurrentTaskHandle() == s_playbackLoopTask) {
+        if (!audioGateEnter("tone-stop", 200)) return false;
+        M5.Speaker.stop();
+        audioGateLeave("tone-stop");
+        notifyPlaybackFinished();
+        return !s_tonePlaying;
+    }
+    s_toneStopRequested = true;  // updatePlayback() does it
+    const uint32_t start = millis();
+    while (s_tonePlaying && millis() - start < waitMs) vTaskDelay(pdMS_TO_TICKS(10));
+    return !s_tonePlaying;
+}
 static void clearStagedPcmPlayback();
 
 static bool publishDownloadResult(const DownloadedAudio& completed) {
@@ -512,6 +534,7 @@ static void downloadTask(void* arg) {
 //  初期化（setup()から呼ぶ）
 // ════════════════════════════════════════
 void initPlayback() {
+    s_playbackLoopTask = xTaskGetCurrentTaskHandle();  // setup() and loop() are one task
     s_downloadQueue = xQueueCreate(4, sizeof(char) * MAX_URL_LEN);
     s_downloadCompleteQueue = xQueueCreate(1, sizeof(DownloadedAudio));
     if (!s_downloadQueue || !s_downloadCompleteQueue) {
@@ -697,6 +720,7 @@ PcmPlaybackResult startPcmPlayback(uint8_t* pcmData, size_t pcmSize, const Strin
         Serial.printf("[PCM] Invalid size: %u\n", (unsigned)pcmSize);
         return PCM_PLAYBACK_INVALID;
     }
+    if (!sessionId.startsWith(TONE_TRACK_SESSION)) yieldToneTrack();
     musicYieldSpeaker(2000);  // voice/camera win over SD music; still playing -> busy
     if (
         s_isPlaying || isPcmStreamActive() || isCameraSessionActive()
@@ -791,6 +815,7 @@ PcmPlaybackResult startPcmPlayback(uint8_t* pcmData, size_t pcmSize, const Strin
     s_playbackState.lipSyncOffset = 0;
     s_playbackState.lastLipMs = 0;
     s_isPlaying = true;
+    s_tonePlaying = sessionId.startsWith(TONE_TRACK_SESSION);
     s_playbackState.currentIsPcm = true;
     s_playbackState.pcmSessionId = sessionId;
     s_playbackState.pcmFinalSegment = finalSegment;
@@ -821,6 +846,7 @@ PcmPlaybackResult stagePcmPlayback(uint8_t* pcmData, size_t pcmSize, const Strin
         Serial.printf("[PCM] Invalid staged size: %u\n", (unsigned)pcmSize);
         return PCM_PLAYBACK_INVALID;
     }
+    yieldToneTrack();
     musicYieldSpeaker(2000);  // voice/camera win over SD music; still playing -> busy
     if (s_isPlaying || isPcmStreamActive() || isCameraSessionActive() || M5.Speaker.isPlaying() || isMusicPlaying() ||
         s_downloadInFlight ||
@@ -1004,6 +1030,7 @@ static void processAudioQueue() {
 }
 
 bool enqueueAudioTask(const AudioTask& task) {
+    yieldToneTrack();
     AudioTask queuedTask = task;
     queuedTask.sequence = s_nextAudioSequence++;
     if (s_isPlaying || s_downloadInFlight || isPcmStreamActive()) {
@@ -1027,6 +1054,7 @@ static bool notifyPlaybackFinished() {
         return false;
     }
     s_isPlaying = false;
+    s_tonePlaying = false;
     releaseCurrentPlaybackBuffer();
     setMouthOpen(0.0f);
     logAudioMemory("play-finish");
@@ -1039,6 +1067,10 @@ static bool notifyPlaybackFinished() {
 }
 
 void updatePlayback() {
+    if (s_toneStopRequested) {
+        s_toneStopRequested = false;
+        yieldToneTrack();
+    }
     checkPendingPlayback();
 
     if (s_downloadInFlight && millis() - s_downloadStartedMs > DOWNLOAD_WATCHDOG_MS) {

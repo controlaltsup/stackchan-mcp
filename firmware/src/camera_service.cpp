@@ -298,6 +298,7 @@ static bool releaseCameraBus() {
 }
 
 static bool audioPlaybackOwnsRuntime() {
+    yieldToneTrack();
     musicYieldSpeaker(2000);  // voice/camera win over SD music; still playing -> busy
     return isPlaybackActive() || isPcmStreamActive() || M5.Speaker.isPlaying() || isMusicPlaying();
 }
